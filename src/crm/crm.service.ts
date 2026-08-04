@@ -1,0 +1,533 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { hash } from 'bcryptjs';
+import { Brackets, EntityManager, QueryFailedError, Repository } from 'typeorm';
+import { DataSource } from 'typeorm';
+import { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import { CRM_RESOURCE_MAP } from './crm.resources';
+import { CrmColumnDefinition, CrmResourceDefinition } from './crm.types';
+import { CRM_ENTITY_MAP } from 'src/modules/entities';
+
+type Payload = Record<string, unknown>;
+
+@Injectable()
+export class CrmService {
+  constructor(private readonly dataSource: DataSource) {}
+
+  async create(resourceName: string, body: Payload, user: JwtPayload) {
+    const definition = this.getDefinition(resourceName);
+    const data = await this.preparePayload(definition, body, false);
+
+    return this.execute(async (manager) => {
+      await this.ensureForeignKeys(manager, definition, data);
+      this.validateBusinessRules(definition, data);
+      await this.ensureScheduleAvailable(manager, definition, data);
+      const repo = this.getRepository(manager, definition.name);
+      const record = repo.create({ ...data, createdBy: user.userId });
+      const saved = await repo.save(record);
+      await this.recalculateFromResource(manager, definition.name, saved);
+      return this.toResponse(definition, saved);
+    });
+  }
+
+  async findAll(resourceName: string, query: Payload) {
+    const definition = this.getDefinition(resourceName);
+    const page = Number(query.page ?? 1);
+    const size = Number(query.size ?? 10);
+    if (
+      !Number.isInteger(page) ||
+      page < 1 ||
+      !Number.isInteger(size) ||
+      size < 1 ||
+      size > 100
+    ) {
+      throw new BadRequestException('page và size không hợp lệ');
+    }
+    const repo = this.getRepository(this.dataSource, definition.name);
+    const qb = repo.createQueryBuilder('item');
+    const allowedQuery = new Set([
+      'page',
+      'size',
+      'search',
+      ...definition.columns
+        .filter((column) => !column.hidden)
+        .map((column) => column.property),
+    ]);
+    const invalidQuery = Object.keys(query).find(
+      (key) => !allowedQuery.has(key),
+    );
+    if (invalidQuery) {
+      throw new BadRequestException(`Query ${invalidQuery} không hợp lệ`);
+    }
+
+    for (const column of definition.columns) {
+      if (column.hidden) continue;
+      const value = query[column.property];
+      if (value !== undefined && value !== '') {
+        qb.andWhere(`item.${column.property} = :${column.property}`, {
+          [column.property]: value,
+        });
+      }
+    }
+
+    if (query.search !== undefined && typeof query.search !== 'string') {
+      throw new BadRequestException('search phải là chuỗi');
+    }
+    const search = (query.search ?? '').trim();
+    const searchable = definition.columns.filter((column) => column.search);
+    if (search && searchable.length) {
+      qb.andWhere(
+        new Brackets((nested) => {
+          searchable.forEach((column, index) => {
+            const sql = `item.${column.property} ILIKE :search`;
+            if (index === 0) nested.where(sql);
+            else nested.orWhere(sql);
+          });
+        }),
+        { search: `%${search}%` },
+      );
+    }
+
+    qb.orderBy('item.createdAt', 'DESC')
+      .skip((page - 1) * size)
+      .take(size);
+    const [records, total] = await qb.getManyAndCount();
+    return {
+      page,
+      size,
+      total,
+      data: records.map((record) => this.toResponse(definition, record)),
+    };
+  }
+
+  async findOne(resourceName: string, id: string) {
+    const definition = this.getDefinition(resourceName);
+    const record = await this.getRepository(
+      this.dataSource,
+      definition.name,
+    ).findOne({ where: { id } });
+    if (!record) {
+      throw new NotFoundException(`${definition.label} không tồn tại`);
+    }
+    return this.toResponse(definition, record);
+  }
+
+  async update(
+    resourceName: string,
+    id: string,
+    body: Payload,
+    user: JwtPayload,
+  ) {
+    const definition = this.getDefinition(resourceName);
+    const data = await this.preparePayload(definition, body, true);
+
+    return this.execute(async (manager) => {
+      const repo = this.getRepository(manager, definition.name);
+      const record = await repo.findOne({ where: { id } });
+      if (!record) {
+        throw new NotFoundException(`${definition.label} không tồn tại`);
+      }
+      const previous = { ...record };
+      await this.ensureForeignKeys(manager, definition, data);
+      this.validateBusinessRules(definition, data, record);
+      await this.ensureScheduleAvailable(manager, definition, data, id, record);
+      Object.assign(record, data, { updatedBy: user.userId });
+      const saved = await repo.save(record);
+      await this.recalculateFromResource(
+        manager,
+        definition.name,
+        saved,
+        previous,
+      );
+      return this.toResponse(definition, saved);
+    });
+  }
+
+  async remove(resourceName: string, id: string) {
+    const definition = this.getDefinition(resourceName);
+    return this.execute(async (manager) => {
+      const repo = this.getRepository(manager, definition.name);
+      const record = await repo.findOne({ where: { id } });
+      if (!record) {
+        throw new NotFoundException(`${definition.label} không tồn tại`);
+      }
+      await this.deletePolymorphicReferences(manager, definition, id);
+      await repo.remove(record);
+      await this.recalculateFromResource(manager, definition.name, record);
+      return this.toResponse(definition, record);
+    });
+  }
+
+  private getDefinition(name: string): CrmResourceDefinition {
+    const definition = CRM_RESOURCE_MAP.get(name);
+    if (!definition) {
+      throw new NotFoundException('Tài nguyên không tồn tại');
+    }
+    return definition;
+  }
+
+  private async preparePayload(
+    definition: CrmResourceDefinition,
+    input: Payload,
+    partial: boolean,
+  ): Promise<Payload> {
+    const body = { ...input };
+    if (definition.name === 'userAccount' && body.password !== undefined) {
+      if (typeof body.password !== 'string' || body.password.length < 8) {
+        throw new BadRequestException('password phải có ít nhất 8 ký tự');
+      }
+      body.passwordHash = await hash(body.password, 12);
+      delete body.password;
+    }
+    if (definition.name === 'authSession' && body.refreshToken !== undefined) {
+      if (typeof body.refreshToken !== 'string' || !body.refreshToken) {
+        throw new BadRequestException('refreshToken không hợp lệ');
+      }
+      body.refreshTokenHash = await hash(body.refreshToken, 12);
+      delete body.refreshToken;
+    }
+    if ('passwordHash' in input || 'refreshTokenHash' in input) {
+      throw new BadRequestException('Không được gửi trực tiếp giá trị hash');
+    }
+
+    const writable = new Map(
+      definition.columns.map((column) => [column.property, column]),
+    );
+    const calculated = new Set([
+      'createdBy',
+      'updatedBy',
+      'createdAt',
+      'updatedAt',
+    ]);
+    if (definition.name === 'financeTransaction') {
+      [
+        'promotionAmount',
+        'voucherAmount',
+        'discountAmount',
+        'scholarshipAmount',
+        'payableAmount',
+        'paidAmount',
+        'refundedAmount',
+        'debtAmount',
+      ].forEach((field) => calculated.add(field));
+    }
+    const result: Payload = {};
+    for (const [key, value] of Object.entries(body)) {
+      const column = writable.get(key);
+      if (!column || calculated.has(key)) {
+        throw new BadRequestException(`Field ${key} không hợp lệ hoặc chỉ đọc`);
+      }
+      this.validateValue(column, value);
+      result[key] = value;
+    }
+
+    if (!partial) {
+      for (const column of definition.columns) {
+        if (
+          !column.nullable &&
+          column.default === undefined &&
+          !calculated.has(column.property) &&
+          result[column.property] === undefined
+        ) {
+          throw new BadRequestException(`${column.property} là bắt buộc`);
+        }
+      }
+    }
+    return result;
+  }
+
+  private validateValue(column: CrmColumnDefinition, value: unknown) {
+    if (value === null && column.nullable) return;
+    if (value === null || value === undefined) {
+      throw new BadRequestException(`${column.property} không được để trống`);
+    }
+    if (
+      column.type === 'uuid' &&
+      (typeof value !== 'string' ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+          value,
+        ))
+    ) {
+      throw new BadRequestException(`${column.property} phải là UUID hợp lệ`);
+    }
+    if (['integer', 'bigint', 'decimal'].includes(column.type)) {
+      const number = Number(value);
+      if (!Number.isFinite(number) || number < 0) {
+        throw new BadRequestException(`${column.property} phải là số không âm`);
+      }
+      if (column.type === 'integer' && !Number.isInteger(number)) {
+        throw new BadRequestException(`${column.property} phải là số nguyên`);
+      }
+    }
+    if (column.type === 'boolean' && typeof value !== 'boolean') {
+      throw new BadRequestException(`${column.property} phải là boolean`);
+    }
+    if (
+      ['varchar', 'text', 'time'].includes(column.type) &&
+      typeof value !== 'string'
+    ) {
+      throw new BadRequestException(`${column.property} phải là chuỗi`);
+    }
+    if (
+      column.type === 'time' &&
+      (typeof value !== 'string' ||
+        !/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(value))
+    ) {
+      throw new BadRequestException(`${column.property} phải là giờ hợp lệ`);
+    }
+    if (
+      ['date', 'timestamptz'].includes(column.type) &&
+      (typeof value !== 'string' || Number.isNaN(Date.parse(value)))
+    ) {
+      throw new BadRequestException(`${column.property} phải là ngày hợp lệ`);
+    }
+    if (
+      column.values &&
+      (typeof value !== 'string' || !column.values.includes(value))
+    ) {
+      throw new BadRequestException(
+        `${column.property} phải thuộc một trong các giá trị: ${column.values.join(', ')}`,
+      );
+    }
+  }
+
+  private async ensureScheduleAvailable(
+    manager: EntityManager,
+    definition: CrmResourceDefinition,
+    data: Payload,
+    ignoredId?: string,
+    existing: Payload = {},
+  ) {
+    if (definition.name !== 'schedule') return;
+    const teacherId = data.teacherId ?? existing.teacherId;
+    const roomId = data.roomId ?? existing.roomId;
+    const startAt = data.startAt ?? existing.startAt;
+    const endAt = data.endAt ?? existing.endAt;
+    if (new Date(String(startAt)) >= new Date(String(endAt))) {
+      throw new BadRequestException('startAt phải nhỏ hơn endAt');
+    }
+    const qb = manager
+      .getRepository(CRM_ENTITY_MAP.schedule)
+      .createQueryBuilder('schedule')
+      .where('schedule.startAt < :endAt AND schedule.endAt > :startAt', {
+        startAt,
+        endAt,
+      })
+      .andWhere(
+        '(schedule.teacherId = :teacherId OR schedule.roomId = :roomId)',
+        {
+          teacherId,
+          roomId: roomId ?? null,
+        },
+      )
+      .andWhere('schedule.status != :cancelled', { cancelled: 'cancelled' });
+    if (ignoredId) qb.andWhere('schedule.id != :ignoredId', { ignoredId });
+    if (await qb.getExists()) {
+      throw new ConflictException('Giáo viên hoặc phòng học bị trùng lịch');
+    }
+  }
+
+  private async ensureForeignKeys(
+    manager: EntityManager,
+    definition: CrmResourceDefinition,
+    data: Payload,
+  ) {
+    for (const column of definition.columns.filter((item) => item.target)) {
+      const id = data[column.property];
+      if (id === undefined || id === null) continue;
+      if (typeof id !== 'string') {
+        throw new ConflictException(`${column.property} không hợp lệ`);
+      }
+      const exists = await this.getRepository(manager, column.target!).exists({
+        where: { id },
+      });
+      if (!exists) {
+        throw new ConflictException(
+          `${column.property} không tham chiếu đến dữ liệu tồn tại`,
+        );
+      }
+    }
+  }
+
+  private validateBusinessRules(
+    definition: CrmResourceDefinition,
+    data: Payload,
+    existing: Payload = {},
+  ) {
+    const value = (property: string) => data[property] ?? existing[property];
+    const datePairs: Array<[string, string]> = [
+      ['startDate', 'endDate'],
+      ['validFrom', 'validTo'],
+      ['startTime', 'endTime'],
+    ];
+    for (const [start, end] of datePairs) {
+      if (
+        value(start) &&
+        value(end) &&
+        String(value(start)) >= String(value(end))
+      ) {
+        throw new BadRequestException(`${start} phải nhỏ hơn ${end}`);
+      }
+    }
+    if (
+      value('score') !== undefined &&
+      value('maxScore') !== undefined &&
+      Number(value('score')) > Number(value('maxScore'))
+    ) {
+      throw new BadRequestException('score không được lớn hơn maxScore');
+    }
+    if (
+      value('discountType') === 'percentage' &&
+      Number(value('discountValue')) > 100
+    ) {
+      throw new BadRequestException(
+        'discountValue phần trăm không được quá 100',
+      );
+    }
+    if (
+      definition.name === 'receipt' &&
+      value('status') === 'cancelled' &&
+      !value('cancelReason')
+    ) {
+      throw new BadRequestException(
+        'cancelReason là bắt buộc khi hủy phiếu thu',
+      );
+    }
+  }
+
+  private async recalculateFromResource(
+    manager: EntityManager,
+    resource: string,
+    record: Payload,
+    previous?: Payload,
+  ) {
+    const children = new Set([
+      'payment',
+      'refund',
+      'transactionPromotion',
+      'transactionVoucher',
+      'transactionScholarship',
+      'manualDiscount',
+    ]);
+    if (resource === 'financeTransaction') {
+      await this.recalculateFinance(manager, String(record.id));
+    } else if (children.has(resource)) {
+      const ids = new Set(
+        [record.transactionId, previous?.transactionId]
+          .filter(Boolean)
+          .map(String),
+      );
+      for (const id of ids) await this.recalculateFinance(manager, id);
+    }
+  }
+
+  private async recalculateFinance(manager: EntityManager, id: string) {
+    const repo = manager.getRepository(CRM_ENTITY_MAP.financeTransaction);
+    const transaction = await repo.findOne({ where: { id } });
+    if (!transaction) return;
+    const sum = async (resource: string, field: string, where = '') => {
+      const row = await manager
+        .getRepository(CRM_ENTITY_MAP[resource as keyof typeof CRM_ENTITY_MAP])
+        .createQueryBuilder('item')
+        .select(`COALESCE(SUM(item.${field}), 0)`, 'total')
+        .where('item.transactionId = :id', { id })
+        .andWhere(where || '1 = 1')
+        .getRawOne<{ total: string }>();
+      return Number(row?.total ?? 0);
+    };
+    const promotionAmount = await sum('transactionPromotion', 'appliedAmount');
+    const voucherAmount = await sum('transactionVoucher', 'appliedAmount');
+    const scholarshipAmount = await sum(
+      'transactionScholarship',
+      'appliedAmount',
+    );
+    const discountAmount = await sum('manualDiscount', 'amount');
+    const paidAmount = await sum(
+      'payment',
+      'amount',
+      "item.status = 'successful'",
+    );
+    const refundedAmount = await sum(
+      'refund',
+      'amount',
+      "item.status IN ('successful', 'completed')",
+    );
+    const payableAmount = Math.max(
+      Number(transaction.tuitionFee) -
+        promotionAmount -
+        voucherAmount -
+        scholarshipAmount -
+        discountAmount,
+      0,
+    );
+    const debtAmount = Math.max(payableAmount - paidAmount + refundedAmount, 0);
+    let status = String(transaction.status);
+    if (status !== 'cancelled') {
+      status = debtAmount === 0 ? 'paid' : paidAmount > 0 ? 'partial' : 'debt';
+      if (
+        status === 'debt' &&
+        new Date(String(transaction.dueDate)) < new Date()
+      ) {
+        status = 'overdue';
+      }
+    }
+    Object.assign(transaction, {
+      promotionAmount,
+      voucherAmount,
+      scholarshipAmount,
+      discountAmount,
+      payableAmount,
+      paidAmount,
+      refundedAmount,
+      debtAmount,
+      status,
+    });
+    await repo.save(transaction);
+  }
+
+  private async deletePolymorphicReferences(
+    manager: EntityManager,
+    definition: CrmResourceDefinition,
+    id: string,
+  ) {
+    await manager
+      .getRepository(CRM_ENTITY_MAP.auditLog)
+      .delete({ entityType: definition.name, entityId: id });
+    await manager
+      .getRepository(CRM_ENTITY_MAP.messageRecipient)
+      .delete({ recipientType: definition.name, recipientId: id });
+  }
+
+  private toResponse(definition: CrmResourceDefinition, record: Payload) {
+    const response = { ...record };
+    for (const column of definition.columns) {
+      if (column.hidden) delete response[column.property];
+    }
+    return response;
+  }
+
+  private getRepository(source: DataSource | EntityManager, resource: string) {
+    const target = CRM_ENTITY_MAP[resource as keyof typeof CRM_ENTITY_MAP];
+    if (!target) throw new NotFoundException('Entity không tồn tại');
+    return source.getRepository(target) as unknown as Repository<Payload>;
+  }
+
+  private async execute<T>(callback: (manager: EntityManager) => Promise<T>) {
+    try {
+      return await this.dataSource.transaction(callback);
+    } catch (error) {
+      if (error instanceof QueryFailedError) {
+        const code = (error.driverError as { code?: string }).code;
+        if (code === '23505') throw new ConflictException('Dữ liệu đã tồn tại');
+        if (code === '23503') {
+          throw new ConflictException('Dữ liệu liên quan không hợp lệ');
+        }
+      }
+      throw error;
+    }
+  }
+}

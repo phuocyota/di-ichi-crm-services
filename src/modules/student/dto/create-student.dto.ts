@@ -1,0 +1,66 @@
+import * as Validator from 'class-validator';
+import { ApiProperty, PartialType } from '@nestjs/swagger';
+
+export class CreateStudentDto {
+  @ApiProperty({ description: 'Trường code', required: true })
+  @Validator.IsString()
+  @Validator.IsNotEmpty()
+  code!: string;
+
+  @ApiProperty({ description: 'Trường branchId', required: true })
+  @Validator.IsUUID()
+  @Validator.IsNotEmpty()
+  branchId!: string;
+
+  @ApiProperty({ description: 'Trường name', required: true })
+  @Validator.IsString()
+  @Validator.IsNotEmpty()
+  name!: string;
+
+  @ApiProperty({ description: 'Trường gender', required: false })
+  @Validator.IsOptional()
+  @Validator.IsString()
+  gender?: string;
+
+  @ApiProperty({ description: 'Trường birthDate', required: false })
+  @Validator.IsOptional()
+  @Validator.IsDateString()
+  birthDate?: string;
+
+  @ApiProperty({ description: 'Trường phone', required: false })
+  @Validator.IsOptional()
+  @Validator.IsString()
+  phone?: string;
+
+  @ApiProperty({ description: 'Trường email', required: false })
+  @Validator.IsOptional()
+  @Validator.IsString()
+  email?: string;
+
+  @ApiProperty({ description: 'Trường avatarUrl', required: false })
+  @Validator.IsOptional()
+  @Validator.IsString()
+  avatarUrl?: string;
+
+  @ApiProperty({ description: 'Trường status', required: true })
+  @Validator.IsString()
+  @Validator.IsNotEmpty()
+  status!: string;
+
+  @ApiProperty({ description: 'Trường enrollmentDate', required: false })
+  @Validator.IsOptional()
+  @Validator.IsDateString()
+  enrollmentDate?: string;
+
+  @ApiProperty({ description: 'Trường note', required: false })
+  @Validator.IsOptional()
+  @Validator.IsString()
+  note?: string;
+
+  @ApiProperty({ description: 'Trường deletedAt', required: false })
+  @Validator.IsOptional()
+  @Validator.IsDateString()
+  deletedAt?: string;
+}
+
+export class UpdateStudentDto extends PartialType(CreateStudentDto) {}

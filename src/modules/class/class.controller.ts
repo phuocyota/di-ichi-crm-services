@@ -1,0 +1,76 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiCreatedResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
+import { User } from 'src/common/decorator/user.decorator';
+import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import { Permission } from 'src/crm/permission.decorator';
+import { ClassService } from './class.service';
+import { CreateClassDto, UpdateClassDto } from './dto/create-class.dto';
+import { GetClassDto } from './dto/get-class.dto';
+import { ClassListResponseDto, ClassResponseDto } from './dto/class.dto';
+
+@ApiTags('Lớp học')
+@ApiBearerAuth('access-token')
+@Controller('class')
+export class ClassController {
+  constructor(private readonly classService: ClassService) {}
+
+  @Post()
+  @Permission('class.create')
+  @ApiOperation({ summary: 'Tạo Lớp học' })
+  @ApiCreatedResponse({ type: ClassResponseDto })
+  create(@Body() dto: CreateClassDto, @User() user: JwtPayload) {
+    return this.classService.create(dto, user);
+  }
+
+  @Get()
+  @Permission('class.read')
+  @ApiOperation({ summary: 'Lấy danh sách Lớp học' })
+  @ApiOkResponse({ type: ClassListResponseDto })
+  findAll(@Query() query: GetClassDto) {
+    return this.classService.findAll(query);
+  }
+
+  @Get(':id')
+  @Permission('class.read')
+  @ApiOperation({ summary: 'Lấy chi tiết Lớp học' })
+  @ApiOkResponse({ type: ClassResponseDto })
+  findOne(@Param('id', ParseUUIDPipe) id: string) {
+    return this.classService.findOne(id);
+  }
+
+  @Patch(':id')
+  @Permission('class.update')
+  @ApiOperation({ summary: 'Cập nhật Lớp học' })
+  @ApiOkResponse({ type: ClassResponseDto })
+  update(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateClassDto,
+    @User() user: JwtPayload,
+  ) {
+    return this.classService.update(id, dto, user);
+  }
+
+  @Delete(':id')
+  @Permission('class.delete')
+  @ApiOperation({ summary: 'Xóa Lớp học' })
+  @ApiOkResponse({ type: ClassResponseDto })
+  remove(@Param('id', ParseUUIDPipe) id: string) {
+    return this.classService.remove(id);
+  }
+}

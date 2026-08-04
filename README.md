@@ -25,6 +25,36 @@
 
 [Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
 
+## Di-Ichi CRM
+
+Ứng dụng cung cấp CRUD cho 49 resource CRM. Mỗi resource có thư mục riêng tại
+`src/modules`, gồm entity, DTO, service, controller và module theo
+`MODULE_PATTERN.md`. Registry `src/crm/crm.resources.ts` giữ metadata chung cho
+migration và các nghiệp vụ liên bảng. Mỗi resource có các endpoint `POST`,
+`GET`, `GET /:id`, `PATCH /:id` và `DELETE /:id`; tài liệu OpenAPI nằm tại
+`/swagger` khi ứng dụng chạy.
+
+Sao chép `.env.example` thành `.env` và cấu hình PostgreSQL trước khi khởi
+động. TypeORM đang bật `synchronize: true` ở mọi môi trường theo yêu cầu của
+dự án. Cần sao lưu database trước khi triển khai thay đổi entity lên production.
+
+Migration vẫn được hỗ trợ:
+
+```bash
+npm run migration:run
+npm run migration:revert
+```
+
+Khi cập nhật metadata ERD trong registry, tái tạo đồng bộ các entity và module:
+
+```bash
+npm run generate:crud
+```
+
+Không chạy migration đồng thời trên nhiều instance trong lúc ứng dụng khác
+đang tự đồng bộ schema. Role `super_admin` và các permission theo mẫu
+`resource.action` được tự động seed khi ứng dụng khởi động.
+
 ## Project setup
 
 ```bash

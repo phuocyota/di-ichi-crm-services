@@ -1,0 +1,39 @@
+import { Column, Entity, Unique, JoinColumn, ManyToOne } from 'typeorm';
+import { BaseEntity } from 'src/common/sql/base.entity';
+import { StaffEntity } from '../staff/staff.entity';
+
+export enum UserStatus {
+  ACTIVE = 'ACTIVE',
+  INACTIVE = 'INACTIVE',
+}
+
+@Entity('user')
+@Unique('uq_user_0', ['staffId'])
+export class UserAccountEntity extends BaseEntity {
+  @Column({ name: 'staff_id', type: 'uuid', nullable: true })
+  staffId?: string | null;
+
+  @ManyToOne(() => StaffEntity, { nullable: true, onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'staff_id' })
+  staff?: StaffEntity | null;
+
+  @Column({ name: 'email', type: 'varchar', unique: true })
+  email!: string;
+
+  @Column({ name: 'password_hash', type: 'varchar', select: false })
+  passwordHash!: string;
+
+  @Column({
+    name: 'status',
+    type: 'enum',
+    enum: UserStatus,
+    enumName: 'user_status_enum',
+  })
+  status!: UserStatus;
+
+  @Column({ name: 'last_login_at', type: 'timestamptz', nullable: true })
+  lastLoginAt?: Date | null;
+
+  @Column({ name: 'locked_at', type: 'timestamptz', nullable: true })
+  lockedAt?: Date | null;
+}

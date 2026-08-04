@@ -1,0 +1,46 @@
+import { Column, Entity, JoinColumn, ManyToOne } from 'typeorm';
+import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchEntity } from '../branch/branch.entity';
+
+@Entity('student')
+export class StudentEntity extends BaseEntity {
+  @Column({ name: 'code', type: 'varchar', unique: true })
+  code!: string;
+
+  @Column({ name: 'branch_id', type: 'uuid' })
+  branchId!: string;
+
+  @ManyToOne(() => BranchEntity, { nullable: false, onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'branch_id' })
+  branch!: BranchEntity;
+
+  @Column({ name: 'name', type: 'varchar' })
+  name!: string;
+
+  @Column({ name: 'gender', type: 'varchar', nullable: true })
+  gender?: string | null;
+
+  @Column({ name: 'birth_date', type: 'date', nullable: true })
+  birthDate?: string | null;
+
+  @Column({ name: 'phone', type: 'varchar', nullable: true })
+  phone?: string | null;
+
+  @Column({ name: 'email', type: 'varchar', nullable: true })
+  email?: string | null;
+
+  @Column({ name: 'avatar_url', type: 'text', nullable: true })
+  avatarUrl?: string | null;
+
+  @Column({ name: 'status', type: 'varchar' })
+  status!: string;
+
+  @Column({ name: 'enrollment_date', type: 'date', nullable: true })
+  enrollmentDate?: string | null;
+
+  @Column({ name: 'note', type: 'text', nullable: true })
+  note?: string | null;
+
+  @Column({ name: 'deleted_at', type: 'timestamptz', nullable: true })
+  deletedAt?: Date | null;
+}
