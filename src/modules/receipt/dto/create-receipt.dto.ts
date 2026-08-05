@@ -1,5 +1,6 @@
 import * as Validator from 'class-validator';
 import { ApiProperty, PartialType } from '@nestjs/swagger';
+import { ReceiptStatus } from '../receipt.enum';
 
 export class CreateReceiptDto {
   @ApiProperty({ description: 'Trường code', required: true })
@@ -20,12 +21,11 @@ export class CreateReceiptDto {
   @ApiProperty({
     description: 'Trường status',
     required: true,
-    enum: ['active', 'cancelled'],
+    enum: ReceiptStatus,
   })
-  @Validator.IsIn(['active', 'cancelled'])
-  @Validator.IsString()
+  @Validator.IsEnum(ReceiptStatus)
   @Validator.IsNotEmpty()
-  status!: string;
+  status!: ReceiptStatus;
 
   @ApiProperty({ description: 'Trường issuedAt', required: true })
   @Validator.IsDateString()

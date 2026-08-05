@@ -2,6 +2,7 @@ import * as Transformer from 'class-transformer';
 import * as Validator from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { PaginationRequestDto } from 'src/common/dto/pagination.dto';
+import { HomeworkSubmissionStatus } from '../homework-submission.enum';
 
 export class GetHomeworkSubmissionDto extends PaginationRequestDto {
   @ApiPropertyOptional({ description: 'Lọc theo trường homeworkId' })
@@ -16,9 +17,8 @@ export class GetHomeworkSubmissionDto extends PaginationRequestDto {
 
   @ApiPropertyOptional({ description: 'Lọc theo trường status' })
   @Validator.IsOptional()
-  @Validator.IsIn(['submitted', 'missing', 'late'])
-  @Validator.IsString()
-  status?: string;
+  @Validator.IsEnum(HomeworkSubmissionStatus)
+  status?: HomeworkSubmissionStatus;
 
   @ApiPropertyOptional({ description: 'Lọc theo trường submittedAt' })
   @Validator.IsOptional()

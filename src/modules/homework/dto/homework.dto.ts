@@ -1,6 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { BaseDto } from 'src/common/dto/base.dto';
 import { PaginationResponseDto } from 'src/common/dto/pagination.dto';
+import { HomeworkStatus } from '../homework.enum';
 
 export class HomeworkResponseDto extends BaseDto {
   @ApiProperty({ description: 'Trường classId', required: true })
@@ -18,9 +19,9 @@ export class HomeworkResponseDto extends BaseDto {
   @ApiProperty({
     description: 'Trường status',
     required: true,
-    enum: ['assigned', 'closed', 'cancelled'],
+    enum: HomeworkStatus,
   })
-  status!: string;
+  status!: HomeworkStatus;
 
   @ApiProperty({ description: 'Trường note', required: false })
   note?: string | null;

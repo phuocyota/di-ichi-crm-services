@@ -3,6 +3,7 @@ import { BaseEntity } from 'src/common/sql/base.entity';
 import { PaymentEntity } from '../payment/payment.entity';
 import { FinanceTransactionEntity } from '../finance-transaction/finance-transaction.entity';
 import { UserAccountEntity } from '../user-account/user-account.entity';
+import { ReceiptStatus } from './receipt.enum';
 
 @Entity('receipt')
 @Unique('uq_receipt_0', ['paymentId'])
@@ -28,7 +29,7 @@ export class ReceiptEntity extends BaseEntity {
   transaction!: FinanceTransactionEntity;
 
   @Column({ name: 'status', type: 'varchar' })
-  status!: string;
+  status!: ReceiptStatus;
 
   @Column({ name: 'issued_at', type: 'timestamptz' })
   issuedAt!: Date;

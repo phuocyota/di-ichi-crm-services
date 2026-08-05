@@ -2,6 +2,7 @@ import * as Transformer from 'class-transformer';
 import * as Validator from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { PaginationRequestDto } from 'src/common/dto/pagination.dto';
+import { QrPaymentStatus } from '../qr-payment.enum';
 
 export class GetQrPaymentDto extends PaginationRequestDto {
   @ApiPropertyOptional({ description: 'Lọc theo trường transactionId' })
@@ -18,9 +19,8 @@ export class GetQrPaymentDto extends PaginationRequestDto {
 
   @ApiPropertyOptional({ description: 'Lọc theo trường status' })
   @Validator.IsOptional()
-  @Validator.IsIn(['pending', 'paid', 'expired', 'cancelled'])
-  @Validator.IsString()
-  status?: string;
+  @Validator.IsEnum(QrPaymentStatus)
+  status?: QrPaymentStatus;
 
   @ApiPropertyOptional({ description: 'Lọc theo trường expiresAt' })
   @Validator.IsOptional()

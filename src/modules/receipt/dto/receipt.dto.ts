@@ -1,6 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { BaseDto } from 'src/common/dto/base.dto';
 import { PaginationResponseDto } from 'src/common/dto/pagination.dto';
+import { ReceiptStatus } from '../receipt.enum';
 
 export class ReceiptResponseDto extends BaseDto {
   @ApiProperty({ description: 'Trường code', required: true })
@@ -15,9 +16,9 @@ export class ReceiptResponseDto extends BaseDto {
   @ApiProperty({
     description: 'Trường status',
     required: true,
-    enum: ['active', 'cancelled'],
+    enum: ReceiptStatus,
   })
-  status!: string;
+  status!: ReceiptStatus;
 
   @ApiProperty({ description: 'Trường issuedAt', required: true })
   issuedAt!: string;

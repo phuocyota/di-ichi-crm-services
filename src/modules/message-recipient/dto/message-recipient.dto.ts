@@ -1,6 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { BaseDto } from 'src/common/dto/base.dto';
 import { PaginationResponseDto } from 'src/common/dto/pagination.dto';
+import { MessageDeliveryStatus } from '../message-recipient.enum';
 
 export class MessageRecipientResponseDto extends BaseDto {
   @ApiProperty({ description: 'Trường messageJobId', required: true })
@@ -15,9 +16,9 @@ export class MessageRecipientResponseDto extends BaseDto {
   @ApiProperty({
     description: 'Trường deliveryStatus',
     required: true,
-    enum: ['queued', 'sent', 'delivered', 'failed'],
+    enum: MessageDeliveryStatus,
   })
-  deliveryStatus!: string;
+  deliveryStatus!: MessageDeliveryStatus;
 
   @ApiProperty({ description: 'Trường deliveredAt', required: false })
   deliveredAt?: string | null;

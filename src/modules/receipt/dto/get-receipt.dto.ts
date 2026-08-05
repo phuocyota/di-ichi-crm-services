@@ -1,6 +1,7 @@
 import * as Validator from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { PaginationRequestDto } from 'src/common/dto/pagination.dto';
+import { ReceiptStatus } from '../receipt.enum';
 
 export class GetReceiptDto extends PaginationRequestDto {
   @ApiPropertyOptional({ description: 'Lọc theo trường code' })
@@ -20,9 +21,8 @@ export class GetReceiptDto extends PaginationRequestDto {
 
   @ApiPropertyOptional({ description: 'Lọc theo trường status' })
   @Validator.IsOptional()
-  @Validator.IsIn(['active', 'cancelled'])
-  @Validator.IsString()
-  status?: string;
+  @Validator.IsEnum(ReceiptStatus)
+  status?: ReceiptStatus;
 
   @ApiPropertyOptional({ description: 'Lọc theo trường issuedAt' })
   @Validator.IsOptional()

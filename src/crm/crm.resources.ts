@@ -218,7 +218,9 @@ export const CRM_RESOURCES: CrmResourceDefinition[] = [
       fk('branchId', 'branch'),
       c('startAt', 'timestamptz'),
       c('endAt', 'timestamptz'),
-      c('status', 'varchar', {
+      c('status', 'enum', {
+        enumName: 'ScheduleStatus',
+        databaseEnumName: 'schedule_status_enum',
         values: [
           'active',
           'upcoming',

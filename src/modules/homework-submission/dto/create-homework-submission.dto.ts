@@ -1,6 +1,7 @@
 import * as Transformer from 'class-transformer';
 import * as Validator from 'class-validator';
 import { ApiProperty, PartialType } from '@nestjs/swagger';
+import { HomeworkSubmissionStatus } from '../homework-submission.enum';
 
 export class CreateHomeworkSubmissionDto {
   @ApiProperty({ description: 'Trường homeworkId', required: true })
@@ -16,12 +17,11 @@ export class CreateHomeworkSubmissionDto {
   @ApiProperty({
     description: 'Trường status',
     required: true,
-    enum: ['submitted', 'missing', 'late'],
+    enum: HomeworkSubmissionStatus,
   })
-  @Validator.IsIn(['submitted', 'missing', 'late'])
-  @Validator.IsString()
+  @Validator.IsEnum(HomeworkSubmissionStatus)
   @Validator.IsNotEmpty()
-  status!: string;
+  status!: HomeworkSubmissionStatus;
 
   @ApiProperty({ description: 'Trường submittedAt', required: false })
   @Validator.IsOptional()

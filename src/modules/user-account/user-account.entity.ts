@@ -1,11 +1,7 @@
 import { Column, Entity, Unique, JoinColumn, ManyToOne } from 'typeorm';
 import { BaseEntity } from 'src/common/sql/base.entity';
 import { StaffEntity } from '../staff/staff.entity';
-
-export enum UserStatus {
-  ACTIVE = 'ACTIVE',
-  INACTIVE = 'INACTIVE',
-}
+import { UserStatus } from './user-account.enum';
 
 @Entity('user')
 @Unique('uq_user_0', ['staffId'])

@@ -1,6 +1,6 @@
 import * as Validator from 'class-validator';
 import { ApiProperty, PartialType } from '@nestjs/swagger';
-import { UserStatus } from '../user-account.entity';
+import { UserStatus } from '../user-account.enum';
 
 export class CreateUserAccountDto {
   @ApiProperty({ description: 'Trường staffId', required: false })

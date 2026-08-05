@@ -1,7 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { BaseDto } from 'src/common/dto/base.dto';
 import { PaginationResponseDto } from 'src/common/dto/pagination.dto';
-import { UserStatus } from '../user-account.entity';
+import { UserStatus } from '../user-account.enum';
 
 export class UserAccountResponseDto extends BaseDto {
   @ApiProperty({ description: 'Trường staffId', required: false })

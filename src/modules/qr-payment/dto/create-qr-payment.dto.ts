@@ -1,6 +1,7 @@
 import * as Transformer from 'class-transformer';
 import * as Validator from 'class-validator';
 import { ApiProperty, PartialType } from '@nestjs/swagger';
+import { QrPaymentStatus } from '../qr-payment.enum';
 
 export class CreateQrPaymentDto {
   @ApiProperty({ description: 'Trường transactionId', required: true })
@@ -23,12 +24,11 @@ export class CreateQrPaymentDto {
   @ApiProperty({
     description: 'Trường status',
     required: true,
-    enum: ['pending', 'paid', 'expired', 'cancelled'],
+    enum: QrPaymentStatus,
   })
-  @Validator.IsIn(['pending', 'paid', 'expired', 'cancelled'])
-  @Validator.IsString()
+  @Validator.IsEnum(QrPaymentStatus)
   @Validator.IsNotEmpty()
-  status!: string;
+  status!: QrPaymentStatus;
 
   @ApiProperty({ description: 'Trường expiresAt', required: true })
   @Validator.IsDateString()

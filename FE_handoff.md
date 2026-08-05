@@ -1,5 +1,7 @@
 # FE Handoff — Di-Ichi CRM API
 
+> Cập nhật từ source backend ngày 05/08/2026. Swagger runtime tại `/swagger` là nguồn đối chiếu cuối cùng khi contract thay đổi.
+
 ## 1. Tổng quan
 
 - Backend: NestJS + TypeORM + PostgreSQL.
@@ -150,6 +152,8 @@ interface BaseResponse {
 
 ## 5. Enum đang được validate
 
+Các field dưới đây là contract enum chính thức của backend. Giá trị có phân biệt chữ hoa/chữ thường; FE nên khai báo tập hằng dùng chung thay vì hard-code ở từng màn hình.
+
 | Field/resource                               | Giá trị                                                            |
 | -------------------------------------------- | ------------------------------------------------------------------ |
 | `class-staff.role`                           | `teacher`, `assistant`                                             |
@@ -167,6 +171,92 @@ interface BaseResponse {
 | `user-account.status`                        | `ACTIVE`, `INACTIVE`                                               |
 | `message-job.status`                         | `queued`, `processing`, `completed`, `failed`                      |
 | `message-recipient.deliveryStatus`           | `queued`, `sent`, `delivered`, `failed`                            |
+
+Gợi ý khai báo phía FE:
+
+```ts
+export const SCHEDULE_STATUS = [
+  'active',
+  'upcoming',
+  'checked',
+  'conflict',
+  'cancelled',
+  'makeup',
+] as const;
+export type ScheduleStatus = (typeof SCHEDULE_STATUS)[number];
+
+export const HOMEWORK_STATUS = [
+  'assigned',
+  'closed',
+  'cancelled',
+] as const;
+export type HomeworkStatus = (typeof HOMEWORK_STATUS)[number];
+
+export const HOMEWORK_SUBMISSION_STATUS = [
+  'submitted',
+  'missing',
+  'late',
+] as const;
+export type HomeworkSubmissionStatus =
+  (typeof HOMEWORK_SUBMISSION_STATUS)[number];
+
+export const FINANCE_TRANSACTION_STATUS = [
+  'paid',
+  'partial',
+  'debt',
+  'overdue',
+  'cancelled',
+] as const;
+export type FinanceTransactionStatus =
+  (typeof FINANCE_TRANSACTION_STATUS)[number];
+
+export const PAYMENT_STATUS = [
+  'pending',
+  'successful',
+  'cancelled',
+  'reversed',
+] as const;
+export type PaymentStatus = (typeof PAYMENT_STATUS)[number];
+
+export const RECEIPT_STATUS = ['active', 'cancelled'] as const;
+export type ReceiptStatus = (typeof RECEIPT_STATUS)[number];
+
+export const DEBT_SCHEDULE_STATUS = [
+  'pending',
+  'paid',
+  'overdue',
+  'cancelled',
+] as const;
+export type DebtScheduleStatus = (typeof DEBT_SCHEDULE_STATUS)[number];
+
+export const QR_PAYMENT_STATUS = [
+  'pending',
+  'paid',
+  'expired',
+  'cancelled',
+] as const;
+export type QrPaymentStatus = (typeof QR_PAYMENT_STATUS)[number];
+
+export const USER_STATUS = ['ACTIVE', 'INACTIVE'] as const;
+export type UserStatus = (typeof USER_STATUS)[number];
+
+export const MESSAGE_JOB_STATUS = [
+  'queued',
+  'processing',
+  'completed',
+  'failed',
+] as const;
+export type MessageJobStatus = (typeof MESSAGE_JOB_STATUS)[number];
+
+export const MESSAGE_DELIVERY_STATUS = [
+  'queued',
+  'sent',
+  'delivered',
+  'failed',
+] as const;
+export type MessageDeliveryStatus =
+  (typeof MESSAGE_DELIVERY_STATUS)[number];
+```
 
 Các status khác vẫn là string theo ERD draft; FE chưa nên tự hard-code thêm state machine nếu chưa có xác nhận nghiệp vụ.
 

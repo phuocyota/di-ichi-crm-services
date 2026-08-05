@@ -2,6 +2,7 @@ import { Column, Entity, JoinColumn, ManyToOne } from 'typeorm';
 import { BaseEntity } from 'src/common/sql/base.entity';
 import { FinanceTransactionEntity } from '../finance-transaction/finance-transaction.entity';
 import { StaffEntity } from '../staff/staff.entity';
+import { PaymentStatus } from './payment.enum';
 
 @Entity('payment')
 export class PaymentEntity extends BaseEntity {
@@ -28,7 +29,7 @@ export class PaymentEntity extends BaseEntity {
   externalReference?: string | null;
 
   @Column({ name: 'status', type: 'varchar' })
-  status!: string;
+  status!: PaymentStatus;
 
   @Column({ name: 'collector_id', type: 'uuid', nullable: true })
   collectorId?: string | null;

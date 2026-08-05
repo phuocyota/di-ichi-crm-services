@@ -1,6 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { BaseDto } from 'src/common/dto/base.dto';
 import { PaginationResponseDto } from 'src/common/dto/pagination.dto';
+import { PaymentStatus } from '../payment.enum';
 
 export class PaymentResponseDto extends BaseDto {
   @ApiProperty({ description: 'Trường transactionId', required: true })
@@ -25,9 +26,9 @@ export class PaymentResponseDto extends BaseDto {
   @ApiProperty({
     description: 'Trường status',
     required: true,
-    enum: ['pending', 'successful', 'cancelled', 'reversed'],
+    enum: PaymentStatus,
   })
-  status!: string;
+  status!: PaymentStatus;
 
   @ApiProperty({ description: 'Trường collectorId', required: false })
   collectorId?: string | null;

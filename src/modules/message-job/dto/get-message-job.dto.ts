@@ -2,6 +2,7 @@ import * as Transformer from 'class-transformer';
 import * as Validator from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { PaginationRequestDto } from 'src/common/dto/pagination.dto';
+import { MessageJobStatus } from '../message-job.enum';
 
 export class GetMessageJobDto extends PaginationRequestDto {
   @ApiPropertyOptional({ description: 'Lọc theo trường createdBy' })
@@ -21,9 +22,8 @@ export class GetMessageJobDto extends PaginationRequestDto {
 
   @ApiPropertyOptional({ description: 'Lọc theo trường status' })
   @Validator.IsOptional()
-  @Validator.IsIn(['queued', 'processing', 'completed', 'failed'])
-  @Validator.IsString()
-  status?: string;
+  @Validator.IsEnum(MessageJobStatus)
+  status?: MessageJobStatus;
 
   @ApiPropertyOptional({ description: 'Lọc theo trường recipientCount' })
   @Validator.IsOptional()

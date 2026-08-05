@@ -1,6 +1,7 @@
 import * as Transformer from 'class-transformer';
 import * as Validator from 'class-validator';
 import { ApiProperty, PartialType } from '@nestjs/swagger';
+import { DebtScheduleStatus } from '../debt-schedule.enum';
 
 export class CreateDebtScheduleDto {
   @ApiProperty({ description: 'Trường transactionId', required: true })
@@ -23,12 +24,11 @@ export class CreateDebtScheduleDto {
   @ApiProperty({
     description: 'Trường status',
     required: true,
-    enum: ['pending', 'paid', 'overdue', 'cancelled'],
+    enum: DebtScheduleStatus,
   })
-  @Validator.IsIn(['pending', 'paid', 'overdue', 'cancelled'])
-  @Validator.IsString()
+  @Validator.IsEnum(DebtScheduleStatus)
   @Validator.IsNotEmpty()
-  status!: string;
+  status!: DebtScheduleStatus;
 
   @ApiProperty({ description: 'Trường note', required: false })
   @Validator.IsOptional()

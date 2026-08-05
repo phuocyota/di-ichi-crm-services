@@ -1,6 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { BaseDto } from 'src/common/dto/base.dto';
 import { PaginationResponseDto } from 'src/common/dto/pagination.dto';
+import { FinanceTransactionStatus } from '../finance-transaction.enum';
 
 export class FinanceTransactionResponseDto extends BaseDto {
   @ApiProperty({ description: 'Trường code', required: true })
@@ -45,9 +46,9 @@ export class FinanceTransactionResponseDto extends BaseDto {
   @ApiProperty({
     description: 'Trường status',
     required: true,
-    enum: ['paid', 'partial', 'debt', 'overdue', 'cancelled'],
+    enum: FinanceTransactionStatus,
   })
-  status!: string;
+  status!: FinanceTransactionStatus;
 
   @ApiProperty({ description: 'Trường dueDate', required: true })
   dueDate!: string;

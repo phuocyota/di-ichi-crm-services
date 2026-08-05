@@ -3,6 +3,7 @@ import { BaseEntity } from 'src/common/sql/base.entity';
 import { HomeworkEntity } from '../homework/homework.entity';
 import { StudentEntity } from '../student/student.entity';
 import { UserAccountEntity } from '../user-account/user-account.entity';
+import { HomeworkSubmissionStatus } from './homework-submission.enum';
 
 @Entity('homework_submission')
 @Unique('uq_homework_submission_0', ['homeworkId', 'studentId'])
@@ -22,7 +23,7 @@ export class HomeworkSubmissionEntity extends BaseEntity {
   student!: StudentEntity;
 
   @Column({ name: 'status', type: 'varchar' })
-  status!: string;
+  status!: HomeworkSubmissionStatus;
 
   @Column({ name: 'submitted_at', type: 'timestamptz', nullable: true })
   submittedAt?: Date | null;

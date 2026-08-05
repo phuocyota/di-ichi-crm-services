@@ -1,6 +1,7 @@
 import { Column, Entity, JoinColumn, ManyToOne } from 'typeorm';
 import { BaseEntity } from 'src/common/sql/base.entity';
 import { FinanceTransactionEntity } from '../finance-transaction/finance-transaction.entity';
+import { QrPaymentStatus } from './qr-payment.enum';
 
 @Entity('qr_payment')
 export class QrPaymentEntity extends BaseEntity {
@@ -21,7 +22,7 @@ export class QrPaymentEntity extends BaseEntity {
   qrContent!: string;
 
   @Column({ name: 'status', type: 'varchar' })
-  status!: string;
+  status!: QrPaymentStatus;
 
   @Column({ name: 'expires_at', type: 'timestamptz' })
   expiresAt!: Date;

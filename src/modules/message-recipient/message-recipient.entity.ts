@@ -1,6 +1,7 @@
 import { Column, Entity, JoinColumn, ManyToOne } from 'typeorm';
 import { BaseEntity } from 'src/common/sql/base.entity';
 import { MessageJobEntity } from '../message-job/message-job.entity';
+import { MessageDeliveryStatus } from './message-recipient.enum';
 
 @Entity('message_recipient')
 export class MessageRecipientEntity extends BaseEntity {
@@ -18,7 +19,7 @@ export class MessageRecipientEntity extends BaseEntity {
   recipientId!: string;
 
   @Column({ name: 'delivery_status', type: 'varchar' })
-  deliveryStatus!: string;
+  deliveryStatus!: MessageDeliveryStatus;
 
   @Column({ name: 'delivered_at', type: 'timestamptz', nullable: true })
   deliveredAt?: Date | null;

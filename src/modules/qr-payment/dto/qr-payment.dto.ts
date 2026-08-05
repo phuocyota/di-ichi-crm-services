@@ -1,6 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { BaseDto } from 'src/common/dto/base.dto';
 import { PaginationResponseDto } from 'src/common/dto/pagination.dto';
+import { QrPaymentStatus } from '../qr-payment.enum';
 
 export class QrPaymentResponseDto extends BaseDto {
   @ApiProperty({ description: 'Trường transactionId', required: true })
@@ -15,9 +16,9 @@ export class QrPaymentResponseDto extends BaseDto {
   @ApiProperty({
     description: 'Trường status',
     required: true,
-    enum: ['pending', 'paid', 'expired', 'cancelled'],
+    enum: QrPaymentStatus,
   })
-  status!: string;
+  status!: QrPaymentStatus;
 
   @ApiProperty({ description: 'Trường expiresAt', required: true })
   expiresAt!: string;

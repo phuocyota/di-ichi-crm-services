@@ -1,6 +1,7 @@
 import * as Transformer from 'class-transformer';
 import * as Validator from 'class-validator';
 import { ApiProperty, PartialType } from '@nestjs/swagger';
+import { FinanceTransactionStatus } from '../finance-transaction.enum';
 
 export class CreateFinanceTransactionDto {
   @ApiProperty({ description: 'Trường code', required: true })
@@ -33,12 +34,11 @@ export class CreateFinanceTransactionDto {
   @ApiProperty({
     description: 'Trường status',
     required: true,
-    enum: ['paid', 'partial', 'debt', 'overdue', 'cancelled'],
+    enum: FinanceTransactionStatus,
   })
-  @Validator.IsIn(['paid', 'partial', 'debt', 'overdue', 'cancelled'])
-  @Validator.IsString()
+  @Validator.IsEnum(FinanceTransactionStatus)
   @Validator.IsNotEmpty()
-  status!: string;
+  status!: FinanceTransactionStatus;
 
   @ApiProperty({ description: 'Trường dueDate', required: true })
   @Validator.IsDateString()

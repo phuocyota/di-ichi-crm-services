@@ -1,6 +1,7 @@
 import { Column, Entity, JoinColumn, ManyToOne } from 'typeorm';
 import { BaseEntity } from 'src/common/sql/base.entity';
 import { UserAccountEntity } from '../user-account/user-account.entity';
+import { MessageJobStatus } from './message-job.enum';
 
 @Entity('message_job')
 export class MessageJobEntity extends BaseEntity {
@@ -18,7 +19,7 @@ export class MessageJobEntity extends BaseEntity {
   content!: string;
 
   @Column({ name: 'status', type: 'varchar' })
-  status!: string;
+  status!: MessageJobStatus;
 
   @Column({ name: 'recipient_count', type: 'integer', default: 0 })
   recipientCount!: number;

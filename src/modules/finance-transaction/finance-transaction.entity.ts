@@ -4,6 +4,7 @@ import { StudentEntity } from '../student/student.entity';
 import { ClassEntity } from '../class/class.entity';
 import { BranchEntity } from '../branch/branch.entity';
 import { StaffEntity } from '../staff/staff.entity';
+import { FinanceTransactionStatus } from './finance-transaction.enum';
 
 @Entity('finance_transaction')
 @Index('idx_finance_transaction_0', ['studentId', 'status', 'dueDate'])
@@ -60,7 +61,7 @@ export class FinanceTransactionEntity extends BaseEntity {
   debtAmount!: number;
 
   @Column({ name: 'status', type: 'varchar' })
-  status!: string;
+  status!: FinanceTransactionStatus;
 
   @Column({ name: 'due_date', type: 'date' })
   dueDate!: string;

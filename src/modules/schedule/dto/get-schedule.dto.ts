@@ -1,6 +1,7 @@
 import * as Validator from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { PaginationRequestDto } from 'src/common/dto/pagination.dto';
+import { ScheduleStatus } from '../schedule.enum';
 
 export class GetScheduleDto extends PaginationRequestDto {
   @ApiPropertyOptional({ description: 'Lọc theo trường classId' })
@@ -35,16 +36,8 @@ export class GetScheduleDto extends PaginationRequestDto {
 
   @ApiPropertyOptional({ description: 'Lọc theo trường status' })
   @Validator.IsOptional()
-  @Validator.IsIn([
-    'active',
-    'upcoming',
-    'checked',
-    'conflict',
-    'cancelled',
-    'makeup',
-  ])
-  @Validator.IsString()
-  status?: string;
+  @Validator.IsEnum(ScheduleStatus)
+  status?: ScheduleStatus;
 
   @ApiPropertyOptional({ description: 'Lọc theo trường parentScheduleId' })
   @Validator.IsOptional()

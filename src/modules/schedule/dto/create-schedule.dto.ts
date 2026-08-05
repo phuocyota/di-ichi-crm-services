@@ -1,5 +1,6 @@
 import * as Validator from 'class-validator';
 import { ApiProperty, PartialType } from '@nestjs/swagger';
+import { ScheduleStatus } from '../schedule.enum';
 
 export class CreateScheduleDto {
   @ApiProperty({ description: 'Trường classId', required: true })
@@ -35,19 +36,11 @@ export class CreateScheduleDto {
   @ApiProperty({
     description: 'Trường status',
     required: true,
-    enum: ['active', 'upcoming', 'checked', 'conflict', 'cancelled', 'makeup'],
+    enum: ScheduleStatus,
   })
-  @Validator.IsIn([
-    'active',
-    'upcoming',
-    'checked',
-    'conflict',
-    'cancelled',
-    'makeup',
-  ])
-  @Validator.IsString()
+  @Validator.IsEnum(ScheduleStatus)
   @Validator.IsNotEmpty()
-  status!: string;
+  status!: ScheduleStatus;
 
   @ApiProperty({ description: 'Trường lessonNote', required: false })
   @Validator.IsOptional()

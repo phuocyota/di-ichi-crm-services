@@ -1,6 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { BaseDto } from 'src/common/dto/base.dto';
 import { PaginationResponseDto } from 'src/common/dto/pagination.dto';
+import { ScheduleStatus } from '../schedule.enum';
 
 export class ScheduleResponseDto extends BaseDto {
   @ApiProperty({ description: 'Trường classId', required: true })
@@ -24,9 +25,9 @@ export class ScheduleResponseDto extends BaseDto {
   @ApiProperty({
     description: 'Trường status',
     required: true,
-    enum: ['active', 'upcoming', 'checked', 'conflict', 'cancelled', 'makeup'],
+    enum: ScheduleStatus,
   })
-  status!: string;
+  status!: ScheduleStatus;
 
   @ApiProperty({ description: 'Trường lessonNote', required: false })
   lessonNote?: string | null;

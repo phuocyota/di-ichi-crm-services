@@ -1,6 +1,7 @@
 import * as Transformer from 'class-transformer';
 import * as Validator from 'class-validator';
 import { ApiProperty, PartialType } from '@nestjs/swagger';
+import { MessageJobStatus } from '../message-job.enum';
 
 export class CreateMessageJobDto {
   @ApiProperty({ description: 'Trường audience', required: true })
@@ -21,12 +22,11 @@ export class CreateMessageJobDto {
   @ApiProperty({
     description: 'Trường status',
     required: true,
-    enum: ['queued', 'processing', 'completed', 'failed'],
+    enum: MessageJobStatus,
   })
-  @Validator.IsIn(['queued', 'processing', 'completed', 'failed'])
-  @Validator.IsString()
+  @Validator.IsEnum(MessageJobStatus)
   @Validator.IsNotEmpty()
-  status!: string;
+  status!: MessageJobStatus;
 
   @ApiProperty({ description: 'Trường recipientCount', required: false })
   @Validator.IsOptional()

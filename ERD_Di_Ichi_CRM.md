@@ -935,20 +935,20 @@ trong cùng một lớp.
 
 #### SCHEDULE — Buổi học thực tế
 
-| Field                | Mô tả                                                               |
-| -------------------- | ------------------------------------------------------------------- |
-| `id`                 | Khóa chính buổi học.                                                |
-| `class_id`           | Lớp của buổi học.                                                   |
-| `teacher_id`         | Giáo viên thực tế của buổi; có thể khác giáo viên mặc định của lớp. |
-| `room_id`            | Phòng thực tế của buổi.                                             |
-| `branch_id`          | Cơ sở diễn ra buổi học.                                             |
-| `start_at`           | Ngày giờ bắt đầu có timezone.                                       |
-| `end_at`             | Ngày giờ kết thúc có timezone.                                      |
-| `status`             | `active`, `upcoming`, `checked`, `conflict`, `cancelled`, `makeup`. |
-| `lesson_note`        | Nội dung/bài học của buổi.                                          |
-| `teacher_note`       | Ghi chú riêng của giáo viên.                                        |
-| `parent_schedule_id` | Buổi gốc khi đây là bản sao hoặc buổi học bù.                       |
-| `cancelled_at`       | Thời điểm hủy buổi học.                                             |
+| Field                | Mô tả                                                                                                       |
+| -------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `id`                 | Khóa chính buổi học.                                                                                        |
+| `class_id`           | Lớp của buổi học.                                                                                           |
+| `teacher_id`         | Giáo viên thực tế của buổi; có thể khác giáo viên mặc định của lớp.                                         |
+| `room_id`            | Phòng thực tế của buổi.                                                                                     |
+| `branch_id`          | Cơ sở diễn ra buổi học.                                                                                     |
+| `start_at`           | Ngày giờ bắt đầu có timezone.                                                                               |
+| `end_at`             | Ngày giờ kết thúc có timezone.                                                                              |
+| `status`             | PostgreSQL enum `schedule_status_enum`: `active`, `upcoming`, `checked`, `conflict`, `cancelled`, `makeup`. |
+| `lesson_note`        | Nội dung/bài học của buổi.                                                                                  |
+| `teacher_note`       | Ghi chú riêng của giáo viên.                                                                                |
+| `parent_schedule_id` | Buổi gốc khi đây là bản sao hoặc buổi học bù.                                                               |
+| `cancelled_at`       | Thời điểm hủy buổi học.                                                                                     |
 
 ### 7.5 Điểm danh, bài tập, điểm số và tài liệu
 

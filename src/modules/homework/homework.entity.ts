@@ -2,6 +2,7 @@ import { Column, Entity, JoinColumn, ManyToOne } from 'typeorm';
 import { BaseEntity } from 'src/common/sql/base.entity';
 import { ClassEntity } from '../class/class.entity';
 import { ScheduleEntity } from '../schedule/schedule.entity';
+import { HomeworkStatus } from './homework.enum';
 
 @Entity('homework')
 export class HomeworkEntity extends BaseEntity {
@@ -26,7 +27,7 @@ export class HomeworkEntity extends BaseEntity {
   deadline!: Date;
 
   @Column({ name: 'status', type: 'varchar' })
-  status!: string;
+  status!: HomeworkStatus;
 
   @Column({ name: 'note', type: 'text', nullable: true })
   note?: string | null;

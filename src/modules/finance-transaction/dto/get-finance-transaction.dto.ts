@@ -2,6 +2,7 @@ import * as Transformer from 'class-transformer';
 import * as Validator from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { PaginationRequestDto } from 'src/common/dto/pagination.dto';
+import { FinanceTransactionStatus } from '../finance-transaction.enum';
 
 export class GetFinanceTransactionDto extends PaginationRequestDto {
   @ApiPropertyOptional({ description: 'Lọc theo trường code' })
@@ -89,9 +90,8 @@ export class GetFinanceTransactionDto extends PaginationRequestDto {
 
   @ApiPropertyOptional({ description: 'Lọc theo trường status' })
   @Validator.IsOptional()
-  @Validator.IsIn(['paid', 'partial', 'debt', 'overdue', 'cancelled'])
-  @Validator.IsString()
-  status?: string;
+  @Validator.IsEnum(FinanceTransactionStatus)
+  status?: FinanceTransactionStatus;
 
   @ApiPropertyOptional({ description: 'Lọc theo trường dueDate' })
   @Validator.IsOptional()

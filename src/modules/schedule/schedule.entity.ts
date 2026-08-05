@@ -4,6 +4,7 @@ import { ClassEntity } from '../class/class.entity';
 import { StaffEntity } from '../staff/staff.entity';
 import { RoomEntity } from '../room/room.entity';
 import { BranchEntity } from '../branch/branch.entity';
+import { ScheduleStatus } from './schedule.enum';
 
 @Entity('schedule')
 @Index('idx_schedule_0', ['teacherId', 'startAt', 'endAt'])
@@ -43,8 +44,13 @@ export class ScheduleEntity extends BaseEntity {
   @Column({ name: 'end_at', type: 'timestamptz' })
   endAt!: Date;
 
-  @Column({ name: 'status', type: 'varchar' })
-  status!: string;
+  @Column({
+    name: 'status',
+    type: 'enum',
+    enum: ScheduleStatus,
+    enumName: 'schedule_status_enum',
+  })
+  status!: ScheduleStatus;
 
   @Column({ name: 'lesson_note', type: 'text', nullable: true })
   lessonNote?: string | null;

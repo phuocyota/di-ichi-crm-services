@@ -1,6 +1,7 @@
 import { Column, Entity, JoinColumn, ManyToOne } from 'typeorm';
 import { BaseEntity } from 'src/common/sql/base.entity';
 import { FinanceTransactionEntity } from '../finance-transaction/finance-transaction.entity';
+import { DebtScheduleStatus } from './debt-schedule.enum';
 
 @Entity('debt_schedule')
 export class DebtScheduleEntity extends BaseEntity {
@@ -21,7 +22,7 @@ export class DebtScheduleEntity extends BaseEntity {
   dueDate!: string;
 
   @Column({ name: 'status', type: 'varchar' })
-  status!: string;
+  status!: DebtScheduleStatus;
 
   @Column({ name: 'note', type: 'text', nullable: true })
   note?: string | null;
