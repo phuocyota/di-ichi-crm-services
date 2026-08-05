@@ -45,6 +45,10 @@ npm run migration:run
 npm run migration:revert
 ```
 
+Frontend có thể cấu hình danh sách origin được phép gọi API bằng biến
+`CORS_ORIGIN` (phân tách bằng dấu phẩy). Khi không cấu hình, môi trường hiện tại
+cho phép origin của request để hỗ trợ phát triển cục bộ.
+
 Khi cập nhật metadata ERD trong registry, tái tạo đồng bộ các entity và module:
 
 ```bash
