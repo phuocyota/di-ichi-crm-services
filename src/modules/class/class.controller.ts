@@ -23,6 +23,7 @@ import { ClassService } from './class.service';
 import { CreateClassDto, UpdateClassDto } from './dto/create-class.dto';
 import { GetClassDto } from './dto/get-class.dto';
 import { ClassListResponseDto, ClassResponseDto } from './dto/class.dto';
+import { ClassSummaryResponseDto } from './dto/class-summary.dto';
 
 @ApiTags('Lớp học')
 @ApiBearerAuth('access-token')
@@ -44,6 +45,14 @@ export class ClassController {
   @ApiOkResponse({ type: ClassListResponseDto })
   findAll(@Query() query: GetClassDto) {
     return this.classService.findAll(query);
+  }
+
+  @Get('summary')
+  @Permission('class.read')
+  @ApiOperation({ summary: 'Lấy số liệu tổng quan lớp học' })
+  @ApiOkResponse({ type: ClassSummaryResponseDto })
+  getSummary() {
+    return this.classService.getSummary();
   }
 
   @Get(':id')
