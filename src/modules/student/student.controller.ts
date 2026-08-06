@@ -23,6 +23,7 @@ import { StudentService } from './student.service';
 import { CreateStudentDto, UpdateStudentDto } from './dto/create-student.dto';
 import { GetStudentDto } from './dto/get-student.dto';
 import { StudentListResponseDto, StudentResponseDto } from './dto/student.dto';
+import { StudentSummaryResponseDto } from './dto/student-summary.dto';
 
 @ApiTags('Học viên')
 @ApiBearerAuth('access-token')
@@ -44,6 +45,14 @@ export class StudentController {
   @ApiOkResponse({ type: StudentListResponseDto })
   findAll(@Query() query: GetStudentDto) {
     return this.studentService.findAll(query);
+  }
+
+  @Get('summary')
+  @Permission('student.read')
+  @ApiOperation({ summary: 'Lấy số liệu tổng quan học viên' })
+  @ApiOkResponse({ type: StudentSummaryResponseDto })
+  getSummary() {
+    return this.studentService.getSummary();
   }
 
   @Get(':id')
