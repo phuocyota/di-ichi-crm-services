@@ -4,6 +4,7 @@ const SENSITIVE_FIELDS = new Set([
   'hashPassword',
   'refreshToken',
   'refreshTokenHash',
+  'accessToken',
   'token',
   'secret',
 ]);

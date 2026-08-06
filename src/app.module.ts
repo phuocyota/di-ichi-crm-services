@@ -11,12 +11,14 @@ import { CrmModule } from './crm/crm.module';
 import { PermissionGuard } from './crm/permission.guard';
 import { dataSourceOptions } from './database/data-source';
 import { CRM_MODULES } from './modules/modules';
+import { AuthModule } from './modules/auth/auth.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
     TypeOrmModule.forRoot(dataSourceOptions),
     CrmModule,
+    AuthModule,
     ...CRM_MODULES,
   ],
   controllers: [AppController],
