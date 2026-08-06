@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import { compare, hash } from 'bcryptjs';
+import { hash } from 'bcryptjs';
 import * as jwt from 'jsonwebtoken';
 import { DataType, newDb } from 'pg-mem';
 import { DataSource } from 'typeorm';
@@ -69,7 +69,6 @@ describe('AuthService integration', () => {
     service = new AuthService(
       dataSource.getRepository(CRM_ENTITY_MAP.userAccount),
       dataSource.getRepository(CRM_ENTITY_MAP.userRole),
-      dataSource,
     );
     process.env.JWT_SECRET = jwtSecret;
   });
@@ -79,30 +78,24 @@ describe('AuthService integration', () => {
     if (dataSource?.isInitialized) await dataSource.destroy();
   });
 
-  it('phát token, lưu session và cập nhật lần đăng nhập cuối', async () => {
-    const result = await service.login(
-      { email: 'ADMIN@example.com', password: 'StrongPassword123' },
-      { ipAddress: '127.0.0.1', userAgent: 'jest' },
-    );
+  it('trả response ngắn gọn và cập nhật lần đăng nhập cuối', async () => {
+    const result = await service.login({
+      email: 'ADMIN@example.com',
+      password: 'StrongPassword123',
+    });
 
-    const payload = jwt.verify(result.accessToken, jwtSecret) as {
-      userId: string;
-      userType: UserType;
-      deviceId: string;
-    };
-    expect(payload).toMatchObject({ userId, userType: UserType.ADMIN });
-    expect(result.user.roles).toEqual(['super_admin']);
-
-    const session = await dataSource
-      .getRepository(CRM_ENTITY_MAP.authSession)
-      .createQueryBuilder('session')
-      .addSelect('session.refreshTokenHash')
-      .where('session.id = :id', { id: payload.deviceId })
-      .getOneOrFail();
-    expect(await compare(result.refreshToken, session.refreshTokenHash)).toBe(
-      true,
+    expect(Object.keys(result).sort()).toEqual(
+      ['accessToken', 'deviceId', 'userId', 'userType'].sort(),
     );
-    expect(session.ipAddress).toBe('127.0.0.1');
+    expect(typeof result.accessToken).toBe('string');
+    expect(typeof result.deviceId).toBe('string');
+    expect(result.userId).toBe(userId);
+    expect(result.userType).toBe(UserType.ADMIN);
+    expect(jwt.verify(result.accessToken, jwtSecret)).toMatchObject({
+      userId,
+      userType: UserType.ADMIN,
+      deviceId: result.deviceId,
+    });
 
     const user = await dataSource
       .getRepository(CRM_ENTITY_MAP.userAccount)
@@ -110,20 +103,12 @@ describe('AuthService integration', () => {
     expect(user.lastLoginAt).toBeInstanceOf(Date);
   });
 
-  it('từ chối khi mật khẩu không đúng và không tạo session', async () => {
-    const before = await dataSource
-      .getRepository(CRM_ENTITY_MAP.authSession)
-      .count();
-
+  it('từ chối khi mật khẩu không đúng', async () => {
     await expect(
-      service.login(
-        { email: 'admin@example.com', password: 'wrong-password' },
-        {},
-      ),
+      service.login({
+        email: 'admin@example.com',
+        password: 'wrong-password',
+      }),
     ).rejects.toMatchObject({ status: 401 });
-
-    expect(
-      await dataSource.getRepository(CRM_ENTITY_MAP.authSession).count(),
-    ).toBe(before);
   });
 });

@@ -1,11 +1,10 @@
-import { Body, Controller, Post, Req } from '@nestjs/common';
+import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
 import {
   ApiOkResponse,
   ApiOperation,
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
-import type { Request } from 'express';
 import { Public } from 'src/common/decorator/public.decorator';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
@@ -18,13 +17,11 @@ export class AuthController {
 
   @Public()
   @Post('login')
+  @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Đăng nhập bằng email và mật khẩu' })
   @ApiOkResponse({ type: LoginResponseDto })
   @ApiUnauthorizedResponse({ description: 'Thông tin đăng nhập không hợp lệ' })
-  login(@Body() dto: LoginDto, @Req() request: Request) {
-    return this.authService.login(dto, {
-      ipAddress: request.ip,
-      userAgent: request.headers['user-agent'],
-    });
+  login(@Body() dto: LoginDto) {
+    return this.authService.login(dto);
   }
 }
