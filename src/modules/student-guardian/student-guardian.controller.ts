@@ -29,6 +29,7 @@ import {
   StudentGuardianListResponseDto,
   StudentGuardianResponseDto,
 } from './dto/student-guardian.dto';
+import { StudentGuardianSummaryResponseDto } from './dto/student-guardian-summary.dto';
 
 @ApiTags('Người giám hộ')
 @ApiBearerAuth('access-token')
@@ -52,6 +53,14 @@ export class StudentGuardianController {
   @ApiOkResponse({ type: StudentGuardianListResponseDto })
   findAll(@Query() query: GetStudentGuardianDto) {
     return this.studentGuardianService.findAll(query);
+  }
+
+  @Get('summary')
+  @Permission('studentGuardian.read')
+  @ApiOperation({ summary: 'Lấy số liệu tổng quan người giám hộ' })
+  @ApiOkResponse({ type: StudentGuardianSummaryResponseDto })
+  getSummary() {
+    return this.studentGuardianService.getSummary();
   }
 
   @Get(':id')
