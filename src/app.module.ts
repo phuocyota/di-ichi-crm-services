@@ -12,6 +12,7 @@ import { PermissionGuard } from './crm/permission.guard';
 import { dataSourceOptions } from './database/data-source';
 import { CRM_MODULES } from './modules/modules';
 import { AuthModule } from './modules/auth/auth.module';
+import { DashboardModule } from './modules/dashboard/dashboard.module';
 
 @Module({
   imports: [
@@ -19,6 +20,7 @@ import { AuthModule } from './modules/auth/auth.module';
     TypeOrmModule.forRoot(dataSourceOptions),
     CrmModule,
     AuthModule,
+    DashboardModule,
     ...CRM_MODULES,
   ],
   controllers: [AppController],
