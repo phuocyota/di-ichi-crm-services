@@ -91,11 +91,19 @@ describe('AuthService integration', () => {
     expect(typeof result.deviceId).toBe('string');
     expect(result.userId).toBe(userId);
     expect(result.userType).toBe(UserType.ADMIN);
-    expect(jwt.verify(result.accessToken, jwtSecret)).toMatchObject({
+    const payload = jwt.verify(result.accessToken, jwtSecret) as {
+      userId: string;
+      userType: UserType;
+      deviceId: string;
+      iat: number;
+      exp: number;
+    };
+    expect(payload).toMatchObject({
       userId,
       userType: UserType.ADMIN,
       deviceId: result.deviceId,
     });
+    expect(payload.exp - payload.iat).toBe(30 * 24 * 60 * 60);
 
     const user = await dataSource
       .getRepository(CRM_ENTITY_MAP.userAccount)

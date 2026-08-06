@@ -19,11 +19,13 @@ module.exports = {
         NODE_ENV: 'development',
         PORT: 3004,
         CORS_ORIGIN: 'http://localhost:5173,https://fe.crm.di-ichi.edu.vn',
+        JWT_ACCESS_EXPIRES_IN: '30d',
       },
       env_production: {
         NODE_ENV: 'production',
         PORT: 3004,
         CORS_ORIGIN: 'http://localhost:5173,https://fe.crm.di-ichi.edu.vn',
+        JWT_ACCESS_EXPIRES_IN: '30d',
       },
     },
   ],

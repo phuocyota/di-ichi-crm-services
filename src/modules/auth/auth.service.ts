@@ -56,7 +56,7 @@ export class AuthService {
     }
 
     const deviceId = randomUUID();
-    const accessTokenExpiresIn = process.env.JWT_ACCESS_EXPIRES_IN || '15m';
+    const accessTokenExpiresIn = process.env.JWT_ACCESS_EXPIRES_IN || '30d';
     const payload: JwtPayload = { userId: user.id, userType, deviceId };
     const accessToken = jwt.sign(payload, secret, {
       expiresIn: accessTokenExpiresIn as jwt.SignOptions['expiresIn'],
