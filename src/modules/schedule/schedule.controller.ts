@@ -29,6 +29,8 @@ import {
   ScheduleListResponseDto,
   ScheduleResponseDto,
 } from './dto/schedule.dto';
+import { ScheduleSummaryQueryDto } from './dto/schedule-summary-query.dto';
+import { ScheduleSummaryResponseDto } from './dto/schedule-summary.dto';
 
 @ApiTags('Buổi học')
 @ApiBearerAuth('access-token')
@@ -50,6 +52,14 @@ export class ScheduleController {
   @ApiOkResponse({ type: ScheduleListResponseDto })
   findAll(@Query() query: GetScheduleDto) {
     return this.scheduleService.findAll(query);
+  }
+
+  @Get('summary')
+  @Permission('schedule.read')
+  @ApiOperation({ summary: 'Lấy lịch và số liệu theo khoảng thời gian' })
+  @ApiOkResponse({ type: ScheduleSummaryResponseDto })
+  getSummary(@Query() query: ScheduleSummaryQueryDto) {
+    return this.scheduleService.getSummary(query);
   }
 
   @Get(':id')
