@@ -23,6 +23,7 @@ import { StaffService } from './staff.service';
 import { CreateStaffDto, UpdateStaffDto } from './dto/create-staff.dto';
 import { GetStaffDto } from './dto/get-staff.dto';
 import { StaffListResponseDto, StaffResponseDto } from './dto/staff.dto';
+import { StaffSummaryResponseDto } from './dto/staff-summary.dto';
 
 @ApiTags('Nhân sự')
 @ApiBearerAuth('access-token')
@@ -44,6 +45,14 @@ export class StaffController {
   @ApiOkResponse({ type: StaffListResponseDto })
   findAll(@Query() query: GetStaffDto) {
     return this.staffService.findAll(query);
+  }
+
+  @Get('summary')
+  @Permission('staff.read')
+  @ApiOperation({ summary: 'Lấy số liệu tổng quan nhân sự' })
+  @ApiOkResponse({ type: StaffSummaryResponseDto })
+  getSummary() {
+    return this.staffService.getSummary();
   }
 
   @Get(':id')
