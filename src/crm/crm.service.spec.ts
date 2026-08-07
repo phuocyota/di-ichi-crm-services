@@ -111,6 +111,29 @@ describe('CrmService integration', () => {
     expect(String(stored.passwordHash)).toMatch(/^\$2/);
   });
 
+  it('accepts a blank student email and ignores undefined optional fields', async () => {
+    const branch = await service.create(
+      'branch',
+      { code: 'CN-EMAIL', name: 'Email test branch', status: 'active' },
+      user,
+    );
+    const student = await service.create(
+      'student',
+      {
+        code: 'HV-NO-EMAIL',
+        branchId: branch.id,
+        name: 'Student without email',
+        status: 'active',
+        email: '',
+        gender: undefined,
+      },
+      user,
+    );
+
+    expect(student.email).toBeNull();
+    expect(student.gender).toBeNull();
+  });
+
   it('seed đầy đủ role và permission theo resource.action', async () => {
     await new CrmSeedService(dataSource).onApplicationBootstrap();
     expect(await dataSource.getRepository(CRM_ENTITY_MAP.role).count()).toBe(1);

@@ -175,7 +175,9 @@ export class CrmService {
     input: Payload,
     partial: boolean,
   ): Promise<Payload> {
-    const body = { ...input };
+    const body = Object.fromEntries(
+      Object.entries(input).filter(([, value]) => value !== undefined),
+    );
     if (definition.name === 'userAccount' && body.password !== undefined) {
       if (typeof body.password !== 'string' || body.password.length < 8) {
         throw new BadRequestException('password phải có ít nhất 8 ký tự');
@@ -221,8 +223,9 @@ export class CrmService {
       if (!column || calculated.has(key)) {
         throw new BadRequestException(`Field ${key} không hợp lệ hoặc chỉ đọc`);
       }
-      this.validateValue(column, value);
-      result[key] = value;
+      const normalizedValue = value === '' && column.nullable ? null : value;
+      this.validateValue(column, normalizedValue);
+      result[key] = normalizedValue;
     }
 
     if (!partial) {
