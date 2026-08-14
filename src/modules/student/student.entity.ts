@@ -23,6 +23,9 @@ export class StudentEntity extends BaseEntity {
   @Column({ name: 'birth_date', type: 'date', nullable: true })
   birthDate?: string | null;
 
+  @Column({ name: 'birth_date_estimated', type: 'boolean', default: false })
+  birthDateEstimated!: boolean;
+
   @Column({ name: 'phone', type: 'varchar', nullable: true })
   phone?: string | null;
 
@@ -31,6 +34,15 @@ export class StudentEntity extends BaseEntity {
 
   @Column({ name: 'avatar_url', type: 'text', nullable: true })
   avatarUrl?: string | null;
+
+  @Column({ name: 'school', type: 'varchar', nullable: true })
+  school?: string | null;
+
+  @Column({ name: 'class_name', type: 'varchar', nullable: true })
+  className?: string | null;
+
+  @Column({ name: 'address', type: 'text', nullable: true })
+  address?: string | null;
 
   @Column({ name: 'status', type: 'varchar' })
   status!: string;

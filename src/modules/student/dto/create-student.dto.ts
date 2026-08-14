@@ -27,6 +27,14 @@ export class CreateStudentDto {
   @Validator.IsDateString()
   birthDate?: string;
 
+  @ApiProperty({
+    description: 'Ngày sinh được suy ra từ năm sinh',
+    required: false,
+  })
+  @Validator.IsOptional()
+  @Validator.IsBoolean()
+  birthDateEstimated?: boolean;
+
   @ApiProperty({ description: 'Trường phone', required: false })
   @Validator.IsOptional()
   @Validator.IsString()
@@ -41,6 +49,21 @@ export class CreateStudentDto {
   @Validator.IsOptional()
   @Validator.IsString()
   avatarUrl?: string;
+
+  @ApiProperty({ description: 'Trường đang học', required: false })
+  @Validator.IsOptional()
+  @Validator.IsString()
+  school?: string;
+
+  @ApiProperty({ description: 'Lớp đang học tại trường', required: false })
+  @Validator.IsOptional()
+  @Validator.IsString()
+  className?: string;
+
+  @ApiProperty({ description: 'Địa chỉ học viên', required: false })
+  @Validator.IsOptional()
+  @Validator.IsString()
+  address?: string;
 
   @ApiProperty({ description: 'Trường status', required: true })
   @Validator.IsString()

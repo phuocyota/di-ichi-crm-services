@@ -13,6 +13,7 @@ import { dataSourceOptions } from './database/data-source';
 import { CRM_MODULES } from './modules/modules';
 import { AuthModule } from './modules/auth/auth.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
+import { PotentialCandidateModule } from './modules/potential-candidate/potential-candidate.module';
 
 @Module({
   imports: [
@@ -21,6 +22,7 @@ import { DashboardModule } from './modules/dashboard/dashboard.module';
     CrmModule,
     AuthModule,
     DashboardModule,
+    PotentialCandidateModule,
     ...CRM_MODULES,
   ],
   controllers: [AppController],

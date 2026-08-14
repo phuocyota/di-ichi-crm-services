@@ -1,0 +1,127 @@
+import { BadRequestException } from '@nestjs/common';
+import { randomUUID } from 'crypto';
+import { DataSource, EntityManager, QueryFailedError } from 'typeorm';
+import { UserType } from 'src/common/enum/user-type.enum';
+import { StudentGuardianEntity } from 'src/modules/student-guardian/student-guardian.entity';
+import { StudentEntity } from 'src/modules/student/student.entity';
+import { UserAccountEntity } from 'src/modules/user-account/user-account.entity';
+import { PotentialCandidateService } from './potential-candidate.service';
+
+describe('PotentialCandidateService', () => {
+  const userId = randomUUID();
+  const branchId = randomUUID();
+  const studentId = randomUUID();
+  const user = { userId, userType: UserType.KINH_DOANH };
+
+  const createManager = () => {
+    const userRepo = {
+      findOne: jest.fn().mockResolvedValue({ staff: { branchId } }),
+    };
+    const studentRepo = {
+      create: jest.fn((value: object) => value),
+      save: jest.fn((value: object) =>
+        Promise.resolve({ id: studentId, ...value }),
+      ),
+    };
+    const guardianRepo = {
+      create: jest.fn((value: object) => value),
+      save: jest.fn((value: object[]) => Promise.resolve(value)),
+    };
+    const manager = {
+      query: jest.fn().mockResolvedValue([{ nextNumber: '12' }]),
+      getRepository: jest.fn((entity: unknown) => {
+        if (entity === UserAccountEntity) return userRepo;
+        if (entity === StudentEntity) return studentRepo;
+        if (entity === StudentGuardianEntity) return guardianRepo;
+        throw new Error('Unexpected repository');
+      }),
+    } as unknown as EntityManager;
+    return { manager, userRepo, studentRepo, guardianRepo };
+  };
+
+  it('tạo student và guardians trong cùng transaction', async () => {
+    const context = createManager();
+    const dataSource = {
+      transaction: jest.fn((callback: (manager: EntityManager) => unknown) =>
+        callback(context.manager),
+      ),
+    } as unknown as DataSource;
+    const service = new PotentialCandidateService(dataSource);
+
+    const result = await service.create(
+      {
+        name: 'Nguyễn Minh Anh',
+        gender: 'Nữ',
+        birthYear: 2012,
+        school: 'THCS Nguyễn Du',
+        fatherName: 'Nguyễn Văn A',
+        fatherPhone: '0901234567',
+        motherName: 'Trần Thị B',
+        motherPhone: '0912345678',
+        primaryGuardian: 'mother',
+      },
+      user,
+    );
+
+    expect(context.studentRepo.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: 'HV000012',
+        branchId,
+        birthDate: '2012-01-01',
+        birthDateEstimated: true,
+        status: 'trial',
+      }),
+    );
+    expect(context.guardianRepo.save).toHaveBeenCalledWith([
+      expect.objectContaining({ relationship: 'father', isPrimary: false }),
+      expect.objectContaining({ relationship: 'mother', isPrimary: true }),
+    ]);
+    expect(result.guardians).toHaveLength(2);
+  });
+
+  it('từ chối birthYear không khớp birthDate', async () => {
+    const transaction = jest.fn();
+    const dataSource = { transaction } as unknown as DataSource;
+    const service = new PotentialCandidateService(dataSource);
+
+    await expect(
+      service.create(
+        {
+          name: 'Nguyễn Minh Anh',
+          gender: 'Nữ',
+          birthDate: '2012-05-18',
+          birthYear: 2013,
+          motherName: 'Trần Thị B',
+          motherPhone: '0912345678',
+        },
+        user,
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(transaction).not.toHaveBeenCalled();
+  });
+
+  it('retry toàn bộ transaction khi mã student bị trùng', async () => {
+    const context = createManager();
+    const duplicate = new QueryFailedError('', [], { code: '23505' });
+    const transaction = jest
+      .fn()
+      .mockRejectedValueOnce(duplicate)
+      .mockImplementation((callback: (manager: EntityManager) => unknown) =>
+        callback(context.manager),
+      );
+    const dataSource = { transaction } as unknown as DataSource;
+    const service = new PotentialCandidateService(dataSource);
+
+    await service.create(
+      {
+        name: 'Nguyễn Minh Anh',
+        gender: 'Nữ',
+        motherName: 'Trần Thị B',
+        motherPhone: '0912345678',
+      },
+      user,
+    );
+
+    expect(transaction).toHaveBeenCalledTimes(2);
+  });
+});

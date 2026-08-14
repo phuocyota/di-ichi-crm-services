@@ -1,6 +1,6 @@
 # FE Handoff — Di-Ichi CRM API
 
-> Cập nhật từ source backend ngày 05/08/2026. Swagger runtime tại `/swagger` là nguồn đối chiếu cuối cùng khi contract thay đổi.
+> Cập nhật từ source backend ngày 13/08/2026. Swagger runtime tại `/swagger` là nguồn đối chiếu cuối cùng khi contract thay đổi.
 
 ## 1. Tổng quan
 
@@ -171,6 +171,8 @@ Các field dưới đây là contract enum chính thức của backend. Giá tr�
 | `user-account.status`                        | `ACTIVE`, `INACTIVE`                                               |
 | `message-job.status`                         | `queued`, `processing`, `completed`, `failed`                      |
 | `message-recipient.deliveryStatus`           | `queued`, `sent`, `delivered`, `failed`                            |
+| `potential-candidates.gender`                | `Nam`, `Nữ`, `Khác`                                                |
+| `potential-candidates.primaryGuardian`       | `father`, `mother`, `other`                                        |
 
 Gợi ý khai báo phía FE:
 
@@ -185,11 +187,7 @@ export const SCHEDULE_STATUS = [
 ] as const;
 export type ScheduleStatus = (typeof SCHEDULE_STATUS)[number];
 
-export const HOMEWORK_STATUS = [
-  'assigned',
-  'closed',
-  'cancelled',
-] as const;
+export const HOMEWORK_STATUS = ['assigned', 'closed', 'cancelled'] as const;
 export type HomeworkStatus = (typeof HOMEWORK_STATUS)[number];
 
 export const HOMEWORK_SUBMISSION_STATUS = [
@@ -254,8 +252,7 @@ export const MESSAGE_DELIVERY_STATUS = [
   'delivered',
   'failed',
 ] as const;
-export type MessageDeliveryStatus =
-  (typeof MESSAGE_DELIVERY_STATUS)[number];
+export type MessageDeliveryStatus = (typeof MESSAGE_DELIVERY_STATUS)[number];
 ```
 
 Các status khác vẫn là string theo ERD draft; FE chưa nên tự hard-code thêm state machine nếu chưa có xác nhận nghiệp vụ.
@@ -284,14 +281,16 @@ Quy ước: field có `?` là optional. Mọi request/response dùng camelCase.
 
 ### 6.3 Học viên và ghi danh
 
-| Route                     | Nội dung           | Fields                                                                                                                                    | Search                           |
-| ------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
-| `/student`                | Học viên           | `code`, `branchId`, `name`, `gender?`, `birthDate?`, `phone?`, `email?`, `avatarUrl?`, `status`, `enrollmentDate?`, `note?`, `deletedAt?` | `code`, `name`, `phone`, `email` |
-| `/student-guardian`       | Người giám hộ      | `studentId`, `name`, `phone`, `relationship`, `isPrimary?`                                                                                | `name`, `phone`                  |
-| `/enrollment`             | Ghi danh           | `studentId`, `classId`, `enrolledAt`, `endedAt?`, `status`, `reason?`, `isCurrent?`                                                       | —                                |
-| `/student-status-history` | Lịch sử trạng thái | `studentId`, `fromStatus?`, `toStatus`, `fromDate?`, `toDate?`, `reason?`, `actorId?`                                                     | —                                |
+| Route                     | Nội dung           | Fields                                                                                                                                                                                                | Search                                                             |
+| ------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `/student`                | Học viên           | `code`, `branchId`, `name`, `gender?`, `birthDate?`, `birthDateEstimated?`, `phone?`, `email?`, `avatarUrl?`, `school?`, `className?`, `address?`, `status`, `enrollmentDate?`, `note?`, `deletedAt?` | `code`, `name`, `phone`, `email`, `school`, `className`, `address` |
+| `/student-guardian`       | Người giám hộ      | `studentId`, `name`, `phone`, `relationship`, `isPrimary?`                                                                                                                                            | `name`, `phone`                                                    |
+| `/enrollment`             | Ghi danh           | `studentId`, `classId`, `enrolledAt`, `endedAt?`, `status`, `reason?`, `isCurrent?`                                                                                                                   | —                                                                  |
+| `/student-status-history` | Lịch sử trạng thái | `studentId`, `fromStatus?`, `toStatus`, `fromDate?`, `toDate?`, `reason?`, `actorId?`                                                                                                                 | —                                                                  |
 
 Chỉ được có một enrollment hiện hành cho cùng cặp `studentId + classId`.
+
+`POST /potential-candidates` là endpoint nghiệp vụ riêng để sale tạo nhanh hồ sơ học viên tiềm năng. Endpoint này không thuộc CRUD contract dùng chung; chi tiết tại mục 7.1.
 
 ### 6.4 Lớp và lịch học
 
@@ -390,7 +389,164 @@ Khi `receipt.status = cancelled`, `cancelReason` là bắt buộc. Với `discou
 
 ## 7. Ví dụ tích hợp
 
-### 7.1 Tạo học viên
+### 7.1 Tạo hồ sơ học viên tiềm năng
+
+Endpoint dành cho màn hình ứng viên tiềm năng của sale:
+
+```http
+POST /potential-candidates
+Authorization: Bearer <token>
+Content-Type: application/json
+```
+
+Permission yêu cầu: `student.create`.
+
+Frontend không gửi `code`, `branchId`, `status`, `enrollmentDate` hoặc `studentId`. Backend sẽ:
+
+- Tự sinh mã học viên dạng `HV000001`.
+- Lấy cơ sở qua tài khoản đăng nhập theo quan hệ `user → staff → branch`.
+- Tạo student với `status = trial`.
+- Map thông tin cha, mẹ hoặc người liên hệ khác thành các bản ghi `student-guardian`.
+- Không tạo enrollment và không xếp lớp CRM tại thời điểm này.
+- Tạo student và toàn bộ guardian trong cùng một transaction.
+
+#### Request type
+
+```ts
+type CandidateGender = 'Nam' | 'Nữ' | 'Khác';
+type PrimaryGuardian = 'father' | 'mother' | 'other';
+
+interface CreatePotentialCandidateRequest {
+  name: string;
+  gender: CandidateGender;
+  birthDate?: string; // YYYY-MM-DD
+  birthYear?: number; // 1900 đến năm hiện tại
+  phone?: string; // SĐT học viên
+  email?: string;
+  school?: string;
+  className?: string; // Lớp phổ thông hiện tại, không phải CRM class
+  address?: string;
+  fatherName?: string;
+  fatherPhone?: string;
+  motherName?: string;
+  motherPhone?: string;
+  parentInfo?: string; // Họ tên người giám hộ khác
+  parentPhone?: string;
+  primaryGuardian?: PrimaryGuardian;
+  note?: string;
+}
+```
+
+Payload mẫu:
+
+```json
+{
+  "name": "Nguyễn Minh Anh",
+  "gender": "Nữ",
+  "birthYear": 2012,
+  "school": "THCS Nguyễn Du",
+  "className": "7A1",
+  "address": "24 Nguyễn Văn Trỗi, TP.HCM",
+  "fatherName": "Nguyễn Văn A",
+  "fatherPhone": "0901234567",
+  "motherName": "Trần Thị B",
+  "motherPhone": "0912345678",
+  "primaryGuardian": "mother",
+  "note": "Ứng viên mới"
+}
+```
+
+#### Validation và mapping
+
+- `name` bắt buộc, tối đa 150 ký tự.
+- `gender` bắt buộc và chỉ nhận `Nam`, `Nữ`, `Khác`.
+- Có thể gửi `birthDate`, `birthYear`, cả hai hoặc không gửi.
+- `birthDate` phải đúng dạng `YYYY-MM-DD` và không được ở tương lai.
+- Nếu chỉ gửi `birthYear`, backend lưu ngày sinh là `YYYY-01-01` và trả `birthDateEstimated = true`.
+- Nếu gửi cả hai, năm trong `birthDate` phải trùng `birthYear`.
+- `school` tối đa 255 ký tự; `className` tối đa 50 ký tự.
+- Tên guardian tối đa 150 ký tự; số điện thoại tối đa 30 ký tự.
+- `email` phải đúng định dạng email và tối đa 255 ký tự.
+- Mỗi guardian đã nhập phải có đủ cả họ tên và số điện thoại. Không được chỉ nhập một trong hai.
+- Phải có ít nhất một guardian hợp lệ: cha, mẹ hoặc người liên hệ khác.
+- Nếu có `primaryGuardian`, nhóm tương ứng phải có đủ tên và số điện thoại.
+- Nếu không gửi `primaryGuardian`, guardian hợp lệ đầu tiên theo thứ tự cha → mẹ → người khác được chọn làm liên hệ chính.
+- Các field chuỗi trống được backend chuẩn hóa thành `null` đối với dữ liệu student; FE nên chủ động bỏ field trống trước khi gửi.
+- Request có field ngoài contract sẽ trả `400` do backend bật `forbidNonWhitelisted`.
+
+Gợi ý validation trên form:
+
+```ts
+const hasCompleteGuardian = (name?: string, phone?: string) =>
+  Boolean(name?.trim()) && Boolean(phone?.trim());
+
+const hasAnyGuardian =
+  hasCompleteGuardian(values.fatherName, values.fatherPhone) ||
+  hasCompleteGuardian(values.motherName, values.motherPhone) ||
+  hasCompleteGuardian(values.parentInfo, values.parentPhone);
+```
+
+#### Response `201`
+
+Response vẫn tuân theo envelope chung. Ví dụ dưới đây lược bớt các field audit `createdAt`, `updatedAt`, `createdBy`, `updatedBy`:
+
+```json
+{
+  "success": true,
+  "message": "Thành công",
+  "data": {
+    "id": "72b4fc63-2738-4445-8c8e-d93fa7256ab8",
+    "code": "HV000012",
+    "branchId": "2233abe3-1961-4af5-a482-542f1227d844",
+    "name": "Nguyễn Minh Anh",
+    "gender": "Nữ",
+    "birthDate": "2012-01-01",
+    "birthDateEstimated": true,
+    "phone": null,
+    "email": null,
+    "school": "THCS Nguyễn Du",
+    "className": "7A1",
+    "address": "24 Nguyễn Văn Trỗi, TP.HCM",
+    "status": "trial",
+    "enrollmentDate": null,
+    "note": "Ứng viên mới",
+    "guardians": [
+      {
+        "id": "eb884251-3bee-4c93-a812-6f354ea07475",
+        "studentId": "72b4fc63-2738-4445-8c8e-d93fa7256ab8",
+        "name": "Nguyễn Văn A",
+        "phone": "0901234567",
+        "relationship": "father",
+        "isPrimary": false
+      },
+      {
+        "id": "046cc5f2-2ec4-4433-879b-ae95e042750d",
+        "studentId": "72b4fc63-2738-4445-8c8e-d93fa7256ab8",
+        "name": "Trần Thị B",
+        "phone": "0912345678",
+        "relationship": "mother",
+        "isPrimary": true
+      }
+    ]
+  }
+}
+```
+
+`birthDateEstimated = true` nghĩa là backend chỉ nhận năm sinh và đã dùng ngày `01/01` mặc định. FE nên hiển thị năm sinh hoặc nhãn “Ngày sinh tạm tính”, không trình bày `01/01` như ngày sinh đã được xác minh.
+
+#### Các lỗi FE cần xử lý
+
+| Status | Trường hợp                                                                        | Cách xử lý gợi ý                                              |
+| ------ | --------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `400`  | Thiếu/sai field, ngày sinh tương lai, năm không khớp, guardian thiếu tên hoặc SĐT | Hiển thị lỗi cạnh field và giữ nguyên dữ liệu form            |
+| `401`  | Token thiếu, sai hoặc hết hạn                                                     | Chuyển về luồng đăng nhập                                     |
+| `403`  | User không có `student.create`                                                    | Ẩn thao tác tạo hoặc hiển thị thông báo không đủ quyền        |
+| `409`  | Không sinh được mã duy nhất sau 3 lần retry                                       | Cho phép thử lại; không tự coi request trước đã thành công    |
+| `422`  | Tài khoản chưa liên kết staff/branch                                              | Yêu cầu quản trị viên cấu hình nhân sự và cơ sở cho tài khoản |
+
+Sau khi tạo thành công, FE có thể chuyển đến chi tiết student theo `response.data.id` hoặc refetch danh sách `/student?status=trial`. Không gọi `/enrollment` cho đến khi người dùng thực hiện thao tác xếp lớp riêng.
+
+### 7.2 Tạo học viên trực tiếp
 
 ```http
 POST /student
@@ -408,14 +564,14 @@ Content-Type: application/json
 }
 ```
 
-### 7.2 Lấy danh sách học viên
+### 7.3 Lấy danh sách học viên
 
 ```http
 GET /student?page=1&size=20&search=nguyen&branchId=2233abe3-1961-4af5-a482-542f1227d844
 Authorization: Bearer <token>
 ```
 
-### 7.3 Patch một field
+### 7.4 Patch một field
 
 ```http
 PATCH /student/72b4fc63-2738-4445-8c8e-d93fa7256ab8
@@ -429,7 +585,7 @@ Content-Type: application/json
 }
 ```
 
-### 7.4 Tạo payment
+### 7.5 Tạo payment
 
 ```json
 {

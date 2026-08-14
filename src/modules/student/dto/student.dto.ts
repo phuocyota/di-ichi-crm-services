@@ -18,6 +18,9 @@ export class StudentResponseDto extends BaseDto {
   @ApiProperty({ description: 'Trường birthDate', required: false })
   birthDate?: string | null;
 
+  @ApiProperty({ description: 'Ngày sinh được suy ra từ năm sinh' })
+  birthDateEstimated!: boolean;
+
   @ApiProperty({ description: 'Trường phone', required: false })
   phone?: string | null;
 
@@ -26,6 +29,15 @@ export class StudentResponseDto extends BaseDto {
 
   @ApiProperty({ description: 'Trường avatarUrl', required: false })
   avatarUrl?: string | null;
+
+  @ApiProperty({ description: 'Trường đang học', required: false })
+  school?: string | null;
+
+  @ApiProperty({ description: 'Lớp đang học tại trường', required: false })
+  className?: string | null;
+
+  @ApiProperty({ description: 'Địa chỉ học viên', required: false })
+  address?: string | null;
 
   @ApiProperty({ description: 'Trường status', required: true })
   status!: string;
