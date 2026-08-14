@@ -10,7 +10,6 @@ import { ZoomTokenResponseDto } from './dto/zoom-token-response.dto';
 import { ZoomTokenService } from './zoom-token.service';
 
 @ApiTags('Zoom Meeting SDK')
-@ApiBearerAuth('access-token')
 @Controller('zoom-token')
 export class ZoomTokenController {
   constructor(private readonly zoomTokenService: ZoomTokenService) {}
