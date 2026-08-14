@@ -8,11 +8,11 @@ const CLOCK_SKEW_SECONDS = 30;
 @Injectable()
 export class ZoomTokenService {
   create(dto: CreateZoomTokenDto) {
-    const sdkKey = process.env.ZOOM_MEETING_SDK_KEY?.trim();
-    const sdkSecret = process.env.ZOOM_MEETING_SDK_SECRET?.trim();
+    const sdkKey = process.env.ZOOM_VIDEO_SDK_KEY?.trim();
+    const sdkSecret = process.env.ZOOM_VIDEO_SDK_SECRET?.trim();
     if (!sdkKey || !sdkSecret) {
       throw new InternalServerErrorException(
-        'Zoom Meeting SDK credentials chưa được cấu hình',
+        'Zoom Video SDK credentials chưa được cấu hình',
       );
     }
 
@@ -20,13 +20,13 @@ export class ZoomTokenService {
     const exp = iat + TOKEN_LIFETIME_SECONDS;
     const token = jwt.sign(
       {
-        appKey: sdkKey,
-        sdkKey,
-        mn: dto.meetingNumber,
-        role: dto.role,
+        app_key: sdkKey,
+        role_type: dto.role,
+        tpc: dto.sessionName,
+        version: 1,
         iat,
         exp,
-        tokenExp: exp,
+        ...(dto.userIdentity ? { user_key: dto.userIdentity } : {}),
       },
       sdkSecret,
       {

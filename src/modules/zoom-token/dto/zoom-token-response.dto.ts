@@ -2,11 +2,11 @@ import { ApiProperty } from '@nestjs/swagger';
 
 export class ZoomTokenResponseDto {
   @ApiProperty({
-    description: 'Meeting SDK JWT; truyền vào trường signature của Zoom SDK',
+    description: 'Video SDK JWT; truyền vào client.join của Zoom Video SDK',
   })
   token!: string;
 
-  @ApiProperty({ description: 'Meeting SDK Key dùng để khởi tạo Zoom SDK' })
+  @ApiProperty({ description: 'Video SDK Key' })
   sdkKey!: string;
 
   @ApiProperty({

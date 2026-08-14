@@ -9,13 +9,14 @@ import { CreateZoomTokenDto } from './dto/create-zoom-token.dto';
 import { ZoomTokenResponseDto } from './dto/zoom-token-response.dto';
 import { ZoomTokenService } from './zoom-token.service';
 
-@ApiTags('Zoom Meeting SDK')
+@ApiTags('Zoom Video SDK')
+@ApiBearerAuth('access-token')
 @Controller('zoom-token')
 export class ZoomTokenController {
   constructor(private readonly zoomTokenService: ZoomTokenService) {}
 
   @Post()
-  @ApiOperation({ summary: 'Tạo JWT cho Zoom Meeting SDK' })
+  @ApiOperation({ summary: 'Tạo JWT cho Zoom Video SDK session' })
   @ApiCreatedResponse({ type: ZoomTokenResponseDto })
   create(@Body() dto: CreateZoomTokenDto) {
     return this.zoomTokenService.create(dto);
