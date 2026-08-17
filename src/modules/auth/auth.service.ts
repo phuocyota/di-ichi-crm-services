@@ -16,6 +16,7 @@ import { UserAccountEntity } from '../user-account/user-account.entity';
 import { UserStatus } from '../user-account/user-account.enum';
 import { UserRoleEntity } from '../user-role/user-role.entity';
 import { LoginDto } from './dto/login.dto';
+import { BranchEntity } from '../branch/branch.entity';
 
 @Injectable()
 export class AuthService {
@@ -68,6 +69,70 @@ export class AuthService {
     });
 
     return { accessToken, userId: user.id, userType, deviceId };
+  }
+
+  async staffLogin(dto: LoginDto) {
+    const user = await this.userRepo
+      .createQueryBuilder('user')
+      .addSelect('user.passwordHash')
+      .leftJoinAndSelect('user.staff', 'staff')
+      .where('LOWER(user.email) = LOWER(:email)', { email: dto.email })
+      .getOne();
+
+    if (!user || !(await compare(dto.password, user.passwordHash))) {
+      throw new UnauthorizedException(ERROR_MESSAGES.INVALID_CREDENTIALS);
+    }
+    if (user.status !== UserStatus.ACTIVE) {
+      throw new ForbiddenException('Tài khoản chưa được kích hoạt');
+    }
+    if (user.lockedAt) {
+      throw new ForbiddenException('Tài khoản đã bị khóa');
+    }
+
+    const staff = user.staff;
+    const branch = staff
+      ? await this.userRepo.manager
+          .getRepository(BranchEntity)
+          .findOneBy({ id: staff.branchId })
+      : null;
+    if (!staff || !branch) {
+      throw new ForbiddenException(
+        'Tài khoản chưa được gắn với nhân sự và chi nhánh',
+      );
+    }
+    if (staff.status.toLowerCase() !== 'active') {
+      throw new ForbiddenException('Nhân viên chưa được kích hoạt');
+    }
+    if (branch.status.toLowerCase() !== 'active') {
+      throw new ForbiddenException('Chi nhánh chưa được kích hoạt');
+    }
+
+    const userType = this.resolveUserType([], staff.type);
+    const secret = process.env.JWT_SECRET;
+    if (!secret) {
+      throw new InternalServerErrorException('JWT_SECRET chưa được cấu hình');
+    }
+
+    const deviceId = randomUUID();
+    const accessTokenExpiresIn = process.env.JWT_ACCESS_EXPIRES_IN || '30d';
+    const payload: JwtPayload = { userId: user.id, userType, deviceId };
+    const accessToken = jwt.sign(payload, secret, {
+      expiresIn: accessTokenExpiresIn as jwt.SignOptions['expiresIn'],
+    });
+
+    await this.userRepo.update(user.id, {
+      lastLoginAt: new Date(),
+      updatedBy: user.id,
+    });
+
+    return {
+      accessToken,
+      userId: user.id,
+      userType,
+      deviceId,
+      branchId: staff.branchId,
+      fullName: staff.name,
+    };
   }
 
   private resolveUserType(roles: string[], staffType?: string): UserType {

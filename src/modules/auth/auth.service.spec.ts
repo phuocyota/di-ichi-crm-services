@@ -12,6 +12,7 @@ describe('AuthService integration', () => {
   let dataSource: DataSource;
   let service: AuthService;
   let userId: string;
+  let staffUserId: string;
   const jwtSecret = 'test-login-secret';
 
   beforeAll(async () => {
@@ -66,6 +67,28 @@ describe('AuthService integration', () => {
       roleId: role.id,
     });
 
+    const branch = await dataSource.getRepository(CRM_ENTITY_MAP.branch).save({
+      code: 'TEST-BRANCH',
+      name: 'Cơ sở Đà Lạt',
+      status: 'active',
+    });
+    const staff = await dataSource.getRepository(CRM_ENTITY_MAP.staff).save({
+      code: 'TEST-STAFF',
+      branchId: branch.id,
+      name: 'Nhân viên Đà Lạt',
+      type: UserType.KINH_DOANH,
+      status: 'active',
+    });
+    const staffUser = await dataSource
+      .getRepository(CRM_ENTITY_MAP.userAccount)
+      .save({
+        staffId: staff.id,
+        email: 'staff@example.com',
+        passwordHash: await hash('123456', 12),
+        status: UserStatus.ACTIVE,
+      });
+    staffUserId = staffUser.id;
+
     service = new AuthService(
       dataSource.getRepository(CRM_ENTITY_MAP.userAccount),
       dataSource.getRepository(CRM_ENTITY_MAP.userRole),
@@ -118,5 +141,29 @@ describe('AuthService integration', () => {
         password: 'wrong-password',
       }),
     ).rejects.toMatchObject({ status: 401 });
+  });
+
+  it('logs in staff and returns branch information', async () => {
+    const result = await service.staffLogin({
+      email: 'STAFF@example.com',
+      password: '123456',
+    });
+
+    expect(result).toMatchObject({
+      userId: staffUserId,
+      userType: UserType.KINH_DOANH,
+      fullName: 'Nhân viên Đà Lạt',
+    });
+    expect(typeof result.accessToken).toBe('string');
+    expect(typeof result.branchId).toBe('string');
+  });
+
+  it('rejects a non-staff account on the staff login endpoint', async () => {
+    await expect(
+      service.staffLogin({
+        email: 'admin@example.com',
+        password: 'StrongPassword123',
+      }),
+    ).rejects.toMatchObject({ status: 403 });
   });
 });

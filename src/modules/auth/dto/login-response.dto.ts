@@ -14,3 +14,11 @@ export class LoginResponseDto {
   @ApiProperty()
   deviceId!: string;
 }
+
+export class StaffLoginResponseDto extends LoginResponseDto {
+  @ApiProperty()
+  branchId!: string;
+
+  @ApiProperty()
+  fullName!: string;
+}
