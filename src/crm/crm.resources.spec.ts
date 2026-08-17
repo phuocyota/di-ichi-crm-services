@@ -3,7 +3,7 @@ import { CRM_ENTITIES } from '../modules/entities';
 import { CRM_MODULES } from '../modules/modules';
 
 describe('CRM resource registry', () => {
-  it('khai báo đủ 49 resource và entity schema', () => {
+  it('khai báo đủ 50 resource và entity schema', () => {
     expect(CRM_RESOURCES).toHaveLength(50);
     expect(CRM_ENTITIES).toHaveLength(50);
     expect(CRM_MODULES).toHaveLength(50);

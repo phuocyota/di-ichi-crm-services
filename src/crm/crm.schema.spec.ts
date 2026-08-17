@@ -45,14 +45,14 @@ describe('CRM synchronized schema', () => {
     if (dataSource?.isInitialized) await dataSource.destroy();
   });
 
-  it('tạo đủ 49 bảng và toàn bộ foreign key', () => {
-    expect(dataSource.entityMetadatas).toHaveLength(49);
+  it('tạo đủ 50 bảng và toàn bộ foreign key', () => {
+    expect(dataSource.entityMetadatas).toHaveLength(50);
     expect(
       dataSource.entityMetadatas.reduce(
         (total, metadata) => total + metadata.foreignKeys.length,
         0,
       ),
-    ).toBe(76);
+    ).toBe(80);
   });
 
   it('schema đã đồng bộ có thể lưu và đọc dữ liệu', async () => {
