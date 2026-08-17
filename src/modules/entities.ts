@@ -8,6 +8,7 @@ import { StaffEntity } from './staff/staff.entity';
 import { StaffCertificateEntity } from './staff-certificate/staff-certificate.entity';
 import { StudentEntity } from './student/student.entity';
 import { StudentGuardianEntity } from './student-guardian/student-guardian.entity';
+import { CandidateAppointmentEntity } from './candidate-appointment/candidate-appointment.entity';
 import { ClassEntity } from './class/class.entity';
 import { ClassRoomEntity } from './class-room/class-room.entity';
 import { ClassStaffEntity } from './class-staff/class-staff.entity';
@@ -59,6 +60,7 @@ export const CRM_ENTITIES = [
   StaffCertificateEntity,
   StudentEntity,
   StudentGuardianEntity,
+  CandidateAppointmentEntity,
   ClassEntity,
   ClassRoomEntity,
   ClassStaffEntity,
@@ -111,6 +113,7 @@ export const CRM_ENTITY_MAP = {
   staffCertificate: StaffCertificateEntity,
   student: StudentEntity,
   studentGuardian: StudentGuardianEntity,
+  candidateAppointment: CandidateAppointmentEntity,
   class: ClassEntity,
   classRoom: ClassRoomEntity,
   classStaff: ClassStaffEntity,

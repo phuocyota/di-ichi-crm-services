@@ -12,3 +12,20 @@ export class PotentialCandidateListResponseDto extends PaginationResponseDto<Pot
   @ApiProperty({ type: [PotentialCandidateResponseDto] })
   declare data: PotentialCandidateResponseDto[];
 }
+
+export class PotentialCandidateOptionDto {
+  @ApiProperty()
+  id!: string;
+
+  @ApiProperty()
+  name!: string;
+
+  @ApiProperty({ required: false, nullable: true })
+  parentPhone?: string | null;
+
+  @ApiProperty({ required: false, nullable: true })
+  customerId?: string | null;
+
+  @ApiProperty()
+  status!: string;
+}

@@ -143,6 +143,44 @@ export const CRM_RESOURCES: CrmResourceDefinition[] = [
     c('isPrimary', 'boolean', { default: false }),
   ]),
   r(
+    'candidateAppointment',
+    'Lịch hẹn ứng viên',
+    [
+      fk('candidateId', 'student', true),
+      fk('branchId', 'branch'),
+      c('customerId', 'varchar', { nullable: true }),
+      c('customer', 'varchar', { search: true }),
+      c('phone', 'varchar', { search: true }),
+      fk('assignedStaffId', 'staff', true),
+      fk('roomId', 'room', true),
+      c('roomName', 'varchar', { column: 'room', search: true }),
+      c('scheduledAt', 'timestamptz'),
+      c('endAt', 'timestamptz', { nullable: true }),
+      c('type', 'varchar', {
+        values: ['Test đầu vào', 'Tư vấn', 'Đóng học phí', 'Ký hợp đồng'],
+      }),
+      c('content', 'text', { nullable: true }),
+      c('status', 'varchar', {
+        values: [
+          'Mới tạo',
+          'Chờ xác nhận',
+          'Đã xác nhận',
+          'Đã hoàn thành',
+          'Đã hủy',
+        ],
+      }),
+      c('result', 'text', { nullable: true }),
+      c('reminderAt', 'timestamptz', { nullable: true }),
+    ],
+    {
+      indexes: [
+        { columns: ['branchId', 'scheduledAt'] },
+        { columns: ['candidateId', 'scheduledAt'] },
+        { columns: ['assignedStaffId', 'scheduledAt'] },
+      ],
+    },
+  ),
+  r(
     'class',
     'Lớp học',
     [

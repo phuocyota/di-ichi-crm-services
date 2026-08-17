@@ -4,11 +4,11 @@ import { CRM_MODULES } from '../modules/modules';
 
 describe('CRM resource registry', () => {
   it('khai báo đủ 49 resource và entity schema', () => {
-    expect(CRM_RESOURCES).toHaveLength(49);
-    expect(CRM_ENTITIES).toHaveLength(49);
-    expect(CRM_MODULES).toHaveLength(49);
-    expect(new Set(CRM_RESOURCES.map((item) => item.route)).size).toBe(49);
-    expect(new Set(CRM_RESOURCES.map((item) => item.table)).size).toBe(49);
+    expect(CRM_RESOURCES).toHaveLength(50);
+    expect(CRM_ENTITIES).toHaveLength(50);
+    expect(CRM_MODULES).toHaveLength(50);
+    expect(new Set(CRM_RESOURCES.map((item) => item.route)).size).toBe(50);
+    expect(new Set(CRM_RESOURCES.map((item) => item.table)).size).toBe(50);
   });
 
   it('mỗi module đăng ký đúng một controller CRUD riêng', () => {
@@ -17,7 +17,7 @@ describe('CRM resource registry', () => {
         (Reflect.getMetadata('controllers', module) as
           Array<unknown> | undefined) ?? [],
     );
-    expect(controllers).toHaveLength(49);
+    expect(controllers).toHaveLength(50);
   });
 
   it('mọi khóa ngoại đều trỏ đến resource tồn tại', () => {

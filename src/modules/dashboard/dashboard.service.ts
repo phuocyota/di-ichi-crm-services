@@ -1,5 +1,45 @@
-import { Injectable } from '@nestjs/common';
+import {
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { UserType } from 'src/common/enum/user-type.enum';
+import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import { GetOverviewDashboardDto } from './dto/overview-dashboard.dto';
+
+interface CandidateOverviewRow {
+  id: string;
+  name: string;
+  note: string | null;
+  created_at: Date | string;
+  created_month: string;
+  created_today: boolean;
+  updated_today: boolean;
+}
+
+interface CandidateMetadata {
+  callCount?: number;
+  candidateStatus?: string;
+  source?: string;
+  nextAction?: string;
+}
+
+interface AppointmentSummaryRow {
+  total: string;
+  placement_test_count: string;
+}
+
+interface AppointmentOverviewRow {
+  id: string;
+  candidate_id: string | null;
+  customer: string;
+  phone: string | null;
+  scheduled_at: Date | string;
+  type: string;
+  room: string | null;
+  status: string;
+}
 
 interface SummaryRow {
   active_students: string;
@@ -50,6 +90,226 @@ interface WidgetRow {
 @Injectable()
 export class DashboardService {
   constructor(private readonly dataSource: DataSource) {}
+
+  async getOverview(query: GetOverviewDashboardDto, user: JwtPayload) {
+    await this.ensureBranchAccess(query.branchId, user);
+    const candidates = await this.dataSource.query<CandidateOverviewRow[]>(
+      `
+        SELECT
+          id,
+          name,
+          note,
+          created_at,
+          TO_CHAR(created_at AT TIME ZONE $2, 'YYYY-MM') AS created_month,
+          ((created_at AT TIME ZONE $2)::date = $3::date) AS created_today,
+          ((updated_at AT TIME ZONE $2)::date = $3::date) AS updated_today
+        FROM student
+        WHERE branch_id = $1
+          AND LOWER(status) = 'trial'
+          AND deleted_at IS NULL
+        ORDER BY created_at DESC
+      `,
+      [query.branchId, query.timezone, query.date],
+    );
+    const [appointmentSummaryRows, appointments] = await Promise.all([
+      this.dataSource.query<AppointmentSummaryRow[]>(
+        `
+          SELECT
+            COUNT(*)::bigint AS total,
+            COUNT(*) FILTER (
+              WHERE type IN ('placement_test', 'Test đầu vào')
+            )::bigint
+              AS placement_test_count
+          FROM candidate_appointment
+          WHERE branch_id = $1
+            AND (scheduled_at AT TIME ZONE $2)::date = $3::date
+            AND status NOT IN ('cancelled', 'Đã hủy')
+        `,
+        [query.branchId, query.timezone, query.date],
+      ),
+      this.dataSource.query<AppointmentOverviewRow[]>(
+        `
+          SELECT
+            appointment.id,
+            appointment.candidate_id,
+            COALESCE(appointment.customer, student.name) AS customer,
+            COALESCE(appointment.phone, student.phone) AS phone,
+            appointment.scheduled_at,
+            appointment.type,
+            COALESCE(appointment.room, room.name) AS room,
+            appointment.status
+          FROM candidate_appointment appointment
+          LEFT JOIN student ON student.id = appointment.candidate_id
+          LEFT JOIN room ON room.id = appointment.room_id
+          WHERE appointment.branch_id = $1
+            AND (appointment.scheduled_at AT TIME ZONE $2)::date = $3::date
+            AND appointment.status NOT IN ('cancelled', 'Đã hủy')
+          ORDER BY appointment.scheduled_at
+          LIMIT $4
+        `,
+        [query.branchId, query.timezone, query.date, query.listLimit],
+      ),
+    ]);
+
+    const records = candidates.map((candidate) => ({
+      candidate,
+      metadata: this.parseCandidateMetadata(candidate.note),
+    }));
+    const called = records.filter(
+      ({ metadata }) => this.number(metadata.callCount) > 0,
+    );
+    const months = this.chartMonths(query.date, query.chartMonths);
+    const calledByMonth = new Map<string, number>();
+    for (const { candidate } of called) {
+      calledByMonth.set(
+        candidate.created_month,
+        (calledByMonth.get(candidate.created_month) ?? 0) + 1,
+      );
+    }
+    const appointmentSummary = appointmentSummaryRows[0];
+
+    return {
+      summary: {
+        calledCandidates: {
+          value: called.length,
+          todayIncrease: called.filter(
+            ({ candidate }) => candidate.updated_today,
+          ).length,
+        },
+        newCandidates: {
+          value: records.length,
+          todayIncrease: records.filter(
+            ({ candidate }) => candidate.created_today,
+          ).length,
+        },
+        todayAppointments: {
+          value: this.number(appointmentSummary?.total),
+          placementTestCount: this.number(
+            appointmentSummary?.placement_test_count,
+          ),
+        },
+        pendingTasks: { value: 0, overdueCount: 0 },
+      },
+      calledCandidatesChart: months.map(({ key, label }) => ({
+        month: label,
+        value: calledByMonth.get(key) ?? 0,
+      })),
+      todayTasks: [],
+      todayAppointments: appointments.map((appointment) => ({
+        id: appointment.id,
+        candidateId: appointment.candidate_id,
+        customer: appointment.customer,
+        phone: appointment.phone ?? '',
+        scheduledAt: new Date(appointment.scheduled_at).toISOString(),
+        type: this.appointmentTypeLabel(appointment.type),
+        room: appointment.room ?? '',
+        status: this.appointmentStatusLabel(appointment.status),
+      })),
+      newCandidates: records
+        .slice(0, query.listLimit)
+        .map(({ candidate, metadata }) => ({
+          id: candidate.id,
+          name: candidate.name,
+          source: metadata.source ?? 'Chưa xác định',
+          status: metadata.candidateStatus ?? 'Mới',
+          nextAction: metadata.nextAction ?? 'Gọi tư vấn',
+          createdAt: new Date(candidate.created_at).toISOString(),
+        })),
+    };
+  }
+
+  private async ensureBranchAccess(branchId: string, user: JwtPayload) {
+    if (user.userType !== UserType.ADMIN) {
+      const rows = await this.dataSource.query<Array<{ branch_id: string }>>(
+        `
+          SELECT staff.branch_id
+          FROM "user"
+          JOIN staff ON staff.id = "user".staff_id
+          WHERE "user".id = $1
+            AND staff.deleted_at IS NULL
+        `,
+        [user.userId],
+      );
+      if (!rows[0] || rows[0].branch_id !== branchId) {
+        throw new ForbiddenException(
+          'Bạn không có quyền xem dashboard của chi nhánh này',
+        );
+      }
+    }
+
+    const branches = await this.dataSource.query<Array<{ id: string }>>(
+      `SELECT id FROM branch WHERE id = $1 AND LOWER(status) = 'active'`,
+      [branchId],
+    );
+    if (!branches[0]) {
+      throw new NotFoundException(
+        'Chi nhánh không tồn tại hoặc chưa hoạt động',
+      );
+    }
+  }
+
+  private parseCandidateMetadata(note: string | null): CandidateMetadata {
+    if (!note) return {};
+    try {
+      const value: unknown = JSON.parse(note);
+      if (!value || typeof value !== 'object' || Array.isArray(value))
+        return {};
+      const metadata = value as Record<string, unknown>;
+      return {
+        callCount:
+          typeof metadata.callCount === 'number'
+            ? metadata.callCount
+            : undefined,
+        candidateStatus:
+          typeof metadata.candidateStatus === 'string'
+            ? metadata.candidateStatus
+            : undefined,
+        source:
+          typeof metadata.source === 'string' ? metadata.source : undefined,
+        nextAction:
+          typeof metadata.nextAction === 'string'
+            ? metadata.nextAction
+            : undefined,
+      };
+    } catch {
+      return {};
+    }
+  }
+
+  private appointmentTypeLabel(type: string): string {
+    return (
+      {
+        consultation: 'Tư vấn',
+        placement_test: 'Test đầu vào',
+        follow_up: 'Chăm sóc lại',
+        other: 'Khác',
+      }[type] ?? type
+    );
+  }
+
+  private appointmentStatusLabel(status: string): string {
+    return (
+      {
+        scheduled: 'Đã lên lịch',
+        confirmed: 'Đã xác nhận',
+        completed: 'Đã hoàn thành',
+        cancelled: 'Đã hủy',
+        no_show: 'Không đến',
+      }[status] ?? status
+    );
+  }
+
+  private chartMonths(date: string, count: number) {
+    const [year, month] = date.split('-').map(Number);
+    return Array.from({ length: count }, (_, index) => {
+      const value = new Date(Date.UTC(year, month - count + index, 1));
+      const valueMonth = value.getUTCMonth() + 1;
+      return {
+        key: `${value.getUTCFullYear()}-${String(valueMonth).padStart(2, '0')}`,
+        label: `T${valueMonth}`,
+      };
+    });
+  }
 
   async getAdminDashboard(userId: string) {
     const [

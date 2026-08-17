@@ -94,6 +94,59 @@ describe('PotentialCandidateService', () => {
     );
   });
 
+  it('returns candidate options scoped to the employee branch', async () => {
+    const queryBuilder = {
+      leftJoin: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(),
+      addSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      take: jest.fn().mockReturnThis(),
+      getRawMany: jest.fn().mockResolvedValue([
+        {
+          id: studentId,
+          name: 'Nguyễn Minh Anh',
+          note: JSON.stringify({
+            customerId: 'KH-1024',
+            candidateStatus: 'Mới',
+          }),
+          parentPhone: '0901234567',
+        },
+      ]),
+    };
+    const dataSource = {
+      getRepository: jest.fn((entity: unknown) => {
+        if (entity === UserAccountEntity) {
+          return {
+            findOne: jest.fn().mockResolvedValue({ staff: { branchId } }),
+          };
+        }
+        return { createQueryBuilder: jest.fn().mockReturnValue(queryBuilder) };
+      }),
+    } as unknown as DataSource;
+    const service = new PotentialCandidateService(dataSource);
+
+    const result = await service.getOptions(
+      { branchId, q: 'Minh Anh', limit: 100 },
+      user,
+    );
+
+    expect(result).toEqual([
+      {
+        id: studentId,
+        name: 'Nguyễn Minh Anh',
+        parentPhone: '0901234567',
+        customerId: 'KH-1024',
+        status: 'Mới',
+      },
+    ]);
+    expect(queryBuilder.andWhere).toHaveBeenCalledWith(
+      'candidate.createdBy = :createdBy',
+      { createdBy: userId },
+    );
+  });
+
   it('updates candidate and guardians in one transaction', async () => {
     const student = {
       id: studentId,

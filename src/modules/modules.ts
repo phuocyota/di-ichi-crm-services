@@ -8,6 +8,7 @@ import { StaffModule } from './staff/staff.module';
 import { StaffCertificateModule } from './staff-certificate/staff-certificate.module';
 import { StudentModule } from './student/student.module';
 import { StudentGuardianModule } from './student-guardian/student-guardian.module';
+import { CandidateAppointmentModule } from './candidate-appointment/candidate-appointment.module';
 import { ClassModule } from './class/class.module';
 import { ClassRoomModule } from './class-room/class-room.module';
 import { ClassStaffModule } from './class-staff/class-staff.module';
@@ -59,6 +60,7 @@ export const CRM_MODULES = [
   StaffCertificateModule,
   StudentModule,
   StudentGuardianModule,
+  CandidateAppointmentModule,
   ClassModule,
   ClassRoomModule,
   ClassStaffModule,

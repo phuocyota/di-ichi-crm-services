@@ -1,11 +1,18 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { DataSource, EntityManager, IsNull, QueryFailedError } from 'typeorm';
+import {
+  Brackets,
+  DataSource,
+  EntityManager,
+  IsNull,
+  QueryFailedError,
+} from 'typeorm';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { UserType } from 'src/common/enum/user-type.enum';
 import { StudentGuardianEntity } from 'src/modules/student-guardian/student-guardian.entity';
@@ -20,6 +27,7 @@ import {
   SortOrder,
 } from './dto/get-potential-candidate.dto';
 import { UpdatePotentialCandidateDto } from './dto/update-potential-candidate.dto';
+import { GetPotentialCandidateOptionsDto } from './dto/get-potential-candidate-options.dto';
 
 const MAX_CODE_RETRIES = 3;
 
@@ -35,6 +43,78 @@ interface GuardianInput {
 @Injectable()
 export class PotentialCandidateService {
   constructor(private readonly dataSource: DataSource) {}
+
+  async getOptions(query: GetPotentialCandidateOptionsDto, user: JwtPayload) {
+    if (user.userType !== UserType.ADMIN) {
+      const account = await this.dataSource
+        .getRepository(UserAccountEntity)
+        .findOne({ where: { id: user.userId }, relations: { staff: true } });
+      if (account?.staff?.branchId !== query.branchId) {
+        throw new ForbiddenException(
+          'Bạn không có quyền xem ứng viên của chi nhánh này',
+        );
+      }
+    }
+
+    const qb = this.dataSource
+      .getRepository(StudentEntity)
+      .createQueryBuilder('candidate')
+      .leftJoin(
+        StudentGuardianEntity,
+        'guardian',
+        'guardian.studentId = candidate.id AND guardian.isPrimary = true',
+      )
+      .select('candidate.id', 'id')
+      .addSelect('candidate.name', 'name')
+      .addSelect('candidate.note', 'note')
+      .addSelect('COALESCE(guardian.phone, candidate.phone)', 'parentPhone')
+      .where('candidate.branchId = :branchId', { branchId: query.branchId })
+      .andWhere('candidate.status = :status', { status: 'trial' })
+      .andWhere('candidate.deletedAt IS NULL');
+
+    if (user.userType !== UserType.ADMIN) {
+      qb.andWhere('candidate.createdBy = :createdBy', {
+        createdBy: user.userId,
+      });
+    }
+    const keyword = query.q?.trim();
+    if (keyword) {
+      qb.andWhere(
+        new Brackets((nested) => {
+          nested
+            .where('candidate.name ILIKE :keyword', {
+              keyword: `%${keyword}%`,
+            })
+            .orWhere('candidate.phone ILIKE :keyword', {
+              keyword: `%${keyword}%`,
+            })
+            .orWhere('guardian.phone ILIKE :keyword', {
+              keyword: `%${keyword}%`,
+            });
+        }),
+      );
+    }
+
+    const rows = await qb
+      .orderBy('candidate.createdAt', 'DESC')
+      .take(query.limit)
+      .getRawMany<{
+        id: string;
+        name: string;
+        note: string | null;
+        parentPhone: string | null;
+      }>();
+    return rows.map((row) => {
+      const metadata = this.parseCandidateNote(row.note);
+      return {
+        id: row.id,
+        name: row.name,
+        parentPhone: row.parentPhone,
+        customerId: metadata.customerId ?? null,
+        status: metadata.candidateStatus ?? 'Mới',
+      };
+    });
+  }
 
   async findAll(query: GetPotentialCandidateDto, user: JwtPayload) {
     const { page, pageSize, sortBy, sortOrder } = query;
@@ -373,6 +453,29 @@ export class PotentialCandidateService {
   private optional(value?: string): string | null {
     const normalized = value?.trim();
     return normalized ? normalized : null;
+  }
+
+  private parseCandidateNote(note: string | null): {
+    customerId?: string;
+    candidateStatus?: string;
+  } {
+    if (!note) return {};
+    try {
+      const value: unknown = JSON.parse(note);
+      if (!value || typeof value !== 'object' || Array.isArray(value))
+        return {};
+      const record = value as Record<string, unknown>;
+      return {
+        customerId:
+          typeof record.customerId === 'string' ? record.customerId : undefined,
+        candidateStatus:
+          typeof record.candidateStatus === 'string'
+            ? record.candidateStatus
+            : undefined,
+      };
+    } catch {
+      return {};
+    }
   }
 
   private isUniqueConflict(error: unknown): boolean {

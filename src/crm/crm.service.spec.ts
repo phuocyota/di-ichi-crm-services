@@ -139,10 +139,10 @@ describe('CrmService integration', () => {
     expect(await dataSource.getRepository(CRM_ENTITY_MAP.role).count()).toBe(1);
     expect(
       await dataSource.getRepository(CRM_ENTITY_MAP.permission).count(),
-    ).toBe(196);
+    ).toBe(200);
     expect(
       await dataSource.getRepository(CRM_ENTITY_MAP.rolePermission).count(),
-    ).toBe(196);
+    ).toBe(200);
   });
 
   it('tự tính lại công nợ khi thanh toán, hoàn tiền và áp ưu đãi', async () => {

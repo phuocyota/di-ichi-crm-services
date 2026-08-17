@@ -377,6 +377,13 @@ export class CrmService {
       }
     }
     if (
+      value('scheduledAt') &&
+      value('endAt') &&
+      new Date(String(value('scheduledAt'))) >= new Date(String(value('endAt')))
+    ) {
+      throw new BadRequestException('scheduledAt phải nhỏ hơn endAt');
+    }
+    if (
       value('score') !== undefined &&
       value('maxScore') !== undefined &&
       Number(value('score')) > Number(value('maxScore'))

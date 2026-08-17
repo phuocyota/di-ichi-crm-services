@@ -21,9 +21,11 @@ import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { Permission } from 'src/crm/permission.decorator';
 import { CreatePotentialCandidateDto } from './dto/create-potential-candidate.dto';
 import { GetPotentialCandidateDto } from './dto/get-potential-candidate.dto';
+import { GetPotentialCandidateOptionsDto } from './dto/get-potential-candidate-options.dto';
 import { UpdatePotentialCandidateDto } from './dto/update-potential-candidate.dto';
 import {
   PotentialCandidateListResponseDto,
+  PotentialCandidateOptionDto,
   PotentialCandidateResponseDto,
 } from './dto/potential-candidate.dto';
 import { PotentialCandidateService } from './potential-candidate.service';
@@ -35,6 +37,17 @@ export class PotentialCandidateController {
   constructor(
     private readonly potentialCandidateService: PotentialCandidateService,
   ) {}
+
+  @Get('options')
+  @Permission('student.read')
+  @ApiOperation({ summary: 'Lấy ứng viên tiềm năng cho dropdown' })
+  @ApiOkResponse({ type: [PotentialCandidateOptionDto] })
+  getOptions(
+    @Query() query: GetPotentialCandidateOptionsDto,
+    @User() user: JwtPayload,
+  ) {
+    return this.potentialCandidateService.getOptions(query, user);
+  }
 
   @Get()
   @Permission('student.read')
