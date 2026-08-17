@@ -1,7 +1,18 @@
-import { Body, Controller, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiCreatedResponse,
+  ApiOkResponse,
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
@@ -9,7 +20,12 @@ import { User } from 'src/common/decorator/user.decorator';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { Permission } from 'src/crm/permission.decorator';
 import { CreatePotentialCandidateDto } from './dto/create-potential-candidate.dto';
-import { PotentialCandidateResponseDto } from './dto/potential-candidate.dto';
+import { GetPotentialCandidateDto } from './dto/get-potential-candidate.dto';
+import { UpdatePotentialCandidateDto } from './dto/update-potential-candidate.dto';
+import {
+  PotentialCandidateListResponseDto,
+  PotentialCandidateResponseDto,
+} from './dto/potential-candidate.dto';
 import { PotentialCandidateService } from './potential-candidate.service';
 
 @ApiTags('Ứng viên tiềm năng')
@@ -20,11 +36,42 @@ export class PotentialCandidateController {
     private readonly potentialCandidateService: PotentialCandidateService,
   ) {}
 
+  @Get()
+  @Permission('student.read')
+  @ApiOperation({ summary: 'Lấy danh sách ứng viên tiềm năng' })
+  @ApiOkResponse({ type: PotentialCandidateListResponseDto })
+  findAll(@Query() query: GetPotentialCandidateDto) {
+    return this.potentialCandidateService.findAll(query);
+  }
+
   @Post()
   @Permission('student.create')
   @ApiOperation({ summary: 'Tạo hồ sơ học viên tiềm năng' })
   @ApiCreatedResponse({ type: PotentialCandidateResponseDto })
   create(@Body() dto: CreatePotentialCandidateDto, @User() user: JwtPayload) {
     return this.potentialCandidateService.create(dto, user);
+  }
+
+  @Patch(':id')
+  @Permission('student.update')
+  @ApiOperation({ summary: 'Cập nhật ứng viên tiềm năng' })
+  @ApiOkResponse({ type: PotentialCandidateResponseDto })
+  update(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdatePotentialCandidateDto,
+    @User() user: JwtPayload,
+  ) {
+    return this.potentialCandidateService.update(id, dto, user);
+  }
+
+  @Delete(':id')
+  @Permission('student.delete')
+  @ApiOperation({ summary: 'Xóa ứng viên tiềm năng' })
+  @ApiOkResponse({ type: PotentialCandidateResponseDto })
+  remove(
+    @Param('id', ParseUUIDPipe) id: string,
+    @User() user: JwtPayload,
+  ) {
+    return this.potentialCandidateService.remove(id, user);
   }
 }

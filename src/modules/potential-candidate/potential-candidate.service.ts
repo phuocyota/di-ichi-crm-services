@@ -13,6 +13,10 @@ import {
   CreatePotentialCandidateDto,
   PRIMARY_GUARDIANS,
 } from './dto/create-potential-candidate.dto';
+import {
+  GetPotentialCandidateDto,
+  SortOrder,
+} from './dto/get-potential-candidate.dto';
 
 const MAX_CODE_RETRIES = 3;
 
@@ -28,6 +32,37 @@ interface GuardianInput {
 @Injectable()
 export class PotentialCandidateService {
   constructor(private readonly dataSource: DataSource) {}
+
+  async findAll(query: GetPotentialCandidateDto) {
+    const { page, pageSize, sortBy, sortOrder } = query;
+    const sortColumns = {
+      createdAt: 'candidate.createdAt',
+      updatedAt: 'candidate.updatedAt',
+      name: 'candidate.name',
+      code: 'candidate.code',
+    } as const;
+
+    const [records, total] = await this.dataSource
+      .getRepository(StudentEntity)
+      .createQueryBuilder('candidate')
+      .leftJoinAndMapMany(
+        'candidate.guardians',
+        StudentGuardianEntity,
+        'guardian',
+        'guardian.studentId = candidate.id',
+      )
+      .where('candidate.status = :status', { status: 'trial' })
+      .andWhere('candidate.deletedAt IS NULL')
+      .orderBy(
+        sortColumns[sortBy],
+        sortOrder === SortOrder.ASC ? 'ASC' : 'DESC',
+      )
+      .skip((page - 1) * pageSize)
+      .take(pageSize)
+      .getManyAndCount();
+
+    return { page, size: pageSize, total, data: records };
+  }
 
   async create(dto: CreatePotentialCandidateDto, user: JwtPayload) {
     const birthDate = this.resolveBirthDate(dto);

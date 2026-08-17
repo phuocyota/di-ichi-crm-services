@@ -5,6 +5,7 @@ import { UserType } from 'src/common/enum/user-type.enum';
 import { StudentGuardianEntity } from 'src/modules/student-guardian/student-guardian.entity';
 import { StudentEntity } from 'src/modules/student/student.entity';
 import { UserAccountEntity } from 'src/modules/user-account/user-account.entity';
+import { SortOrder } from './dto/get-potential-candidate.dto';
 import { PotentialCandidateService } from './potential-candidate.service';
 
 describe('PotentialCandidateService', () => {
@@ -12,6 +13,46 @@ describe('PotentialCandidateService', () => {
   const branchId = randomUUID();
   const studentId = randomUUID();
   const user = { userId, userType: UserType.KINH_DOANH };
+
+  it('lists trial students with pagination and sorting', async () => {
+    const records = [{ id: studentId, status: 'trial', guardians: [] }];
+    const queryBuilder = {
+      leftJoinAndMapMany: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      skip: jest.fn().mockReturnThis(),
+      take: jest.fn().mockReturnThis(),
+      getManyAndCount: jest.fn().mockResolvedValue([records, 21]),
+    };
+    const getRepository = jest.fn().mockReturnValue({
+      createQueryBuilder: jest.fn().mockReturnValue(queryBuilder),
+    });
+    const dataSource = {
+      getRepository,
+    } as unknown as DataSource;
+    const service = new PotentialCandidateService(dataSource);
+
+    const result = await service.findAll({
+      page: 2,
+      pageSize: 20,
+      sortBy: 'createdAt',
+      sortOrder: SortOrder.DESC,
+    });
+
+    expect(getRepository).toHaveBeenCalledWith(StudentEntity);
+    expect(queryBuilder.where).toHaveBeenCalledWith(
+      'candidate.status = :status',
+      { status: 'trial' },
+    );
+    expect(queryBuilder.orderBy).toHaveBeenCalledWith(
+      'candidate.createdAt',
+      'DESC',
+    );
+    expect(queryBuilder.skip).toHaveBeenCalledWith(20);
+    expect(queryBuilder.take).toHaveBeenCalledWith(20);
+    expect(result).toEqual({ page: 2, size: 20, total: 21, data: records });
+  });
 
   const createManager = () => {
     const userRepo = {
