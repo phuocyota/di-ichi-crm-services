@@ -54,6 +54,94 @@ describe('PotentialCandidateService', () => {
     expect(result).toEqual({ page: 2, size: 20, total: 21, data: records });
   });
 
+  it('updates candidate and guardians in one transaction', async () => {
+    const student = {
+      id: studentId,
+      name: 'Candidate',
+      gender: 'Nam',
+      status: 'trial',
+      birthDateEstimated: false,
+    } as StudentEntity;
+    const existingGuardian = {
+      studentId,
+      name: 'Old name',
+      phone: '0900000000',
+      relationship: 'mother',
+      isPrimary: true,
+    } as StudentGuardianEntity;
+    const studentRepo = {
+      findOne: jest.fn().mockResolvedValue(student),
+      save: jest.fn((value: StudentEntity) => Promise.resolve(value)),
+    };
+    const guardianRepo = {
+      find: jest.fn().mockResolvedValue([existingGuardian]),
+      delete: jest.fn().mockResolvedValue(undefined),
+      create: jest.fn((value: object) => value),
+      save: jest.fn((value: object[]) => Promise.resolve(value)),
+    };
+    const manager = {
+      getRepository: jest.fn((entity: unknown) =>
+        entity === StudentEntity ? studentRepo : guardianRepo,
+      ),
+    } as unknown as EntityManager;
+    const dataSource = {
+      transaction: jest.fn((callback: (value: EntityManager) => unknown) =>
+        callback(manager),
+      ),
+    } as unknown as DataSource;
+    const service = new PotentialCandidateService(dataSource);
+
+    const result = await service.update(
+      studentId,
+      { motherName: 'New name', note: 'Updated' },
+      user,
+    );
+
+    expect(studentRepo.save).toHaveBeenCalledWith(
+      expect.objectContaining({ note: 'Updated', updatedBy: userId }),
+    );
+    expect(guardianRepo.delete).toHaveBeenCalledWith({ studentId });
+    expect(guardianRepo.save).toHaveBeenCalledWith([
+      expect.objectContaining({
+        name: 'New name',
+        phone: '0900000000',
+        relationship: 'mother',
+        isPrimary: true,
+      }),
+    ]);
+    expect(result.guardians).toHaveLength(1);
+  });
+
+  it('soft deletes only a trial candidate', async () => {
+    const student = {
+      id: studentId,
+      status: 'trial',
+      deletedAt: null,
+    } as StudentEntity;
+    const studentRepo = {
+      findOne: jest.fn().mockResolvedValue(student),
+      save: jest.fn((value: StudentEntity) => Promise.resolve(value)),
+    };
+    const guardianRepo = { find: jest.fn().mockResolvedValue([]) };
+    const manager = {
+      getRepository: jest.fn((entity: unknown) =>
+        entity === StudentEntity ? studentRepo : guardianRepo,
+      ),
+    } as unknown as EntityManager;
+    const dataSource = {
+      transaction: jest.fn((callback: (value: EntityManager) => unknown) =>
+        callback(manager),
+      ),
+    } as unknown as DataSource;
+    const service = new PotentialCandidateService(dataSource);
+
+    await service.remove(studentId, user);
+
+    expect(student.deletedAt).toBeInstanceOf(Date);
+    expect(student.updatedBy).toBe(userId);
+    expect(studentRepo.save).toHaveBeenCalledWith(student);
+  });
+
   const createManager = () => {
     const userRepo = {
       findOne: jest.fn().mockResolvedValue({ staff: { branchId } }),

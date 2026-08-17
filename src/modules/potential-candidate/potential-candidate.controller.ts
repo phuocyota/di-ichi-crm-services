@@ -68,10 +68,7 @@ export class PotentialCandidateController {
   @Permission('student.delete')
   @ApiOperation({ summary: 'Xóa ứng viên tiềm năng' })
   @ApiOkResponse({ type: PotentialCandidateResponseDto })
-  remove(
-    @Param('id', ParseUUIDPipe) id: string,
-    @User() user: JwtPayload,
-  ) {
+  remove(@Param('id', ParseUUIDPipe) id: string, @User() user: JwtPayload) {
     return this.potentialCandidateService.remove(id, user);
   }
 }

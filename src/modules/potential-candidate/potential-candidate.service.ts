@@ -2,9 +2,10 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { DataSource, EntityManager, QueryFailedError } from 'typeorm';
+import { DataSource, EntityManager, IsNull, QueryFailedError } from 'typeorm';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { StudentGuardianEntity } from 'src/modules/student-guardian/student-guardian.entity';
 import { StudentEntity } from 'src/modules/student/student.entity';
@@ -17,6 +18,7 @@ import {
   GetPotentialCandidateDto,
   SortOrder,
 } from './dto/get-potential-candidate.dto';
+import { UpdatePotentialCandidateDto } from './dto/update-potential-candidate.dto';
 
 const MAX_CODE_RETRIES = 3;
 
@@ -126,6 +128,88 @@ export class PotentialCandidateService {
     throw new ConflictException('Không thể sinh mã học viên.');
   }
 
+  async update(id: string, dto: UpdatePotentialCandidateDto, user: JwtPayload) {
+    return this.dataSource.transaction(async (manager) => {
+      const studentRepo = manager.getRepository(StudentEntity);
+      const student = await studentRepo.findOne({
+        where: { id, status: 'trial', deletedAt: IsNull() },
+      });
+      if (!student) this.throwCandidateNotFound();
+
+      if (dto.name !== undefined) student.name = dto.name.trim();
+      if (dto.gender !== undefined) student.gender = dto.gender;
+      if (dto.birthDate !== undefined || dto.birthYear !== undefined) {
+        const birthDate = this.resolveBirthDate({
+          name: dto.name ?? student.name,
+          gender:
+            dto.gender ??
+            (student.gender as CreatePotentialCandidateDto['gender']),
+          birthDate: dto.birthDate,
+          birthYear: dto.birthYear,
+        });
+        student.birthDate = birthDate.value;
+        student.birthDateEstimated = birthDate.estimated;
+      }
+
+      const optionalFields = [
+        'phone',
+        'email',
+        'school',
+        'className',
+        'address',
+        'note',
+      ] as const;
+      for (const field of optionalFields) {
+        if (dto[field] !== undefined)
+          student[field] = this.optional(dto[field]);
+      }
+      student.updatedBy = user.userId;
+
+      const guardianRepo = manager.getRepository(StudentGuardianEntity);
+      let guardians = await guardianRepo.find({ where: { studentId: id } });
+      if (this.hasGuardianChanges(dto)) {
+        const merged = this.mergeGuardianData(dto, student, guardians);
+        const guardianInputs = this.resolveGuardians(merged);
+        await guardianRepo.delete({ studentId: id });
+        guardians = await guardianRepo.save(
+          guardianInputs.map((guardian) =>
+            guardianRepo.create({
+              studentId: id,
+              name: guardian.name!.trim(),
+              phone: guardian.phone!.trim(),
+              relationship: guardian.relationship,
+              isPrimary:
+                guardian.kind === this.primaryGuardian(merged, guardianInputs),
+              createdBy: user.userId,
+              updatedBy: user.userId,
+            }),
+          ),
+        );
+      }
+
+      const saved = await studentRepo.save(student);
+      return { ...saved, guardians };
+    });
+  }
+
+  async remove(id: string, user: JwtPayload) {
+    return this.dataSource.transaction(async (manager) => {
+      const studentRepo = manager.getRepository(StudentEntity);
+      const student = await studentRepo.findOne({
+        where: { id, status: 'trial', deletedAt: IsNull() },
+      });
+      if (!student) this.throwCandidateNotFound();
+
+      student.deletedAt = new Date();
+      student.updatedBy = user.userId;
+      const saved = await studentRepo.save(student);
+      const guardians = await manager
+        .getRepository(StudentGuardianEntity)
+        .find({ where: { studentId: id } });
+      return { ...saved, guardians };
+    });
+  }
+
   private async getCreatorBranchId(
     manager: EntityManager,
     userId: string,
@@ -223,6 +307,51 @@ export class PotentialCandidateService {
       );
     }
     return guardians;
+  }
+
+  private hasGuardianChanges(dto: UpdatePotentialCandidateDto): boolean {
+    return [
+      'fatherName',
+      'fatherPhone',
+      'motherName',
+      'motherPhone',
+      'parentInfo',
+      'parentPhone',
+      'primaryGuardian',
+    ].some((field) => field in dto);
+  }
+
+  private mergeGuardianData(
+    dto: UpdatePotentialCandidateDto,
+    student: StudentEntity,
+    guardians: StudentGuardianEntity[],
+  ): CreatePotentialCandidateDto {
+    const byRelationship = new Map(
+      guardians.map((guardian) => [guardian.relationship, guardian]),
+    );
+    const father = byRelationship.get('father');
+    const mother = byRelationship.get('mother');
+    const other = byRelationship.get('other');
+    const primary = guardians.find((guardian) => guardian.isPrimary);
+
+    return {
+      name: dto.name ?? student.name,
+      gender:
+        dto.gender ?? (student.gender as CreatePotentialCandidateDto['gender']),
+      fatherName: father?.name,
+      fatherPhone: father?.phone,
+      motherName: mother?.name,
+      motherPhone: mother?.phone,
+      parentInfo: other?.name,
+      parentPhone: other?.phone,
+      primaryGuardian: primary?.relationship as
+        (typeof PRIMARY_GUARDIANS)[number] | undefined,
+      ...dto,
+    };
+  }
+
+  private throwCandidateNotFound(): never {
+    throw new NotFoundException('Ứng viên tiềm năng không tồn tại.');
   }
 
   private primaryGuardian(
