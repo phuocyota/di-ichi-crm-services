@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { DataSource, EntityManager, IsNull, QueryFailedError } from 'typeorm';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import { UserType } from 'src/common/enum/user-type.enum';
 import { StudentGuardianEntity } from 'src/modules/student-guardian/student-guardian.entity';
 import { StudentEntity } from 'src/modules/student/student.entity';
 import { UserAccountEntity } from 'src/modules/user-account/user-account.entity';
@@ -35,7 +36,7 @@ interface GuardianInput {
 export class PotentialCandidateService {
   constructor(private readonly dataSource: DataSource) {}
 
-  async findAll(query: GetPotentialCandidateDto) {
+  async findAll(query: GetPotentialCandidateDto, user: JwtPayload) {
     const { page, pageSize, sortBy, sortOrder } = query;
     const sortColumns = {
       createdAt: 'candidate.createdAt',
@@ -44,7 +45,7 @@ export class PotentialCandidateService {
       code: 'candidate.code',
     } as const;
 
-    const [records, total] = await this.dataSource
+    const queryBuilder = this.dataSource
       .getRepository(StudentEntity)
       .createQueryBuilder('candidate')
       .leftJoinAndMapMany(
@@ -54,7 +55,15 @@ export class PotentialCandidateService {
         'guardian.studentId = candidate.id',
       )
       .where('candidate.status = :status', { status: 'trial' })
-      .andWhere('candidate.deletedAt IS NULL')
+      .andWhere('candidate.deletedAt IS NULL');
+
+    if (user.userType !== UserType.ADMIN) {
+      queryBuilder.andWhere('candidate.createdBy = :createdBy', {
+        createdBy: user.userId,
+      });
+    }
+
+    const [records, total] = await queryBuilder
       .orderBy(
         sortColumns[sortBy],
         sortOrder === SortOrder.ASC ? 'ASC' : 'DESC',

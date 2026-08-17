@@ -33,17 +33,24 @@ describe('PotentialCandidateService', () => {
     } as unknown as DataSource;
     const service = new PotentialCandidateService(dataSource);
 
-    const result = await service.findAll({
-      page: 2,
-      pageSize: 20,
-      sortBy: 'createdAt',
-      sortOrder: SortOrder.DESC,
-    });
+    const result = await service.findAll(
+      {
+        page: 2,
+        pageSize: 20,
+        sortBy: 'createdAt',
+        sortOrder: SortOrder.DESC,
+      },
+      user,
+    );
 
     expect(getRepository).toHaveBeenCalledWith(StudentEntity);
     expect(queryBuilder.where).toHaveBeenCalledWith(
       'candidate.status = :status',
       { status: 'trial' },
+    );
+    expect(queryBuilder.andWhere).toHaveBeenCalledWith(
+      'candidate.createdBy = :createdBy',
+      { createdBy: userId },
     );
     expect(queryBuilder.orderBy).toHaveBeenCalledWith(
       'candidate.createdAt',
@@ -52,6 +59,39 @@ describe('PotentialCandidateService', () => {
     expect(queryBuilder.skip).toHaveBeenCalledWith(20);
     expect(queryBuilder.take).toHaveBeenCalledWith(20);
     expect(result).toEqual({ page: 2, size: 20, total: 21, data: records });
+  });
+
+  it('does not filter candidates by creator for admin', async () => {
+    const queryBuilder = {
+      leftJoinAndMapMany: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      skip: jest.fn().mockReturnThis(),
+      take: jest.fn().mockReturnThis(),
+      getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
+    };
+    const dataSource = {
+      getRepository: jest.fn().mockReturnValue({
+        createQueryBuilder: jest.fn().mockReturnValue(queryBuilder),
+      }),
+    } as unknown as DataSource;
+    const service = new PotentialCandidateService(dataSource);
+
+    await service.findAll(
+      {
+        page: 1,
+        pageSize: 20,
+        sortBy: 'createdAt',
+        sortOrder: SortOrder.DESC,
+      },
+      { userId, userType: UserType.ADMIN },
+    );
+
+    expect(queryBuilder.andWhere).toHaveBeenCalledTimes(1);
+    expect(queryBuilder.andWhere).toHaveBeenCalledWith(
+      'candidate.deletedAt IS NULL',
+    );
   });
 
   it('updates candidate and guardians in one transaction', async () => {

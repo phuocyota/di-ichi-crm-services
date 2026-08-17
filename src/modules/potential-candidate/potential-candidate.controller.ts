@@ -40,8 +40,8 @@ export class PotentialCandidateController {
   @Permission('student.read')
   @ApiOperation({ summary: 'Lấy danh sách ứng viên tiềm năng' })
   @ApiOkResponse({ type: PotentialCandidateListResponseDto })
-  findAll(@Query() query: GetPotentialCandidateDto) {
-    return this.potentialCandidateService.findAll(query);
+  findAll(@Query() query: GetPotentialCandidateDto, @User() user: JwtPayload) {
+    return this.potentialCandidateService.findAll(query, user);
   }
 
   @Post()
