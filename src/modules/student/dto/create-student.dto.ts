@@ -1,5 +1,6 @@
 import * as Validator from 'class-validator';
 import { ApiProperty, PartialType } from '@nestjs/swagger';
+import { StudentStatus } from '../student.enum';
 
 export class CreateStudentDto {
   @ApiProperty({ description: 'Trường code', required: true })
@@ -65,10 +66,14 @@ export class CreateStudentDto {
   @Validator.IsString()
   address?: string;
 
-  @ApiProperty({ description: 'Trường status', required: true })
-  @Validator.IsString()
+  @ApiProperty({
+    description: 'Trường status',
+    required: true,
+    enum: StudentStatus,
+  })
+  @Validator.IsEnum(StudentStatus)
   @Validator.IsNotEmpty()
-  status!: string;
+  status!: StudentStatus;
 
   @ApiProperty({ description: 'Trường enrollmentDate', required: false })
   @Validator.IsOptional()

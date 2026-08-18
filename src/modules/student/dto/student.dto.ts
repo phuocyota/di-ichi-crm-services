@@ -1,6 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { BaseDto } from 'src/common/dto/base.dto';
 import { PaginationResponseDto } from 'src/common/dto/pagination.dto';
+import { StudentStatus } from '../student.enum';
 
 export class StudentResponseDto extends BaseDto {
   @ApiProperty({ description: 'Trường code', required: true })
@@ -39,8 +40,12 @@ export class StudentResponseDto extends BaseDto {
   @ApiProperty({ description: 'Địa chỉ học viên', required: false })
   address?: string | null;
 
-  @ApiProperty({ description: 'Trường status', required: true })
-  status!: string;
+  @ApiProperty({
+    description: 'Trường status',
+    required: true,
+    enum: StudentStatus,
+  })
+  status!: StudentStatus;
 
   @ApiProperty({ description: 'Trường enrollmentDate', required: false })
   enrollmentDate?: string | null;

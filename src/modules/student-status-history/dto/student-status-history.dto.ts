@@ -1,16 +1,25 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { BaseDto } from 'src/common/dto/base.dto';
 import { PaginationResponseDto } from 'src/common/dto/pagination.dto';
+import { StudentStatus } from '../../student/student.enum';
 
 export class StudentStatusHistoryResponseDto extends BaseDto {
   @ApiProperty({ description: 'Trường studentId', required: true })
   studentId!: string;
 
-  @ApiProperty({ description: 'Trường fromStatus', required: false })
-  fromStatus?: string | null;
+  @ApiProperty({
+    description: 'Trường fromStatus',
+    required: false,
+    enum: StudentStatus,
+  })
+  fromStatus?: StudentStatus | null;
 
-  @ApiProperty({ description: 'Trường toStatus', required: true })
-  toStatus!: string;
+  @ApiProperty({
+    description: 'Trường toStatus',
+    required: true,
+    enum: StudentStatus,
+  })
+  toStatus!: StudentStatus;
 
   @ApiProperty({ description: 'Trường fromDate', required: false })
   fromDate?: string | null;

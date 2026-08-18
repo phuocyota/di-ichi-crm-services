@@ -1,6 +1,7 @@
 import { Column, Entity, JoinColumn, ManyToOne } from 'typeorm';
 import { BaseEntity } from 'src/common/sql/base.entity';
 import { BranchEntity } from '../branch/branch.entity';
+import { StudentStatus } from './student.enum';
 
 @Entity('student')
 export class StudentEntity extends BaseEntity {
@@ -44,8 +45,13 @@ export class StudentEntity extends BaseEntity {
   @Column({ name: 'address', type: 'text', nullable: true })
   address?: string | null;
 
-  @Column({ name: 'status', type: 'varchar' })
-  status!: string;
+  @Column({
+    name: 'status',
+    type: 'enum',
+    enum: StudentStatus,
+    enumName: 'student_status_enum',
+  })
+  status!: StudentStatus;
 
   @Column({ name: 'enrollment_date', type: 'date', nullable: true })
   enrollmentDate?: string | null;

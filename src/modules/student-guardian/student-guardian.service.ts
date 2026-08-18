@@ -60,7 +60,7 @@ export class StudentGuardianService {
         this.dataSource.query<StatisticsRow[]>(`
           SELECT
             COUNT(*)::bigint AS total_guardians,
-            COUNT(*) FILTER (WHERE LOWER(student.status) = 'active')::bigint AS active_guardians,
+            COUNT(*) FILTER (WHERE LOWER(student.status::text) = 'active')::bigint AS active_guardians,
             COUNT(*) FILTER (
               WHERE EXISTS (
                 SELECT 1 FROM finance_transaction
@@ -70,7 +70,7 @@ export class StudentGuardianService {
               )
             )::bigint AS debt_guardians,
             COUNT(*) FILTER (
-              WHERE LOWER(student.status) = 'active'
+              WHERE LOWER(student.status::text) = 'active'
                 AND NOT EXISTS (
                   SELECT 1 FROM finance_transaction
                   WHERE finance_transaction.student_id = guardian.student_id

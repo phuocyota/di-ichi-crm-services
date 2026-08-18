@@ -1,15 +1,17 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { StudentStatus } from '../student.enum';
 
 class StudentStatisticsDto {
   @ApiProperty() totalStudents!: number;
+  @ApiProperty() trialStudents!: number;
   @ApiProperty() activeStudents!: number;
+  @ApiProperty() potentialStudents!: number;
   @ApiProperty() reservedStudents!: number;
   @ApiProperty() stoppedStudents!: number;
-  @ApiProperty() completedStudents!: number;
 }
 
 class StatusDistributionDto {
-  @ApiProperty() status!: string;
+  @ApiProperty({ enum: StudentStatus }) status!: StudentStatus;
   @ApiProperty() label!: string;
   @ApiProperty() value!: number;
 }

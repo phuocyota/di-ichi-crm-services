@@ -2,6 +2,7 @@ import { Column, Entity, JoinColumn, ManyToOne } from 'typeorm';
 import { BaseEntity } from 'src/common/sql/base.entity';
 import { StudentEntity } from '../student/student.entity';
 import { UserAccountEntity } from '../user-account/user-account.entity';
+import { StudentStatus } from '../student/student.enum';
 
 @Entity('student_status_history')
 export class StudentStatusHistoryEntity extends BaseEntity {
@@ -13,10 +14,10 @@ export class StudentStatusHistoryEntity extends BaseEntity {
   student!: StudentEntity;
 
   @Column({ name: 'from_status', type: 'varchar', nullable: true })
-  fromStatus?: string | null;
+  fromStatus?: StudentStatus | null;
 
   @Column({ name: 'to_status', type: 'varchar' })
-  toStatus!: string;
+  toStatus!: StudentStatus;
 
   @Column({ name: 'from_date', type: 'date', nullable: true })
   fromDate?: string | null;

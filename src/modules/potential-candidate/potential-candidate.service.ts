@@ -17,6 +17,7 @@ import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { UserType } from 'src/common/enum/user-type.enum';
 import { StudentGuardianEntity } from 'src/modules/student-guardian/student-guardian.entity';
 import { StudentEntity } from 'src/modules/student/student.entity';
+import { StudentStatus } from 'src/modules/student/student.enum';
 import { UserAccountEntity } from 'src/modules/user-account/user-account.entity';
 import {
   CreatePotentialCandidateDto,
@@ -178,7 +179,7 @@ export class PotentialCandidateService {
               school: this.optional(dto.school),
               className: this.optional(dto.className),
               address: this.optional(dto.address),
-              status: 'trial',
+              status: StudentStatus.TRIAL,
               note: this.optional(dto.note),
               createdBy: user.userId,
             }),
@@ -221,7 +222,7 @@ export class PotentialCandidateService {
     return this.dataSource.transaction(async (manager) => {
       const studentRepo = manager.getRepository(StudentEntity);
       const student = await studentRepo.findOne({
-        where: { id, status: 'trial', deletedAt: IsNull() },
+        where: { id, status: StudentStatus.TRIAL, deletedAt: IsNull() },
       });
       if (!student) this.throwCandidateNotFound();
 
@@ -285,7 +286,7 @@ export class PotentialCandidateService {
     return this.dataSource.transaction(async (manager) => {
       const studentRepo = manager.getRepository(StudentEntity);
       const student = await studentRepo.findOne({
-        where: { id, status: 'trial', deletedAt: IsNull() },
+        where: { id, status: StudentStatus.TRIAL, deletedAt: IsNull() },
       });
       if (!student) this.throwCandidateNotFound();
 

@@ -31,10 +31,11 @@ export class StudentService {
   async getSummary() {
     interface StatisticsRow {
       total_students: string;
+      trial_students: string;
       active_students: string;
+      potential_students: string;
       reserved_students: string;
       stopped_students: string;
-      completed_students: string;
     }
     interface MonthlyRow {
       label: string;
@@ -56,10 +57,11 @@ export class StudentService {
         this.dataSource.query<StatisticsRow[]>(`
           SELECT
             COUNT(*)::bigint AS total_students,
-            COUNT(*) FILTER (WHERE LOWER(status) = 'active')::bigint AS active_students,
-            COUNT(*) FILTER (WHERE LOWER(status) = 'reserved')::bigint AS reserved_students,
-            COUNT(*) FILTER (WHERE LOWER(status) = 'stopped')::bigint AS stopped_students,
-            COUNT(*) FILTER (WHERE LOWER(status) = 'completed')::bigint AS completed_students
+            COUNT(*) FILTER (WHERE LOWER(status::text) = 'trial')::bigint AS trial_students,
+            COUNT(*) FILTER (WHERE LOWER(status::text) = 'active')::bigint AS active_students,
+            COUNT(*) FILTER (WHERE LOWER(status::text) = 'potential')::bigint AS potential_students,
+            COUNT(*) FILTER (WHERE LOWER(status::text) = 'reserved')::bigint AS reserved_students,
+            COUNT(*) FILTER (WHERE LOWER(status::text) = 'stopped')::bigint AS stopped_students
           FROM student
           WHERE deleted_at IS NULL
         `),
@@ -107,29 +109,32 @@ export class StudentService {
 
     const statistics = statisticsRows[0];
     const number = (value: string) => Number(value ?? 0);
+    const trialStudents = number(statistics.trial_students);
     const activeStudents = number(statistics.active_students);
+    const potentialStudents = number(statistics.potential_students);
     const reservedStudents = number(statistics.reserved_students);
     const stoppedStudents = number(statistics.stopped_students);
-    const completedStudents = number(statistics.completed_students);
 
     return {
       statistics: {
         totalStudents: number(statistics.total_students),
+        trialStudents,
         activeStudents,
+        potentialStudents,
         reservedStudents,
         stoppedStudents,
-        completedStudents,
       },
       charts: {
         statusDistribution: [
+          { status: 'trial', label: 'Học thử', value: trialStudents },
           { status: 'active', label: 'Đang học', value: activeStudents },
+          {
+            status: 'potential',
+            label: 'Tiềm năng',
+            value: potentialStudents,
+          },
           { status: 'reserved', label: 'Bảo lưu', value: reservedStudents },
           { status: 'stopped', label: 'Đã nghỉ', value: stoppedStudents },
-          {
-            status: 'completed',
-            label: 'Hoàn thành',
-            value: completedStudents,
-          },
         ],
         monthlyEnrollment: monthlyRows.map((row) => ({
           label: row.label,

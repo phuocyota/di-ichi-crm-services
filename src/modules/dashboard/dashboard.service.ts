@@ -105,7 +105,7 @@ export class DashboardService {
           ((updated_at AT TIME ZONE $2)::date = $3::date) AS updated_today
         FROM student
         WHERE branch_id = $1
-          AND LOWER(status) = 'trial'
+          AND LOWER(status::text) = 'trial'
           AND deleted_at IS NULL
         ORDER BY created_at DESC
       `,
@@ -446,7 +446,7 @@ export class DashboardService {
           AND s.start_at < NOW()
       )
       SELECT
-        (SELECT COUNT(*) FROM student WHERE LOWER(status) = 'active' AND deleted_at IS NULL)::bigint AS active_students,
+        (SELECT COUNT(*) FROM student WHERE LOWER(status::text) = 'active' AND deleted_at IS NULL)::bigint AS active_students,
         (SELECT COUNT(*) FROM student WHERE enrollment_date >= date_trunc('month', CURRENT_DATE)::date AND deleted_at IS NULL)::bigint AS new_students,
         (SELECT COUNT(*) FROM "class" WHERE LOWER(status) = 'active' AND deleted_at IS NULL)::bigint AS active_classes,
         (SELECT COUNT(*) FROM staff WHERE LOWER(type) IN ('teacher', 'giao_vien', 'giáo viên') AND LOWER(status) = 'active' AND deleted_at IS NULL)::bigint AS teachers,
@@ -484,12 +484,12 @@ export class DashboardService {
   private getAdmissionFunnel() {
     return this.dataSource.query<FunnelRow[]>(`
       WITH current_month_stages AS (
-        SELECT id AS student_id, LOWER(status) AS stage
+        SELECT id AS student_id, LOWER(status::text) AS stage
         FROM student
         WHERE created_at >= date_trunc('month', CURRENT_DATE)
           AND deleted_at IS NULL
         UNION ALL
-        SELECT student_id, LOWER(to_status) AS stage
+        SELECT student_id, LOWER(to_status::text) AS stage
         FROM student_status_history
         WHERE created_at >= date_trunc('month', CURRENT_DATE)
       )
@@ -508,7 +508,7 @@ export class DashboardService {
       JOIN enrollment ON enrollment.student_id = student.id AND enrollment.is_current = true
       JOIN "class" ON "class".id = enrollment.class_id
       JOIN course ON course.id = "class".course_id
-      WHERE LOWER(student.status) = 'active' AND student.deleted_at IS NULL
+      WHERE LOWER(student.status::text) = 'active' AND student.deleted_at IS NULL
       GROUP BY COALESCE(course.level, 'Chưa phân loại')
       ORDER BY count DESC, name
     `);
@@ -527,7 +527,7 @@ export class DashboardService {
         END AS name,
         COUNT(*)::bigint AS count
       FROM student
-      WHERE LOWER(status) = 'active' AND deleted_at IS NULL
+      WHERE LOWER(status::text) = 'active' AND deleted_at IS NULL
       GROUP BY 1
       ORDER BY count DESC, name
     `);
@@ -538,7 +538,7 @@ export class DashboardService {
       SELECT branch.id, branch.name, COUNT(student.id)::bigint AS count
       FROM branch
       JOIN student ON student.branch_id = branch.id
-        AND LOWER(student.status) = 'active'
+        AND LOWER(student.status::text) = 'active'
         AND student.deleted_at IS NULL
       GROUP BY branch.id, branch.name
       ORDER BY count DESC, branch.name
@@ -570,7 +570,7 @@ export class DashboardService {
       `
         SELECT
           (SELECT COUNT(*) FROM student
-            WHERE LOWER(status) = 'active' AND deleted_at IS NULL AND birth_date IS NOT NULL
+            WHERE LOWER(status::text) = 'active' AND deleted_at IS NULL AND birth_date IS NOT NULL
               AND EXTRACT(MONTH FROM birth_date) = EXTRACT(MONTH FROM CURRENT_DATE)
               AND EXTRACT(DAY FROM birth_date) = EXTRACT(DAY FROM CURRENT_DATE))::bigint AS student_birthday,
           (SELECT COUNT(*) FROM schedule

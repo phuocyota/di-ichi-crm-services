@@ -1,6 +1,7 @@
 import * as Validator from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { PaginationRequestDto } from 'src/common/dto/pagination.dto';
+import { StudentStatus } from '../student.enum';
 
 export class GetStudentDto extends PaginationRequestDto {
   @ApiPropertyOptional({ description: 'Lọc theo trường code' })
@@ -38,10 +39,13 @@ export class GetStudentDto extends PaginationRequestDto {
   @Validator.IsString()
   email?: string;
 
-  @ApiPropertyOptional({ description: 'Lọc theo trường status' })
+  @ApiPropertyOptional({
+    description: 'Lọc theo trường status',
+    enum: StudentStatus,
+  })
   @Validator.IsOptional()
-  @Validator.IsString()
-  status?: string;
+  @Validator.IsEnum(StudentStatus)
+  status?: StudentStatus;
 
   @ApiPropertyOptional({ description: 'Lọc theo trường enrollmentDate' })
   @Validator.IsOptional()
