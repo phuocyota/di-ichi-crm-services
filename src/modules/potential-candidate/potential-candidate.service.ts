@@ -45,6 +45,52 @@ interface GuardianInput {
 export class PotentialCandidateService {
   constructor(private readonly dataSource: DataSource) {}
 
+  async getSummary(user: JwtPayload) {
+    const queryBuilder = this.dataSource
+      .getRepository(StudentEntity)
+      .createQueryBuilder('student')
+      .select(`COUNT(*) FILTER (WHERE student.status = :trialStatus)`, 'lead')
+      .addSelect(
+        `COUNT(*) FILTER (WHERE student.status = :activeStatus)`,
+        'studying',
+      )
+      .addSelect(
+        `COUNT(*) FILTER (WHERE student.status = :reservedStatus)`,
+        'reserved',
+      )
+      .addSelect(
+        `COUNT(*) FILTER (WHERE student.status = :stoppedStatus)`,
+        'stopped',
+      )
+      .where('student.deletedAt IS NULL')
+      .setParameters({
+        trialStatus: StudentStatus.TRIAL,
+        activeStatus: StudentStatus.ACTIVE,
+        reservedStatus: StudentStatus.RESERVED,
+        stoppedStatus: StudentStatus.STOPPED,
+      });
+
+    if (user.userType !== UserType.ADMIN) {
+      queryBuilder.andWhere('student.createdBy = :createdBy', {
+        createdBy: user.userId,
+      });
+    }
+
+    const result = await queryBuilder.getRawOne<{
+      lead: string;
+      studying: string;
+      reserved: string;
+      stopped: string;
+    }>();
+
+    return {
+      lead: Number(result?.lead ?? 0),
+      studying: Number(result?.studying ?? 0),
+      reserved: Number(result?.reserved ?? 0),
+      stopped: Number(result?.stopped ?? 0),
+    };
+  }
+
   async getOptions(query: GetPotentialCandidateOptionsDto, user: JwtPayload) {
     if (user.userType !== UserType.ADMIN) {
       const account = await this.dataSource

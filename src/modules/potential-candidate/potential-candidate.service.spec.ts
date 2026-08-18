@@ -14,6 +14,61 @@ describe('PotentialCandidateService', () => {
   const studentId = randomUUID();
   const user = { userId, userType: UserType.KINH_DOANH };
 
+  it('returns overview counts scoped to the current sale', async () => {
+    const queryBuilder = {
+      select: jest.fn().mockReturnThis(),
+      addSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      setParameters: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getRawOne: jest.fn().mockResolvedValue({
+        lead: '2',
+        studying: '3',
+        reserved: '1',
+        stopped: '4',
+      }),
+    };
+    const dataSource = {
+      getRepository: jest.fn().mockReturnValue({
+        createQueryBuilder: jest.fn().mockReturnValue(queryBuilder),
+      }),
+    } as unknown as DataSource;
+    const service = new PotentialCandidateService(dataSource);
+
+    await expect(service.getSummary(user)).resolves.toEqual({
+      lead: 2,
+      studying: 3,
+      reserved: 1,
+      stopped: 4,
+    });
+    expect(queryBuilder.andWhere).toHaveBeenCalledWith(
+      'student.createdBy = :createdBy',
+      { createdBy: userId },
+    );
+  });
+
+  it('returns all overview counts for admin', async () => {
+    const queryBuilder = {
+      select: jest.fn().mockReturnThis(),
+      addSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      setParameters: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getRawOne: jest.fn().mockResolvedValue(undefined),
+    };
+    const dataSource = {
+      getRepository: jest.fn().mockReturnValue({
+        createQueryBuilder: jest.fn().mockReturnValue(queryBuilder),
+      }),
+    } as unknown as DataSource;
+    const service = new PotentialCandidateService(dataSource);
+
+    await expect(
+      service.getSummary({ userId, userType: UserType.ADMIN }),
+    ).resolves.toEqual({ lead: 0, studying: 0, reserved: 0, stopped: 0 });
+    expect(queryBuilder.andWhere).not.toHaveBeenCalled();
+  });
+
   it('lists trial students with pagination and sorting', async () => {
     const records = [{ id: studentId, status: 'trial', guardians: [] }];
     const queryBuilder = {

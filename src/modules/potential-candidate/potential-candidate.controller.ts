@@ -28,6 +28,7 @@ import {
   PotentialCandidateOptionDto,
   PotentialCandidateResponseDto,
 } from './dto/potential-candidate.dto';
+import { PotentialCandidateSummaryResponseDto } from './dto/potential-candidate-summary.dto';
 import { PotentialCandidateService } from './potential-candidate.service';
 
 @ApiTags('Ứng viên tiềm năng')
@@ -47,6 +48,14 @@ export class PotentialCandidateController {
     @User() user: JwtPayload,
   ) {
     return this.potentialCandidateService.getOptions(query, user);
+  }
+
+  @Get('summary')
+  @Permission('student.read')
+  @ApiOperation({ summary: 'Lấy số liệu tổng quan ứng viên và học viên' })
+  @ApiOkResponse({ type: PotentialCandidateSummaryResponseDto })
+  getSummary(@User() user: JwtPayload) {
+    return this.potentialCandidateService.getSummary(user);
   }
 
   @Get()
