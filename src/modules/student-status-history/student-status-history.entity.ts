@@ -2,7 +2,7 @@ import { Column, Entity, JoinColumn, ManyToOne } from 'typeorm';
 import { BaseEntity } from 'src/common/sql/base.entity';
 import { StudentEntity } from '../student/student.entity';
 import { UserAccountEntity } from '../user-account/user-account.entity';
-import { StudentStatus } from '../student/student.enum';
+import { StudentStatus } from 'src/common/enum/student-status.enum';
 
 @Entity('student_status_history')
 export class StudentStatusHistoryEntity extends BaseEntity {

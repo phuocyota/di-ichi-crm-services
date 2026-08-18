@@ -17,7 +17,7 @@ import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { UserType } from 'src/common/enum/user-type.enum';
 import { StudentGuardianEntity } from 'src/modules/student-guardian/student-guardian.entity';
 import { StudentEntity } from 'src/modules/student/student.entity';
-import { StudentStatus } from 'src/modules/student/student.enum';
+import { StudentStatus } from 'src/common/enum/student-status.enum';
 import { UserAccountEntity } from 'src/modules/user-account/user-account.entity';
 import {
   CreatePotentialCandidateDto,

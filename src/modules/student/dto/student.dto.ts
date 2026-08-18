@@ -1,7 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { BaseDto } from 'src/common/dto/base.dto';
 import { PaginationResponseDto } from 'src/common/dto/pagination.dto';
-import { StudentStatus } from '../student.enum';
+import { StudentStatus } from 'src/common/enum/student-status.enum';
 
 export class StudentResponseDto extends BaseDto {
   @ApiProperty({ description: 'Trường code', required: true })

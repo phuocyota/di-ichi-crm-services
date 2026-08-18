@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { StudentStatus } from '../student.enum';
+import { StudentStatus } from 'src/common/enum/student-status.enum';
 
 class StudentStatisticsDto {
   @ApiProperty() totalStudents!: number;

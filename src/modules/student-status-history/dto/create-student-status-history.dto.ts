@@ -1,6 +1,6 @@
 import * as Validator from 'class-validator';
 import { ApiProperty, PartialType } from '@nestjs/swagger';
-import { StudentStatus } from '../../student/student.enum';
+import { StudentStatus } from 'src/common/enum/student-status.enum';
 
 export class CreateStudentStatusHistoryDto {
   @ApiProperty({ description: 'Trường studentId', required: true })

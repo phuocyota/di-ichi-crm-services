@@ -1,7 +1,7 @@
 import { Column, Entity, JoinColumn, ManyToOne } from 'typeorm';
 import { BaseEntity } from 'src/common/sql/base.entity';
 import { BranchEntity } from '../branch/branch.entity';
-import { StudentStatus } from './student.enum';
+import { StudentStatus } from 'src/common/enum/student-status.enum';
 
 @Entity('student')
 export class StudentEntity extends BaseEntity {

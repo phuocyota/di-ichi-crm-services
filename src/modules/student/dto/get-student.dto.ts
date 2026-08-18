@@ -1,7 +1,7 @@
 import * as Validator from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { PaginationRequestDto } from 'src/common/dto/pagination.dto';
-import { StudentStatus } from '../student.enum';
+import { StudentStatus } from 'src/common/enum/student-status.enum';
 
 export class GetStudentDto extends PaginationRequestDto {
   @ApiPropertyOptional({ description: 'Lọc theo trường code' })
