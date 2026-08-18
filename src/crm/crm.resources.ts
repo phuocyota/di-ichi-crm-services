@@ -130,9 +130,7 @@ export const CRM_RESOURCES: CrmResourceDefinition[] = [
     c('school', 'varchar', { nullable: true, search: true }),
     c('className', 'varchar', { nullable: true, search: true }),
     c('address', 'text', { nullable: true, search: true }),
-    c('status', 'enum', {
-      enumName: 'StudentStatus',
-      databaseEnumName: 'student_status_enum',
+    c('status', 'varchar', {
       values: ['trial', 'active', 'potential', 'stopped', 'reserved'],
     }),
     c('enrollmentDate', 'date', { nullable: true }),

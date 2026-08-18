@@ -45,12 +45,7 @@ export class StudentEntity extends BaseEntity {
   @Column({ name: 'address', type: 'text', nullable: true })
   address?: string | null;
 
-  @Column({
-    name: 'status',
-    type: 'enum',
-    enum: StudentStatus,
-    enumName: 'student_status_enum',
-  })
+  @Column({ name: 'status', type: 'varchar' })
   status!: StudentStatus;
 
   @Column({ name: 'enrollment_date', type: 'date', nullable: true })
