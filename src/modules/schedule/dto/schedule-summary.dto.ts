@@ -29,6 +29,12 @@ class CalendarScheduleDto {
   @ApiPropertyOptional({ nullable: true }) parentScheduleId!: string | null;
   @ApiPropertyOptional({ nullable: true, format: 'date-time' })
   cancelledAt!: string | null;
+  @ApiPropertyOptional({ nullable: true, format: 'date-time' })
+  teacherConfirmedAt!: string | null;
+  @ApiPropertyOptional({ nullable: true, format: 'uuid' })
+  teacherConfirmedBy!: string | null;
+  @ApiPropertyOptional({ nullable: true, format: 'date-time' })
+  livekitRoomCreatedAt!: string | null;
 }
 
 class IdNameOptionDto {

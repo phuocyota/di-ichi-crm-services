@@ -40,6 +40,15 @@ export class ScheduleResponseDto extends BaseDto {
 
   @ApiProperty({ description: 'Trường cancelledAt', required: false })
   cancelledAt?: string | null;
+
+  @ApiProperty({ required: false, nullable: true, format: 'date-time' })
+  teacherConfirmedAt?: string | null;
+
+  @ApiProperty({ required: false, nullable: true, format: 'uuid' })
+  teacherConfirmedBy?: string | null;
+
+  @ApiProperty({ required: false, nullable: true, format: 'date-time' })
+  livekitRoomCreatedAt?: string | null;
 }
 
 export class ScheduleListResponseDto extends PaginationResponseDto<ScheduleResponseDto> {

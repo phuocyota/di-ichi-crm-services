@@ -5,6 +5,7 @@ import { StaffEntity } from '../staff/staff.entity';
 import { RoomEntity } from '../room/room.entity';
 import { BranchEntity } from '../branch/branch.entity';
 import { ScheduleStatus } from './schedule.enum';
+import { UserAccountEntity } from '../user-account/user-account.entity';
 
 @Entity('schedule')
 @Index('idx_schedule_0', ['teacherId', 'startAt', 'endAt'])
@@ -67,4 +68,21 @@ export class ScheduleEntity extends BaseEntity {
 
   @Column({ name: 'cancelled_at', type: 'timestamptz', nullable: true })
   cancelledAt?: Date | null;
+
+  @Column({ name: 'teacher_confirmed_at', type: 'timestamptz', nullable: true })
+  teacherConfirmedAt?: Date | null;
+
+  @Column({ name: 'teacher_confirmed_by', type: 'uuid', nullable: true })
+  teacherConfirmedBy?: string | null;
+
+  @ManyToOne(() => UserAccountEntity, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'teacher_confirmed_by' })
+  teacherConfirmer?: UserAccountEntity | null;
+
+  @Column({
+    name: 'livekit_room_created_at',
+    type: 'timestamptz',
+    nullable: true,
+  })
+  livekitRoomCreatedAt?: Date | null;
 }

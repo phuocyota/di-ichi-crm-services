@@ -67,6 +67,9 @@ export class ScheduleService {
       teacher_note: string | null;
       parent_schedule_id: string | null;
       cancelled_at: Date | string | null;
+      teacher_confirmed_at: Date | string | null;
+      teacher_confirmed_by: string | null;
+      livekit_room_created_at: Date | string | null;
     }
     interface IdNameRow {
       id: string;
@@ -130,6 +133,9 @@ export class ScheduleService {
         .addSelect('schedule.teacherNote', 'teacher_note')
         .addSelect('schedule.parentScheduleId', 'parent_schedule_id')
         .addSelect('schedule.cancelledAt', 'cancelled_at')
+        .addSelect('schedule.teacherConfirmedAt', 'teacher_confirmed_at')
+        .addSelect('schedule.teacherConfirmedBy', 'teacher_confirmed_by')
+        .addSelect('schedule.livekitRoomCreatedAt', 'livekit_room_created_at')
         .orderBy('schedule.startAt', 'ASC')
         .getRawMany<ScheduleRow>(),
       this.dataSource.query<IdNameRow[]>(`
@@ -183,6 +189,13 @@ export class ScheduleService {
         parentScheduleId: row.parent_schedule_id,
         cancelledAt: row.cancelled_at
           ? new Date(row.cancelled_at).toISOString()
+          : null,
+        teacherConfirmedAt: row.teacher_confirmed_at
+          ? new Date(row.teacher_confirmed_at).toISOString()
+          : null,
+        teacherConfirmedBy: row.teacher_confirmed_by,
+        livekitRoomCreatedAt: row.livekit_room_created_at
+          ? new Date(row.livekit_room_created_at).toISOString()
           : null,
       })),
       filterOptions: {
@@ -247,8 +260,49 @@ export class ScheduleService {
     return builder;
   }
 
-  update(id: string, dto: UpdateScheduleDto, user: JwtPayload) {
-    return this.crmService.update('schedule', id, { ...dto }, user);
+  async update(id: string, dto: UpdateScheduleDto, user: JwtPayload) {
+    const current = await this.scheduleRepo.findOne({ where: { id } });
+    const result = await this.crmService.update(
+      'schedule',
+      id,
+      { ...dto },
+      user,
+    );
+    if (current && this.invalidatesTeacherConfirmation(current, dto)) {
+      await this.scheduleRepo.update(id, {
+        teacherConfirmedAt: null,
+        teacherConfirmedBy: null,
+        livekitRoomCreatedAt: null,
+      });
+      return this.crmService.findOne('schedule', id);
+    }
+    return result;
+  }
+
+  private invalidatesTeacherConfirmation(
+    current: ScheduleEntity,
+    dto: UpdateScheduleDto,
+  ) {
+    const changed = <K extends keyof UpdateScheduleDto>(key: K) => {
+      const next = dto[key];
+      if (next === undefined) return false;
+      if (key === 'startAt' || key === 'endAt') {
+        return (
+          new Date(String(next)).getTime() !==
+          new Date(String(current[key])).getTime()
+        );
+      }
+      return next !== current[key as keyof ScheduleEntity];
+    };
+    return (
+      changed('classId') ||
+      changed('teacherId') ||
+      changed('roomId') ||
+      changed('branchId') ||
+      changed('startAt') ||
+      changed('endAt') ||
+      changed('status')
+    );
   }
 
   remove(id: string) {

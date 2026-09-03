@@ -21,6 +21,10 @@ import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { LiveClassroomJoinResponseDto } from './dto/live-classroom-response.dto';
 import { OnlineScheduleQueryDto } from './dto/online-schedule-query.dto';
 import { UpdateClassroomPermissionDto } from './dto/update-classroom-permission.dto';
+import {
+  ScheduleConfirmationResponseDto,
+  TeacherOnlineScheduleDto,
+} from './dto/schedule-confirmation-response.dto';
 import { LiveClassroomGateway } from './live-classroom.gateway';
 import { LiveClassroomService } from './live-classroom.service';
 
@@ -42,6 +46,27 @@ export class LiveClassroomController {
     @User() user: JwtPayload,
   ) {
     return this.service.join(scheduleId, user);
+  }
+
+  @Post('schedule/:scheduleId/teacher-confirmation')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Giáo viên xác nhận lịch được phân công' })
+  @ApiOkResponse({ type: ScheduleConfirmationResponseDto })
+  confirmSchedule(
+    @Param('scheduleId', ParseUUIDPipe) scheduleId: string,
+    @User() user: JwtPayload,
+  ) {
+    return this.service.confirmSchedule(scheduleId, user);
+  }
+
+  @Get('teacher/schedules/online')
+  @ApiOperation({ summary: 'Lấy lịch dạy online của giáo viên đăng nhập' })
+  @ApiOkResponse({ type: [TeacherOnlineScheduleDto] })
+  listTeacherSchedules(
+    @User() user: JwtPayload,
+    @Query() query: OnlineScheduleQueryDto,
+  ) {
+    return this.service.listTeacherSchedules(user, query);
   }
 
   @Get('student/schedules/online')

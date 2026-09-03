@@ -205,6 +205,11 @@ export class CrmService {
       'createdAt',
       'updatedAt',
     ]);
+    if (definition.name === 'schedule') {
+      calculated.add('teacherConfirmedAt');
+      calculated.add('teacherConfirmedBy');
+      calculated.add('livekitRoomCreatedAt');
+    }
     if (definition.name === 'financeTransaction') {
       [
         'promotionAmount',

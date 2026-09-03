@@ -41,6 +41,13 @@ const STUDENT_PERMISSIONS: ClassroomPermissions = {
   canControlBoard: false,
 };
 
+interface LiveKitCredentials {
+  apiKey: string;
+  apiSecret: string;
+  publicUrl: string;
+  internalUrl: string;
+}
+
 @Injectable()
 export class LiveClassroomService {
   private readonly logger = new Logger(LiveClassroomService.name);
@@ -61,9 +68,15 @@ export class LiveClassroomService {
   async join(scheduleId: string, user: JwtPayload) {
     const { schedule, actor } = await this.authorizeSchedule(scheduleId, user);
     this.assertJoinWindow(schedule);
+    this.assertTeacherConfirmed(schedule);
     const permissions = await this.getPermissions(scheduleId, actor);
     const credentials = this.getLiveKitCredentials();
     const room = this.roomName(scheduleId);
+    if (actor.role === 'teacher' && schedule.teacherId === actor.staffId) {
+      await this.ensureLiveKitRoom(schedule, credentials);
+    } else {
+      await this.assertLiveKitRoomExists(room, credentials);
+    }
     const identity = this.identity(actor.userId);
     const ttlSeconds = this.numberEnv('LIVEKIT_TOKEN_TTL_SECONDS', 7200);
     const token = new AccessToken(credentials.apiKey, credentials.apiSecret, {
@@ -93,6 +106,83 @@ export class LiveClassroomService {
     };
   }
 
+  async confirmSchedule(scheduleId: string, user: JwtPayload) {
+    const { schedule, actor } = await this.authorizeSchedule(scheduleId, user);
+    if (actor.role !== 'teacher' || schedule.teacherId !== actor.staffId) {
+      throw new ForbiddenException(
+        'Chỉ giáo viên được xếp lịch mới có thể xác nhận',
+      );
+    }
+    if (schedule.status === ScheduleStatus.CONFLICT) {
+      throw new BadRequestException('Không thể xác nhận lịch đang bị trùng');
+    }
+    if (schedule.endAt.getTime() < Date.now()) {
+      throw new BadRequestException('Không thể xác nhận buổi học đã kết thúc');
+    }
+    if (schedule.teacherConfirmedAt) {
+      return {
+        scheduleId,
+        teacherConfirmedAt: schedule.teacherConfirmedAt.toISOString(),
+        teacherConfirmedBy: schedule.teacherConfirmedBy,
+        alreadyConfirmed: true,
+      };
+    }
+
+    const confirmedAt = new Date();
+    await this.scheduleRepo.update(scheduleId, {
+      teacherConfirmedAt: confirmedAt,
+      teacherConfirmedBy: user.userId,
+      updatedBy: user.userId,
+    });
+    return {
+      scheduleId,
+      teacherConfirmedAt: confirmedAt.toISOString(),
+      teacherConfirmedBy: user.userId,
+      alreadyConfirmed: false,
+    };
+  }
+
+  async listTeacherSchedules(user: JwtPayload, query: OnlineScheduleQueryDto) {
+    const actor = await this.resolveActor(user);
+    if (actor.role !== 'teacher' || !actor.staffId) {
+      throw new ForbiddenException('Chỉ giáo viên được xem lịch dạy cá nhân');
+    }
+    const { from, to } = this.scheduleRange(query);
+    const now = new Date();
+    const schedules = await this.scheduleRepo
+      .createQueryBuilder('schedule')
+      .innerJoinAndSelect('schedule.class', 'class')
+      .innerJoinAndSelect('class.course', 'course')
+      .leftJoinAndSelect('schedule.room', 'room')
+      .where('schedule.teacherId = :teacherId', { teacherId: actor.staffId })
+      .andWhere('schedule.startAt < :to', { to })
+      .andWhere('schedule.endAt > :from', { from })
+      .orderBy('schedule.startAt', 'ASC')
+      .getMany();
+
+    return schedules.map((schedule) => {
+      const availability = this.joinAvailability(schedule, now);
+      const isConfirmed = Boolean(schedule.teacherConfirmedAt);
+      return {
+        scheduleId: schedule.id,
+        classId: schedule.classId,
+        className: schedule.class.name,
+        courseName: schedule.class.course.name,
+        physicalRoom: schedule.room?.name ?? null,
+        startAt: schedule.startAt.toISOString(),
+        endAt: schedule.endAt.toISOString(),
+        status: schedule.status,
+        isConfirmed,
+        teacherConfirmedAt: schedule.teacherConfirmedAt?.toISOString() ?? null,
+        meetingStarted: Boolean(schedule.livekitRoomCreatedAt),
+        canStart: isConfirmed && availability.canJoin,
+        startReason: isConfirmed
+          ? availability.joinReason
+          : 'Giáo viên chưa xác nhận lịch',
+      };
+    });
+  }
+
   async listStudentSchedules(user: JwtPayload, query: OnlineScheduleQueryDto) {
     const actor = await this.resolveActor(user);
     if (actor.role !== 'student' || !actor.studentId) {
@@ -100,13 +190,7 @@ export class LiveClassroomService {
     }
 
     const now = new Date();
-    const from = query.from
-      ? new Date(query.from)
-      : new Date(now.getTime() - 86400000);
-    const to = query.to
-      ? new Date(query.to)
-      : new Date(now.getTime() + 30 * 86400000);
-    if (from >= to) throw new BadRequestException('from phải nhỏ hơn to');
+    const { from, to } = this.scheduleRange(query);
 
     const schedules = await this.scheduleRepo
       .createQueryBuilder('schedule')
@@ -127,6 +211,8 @@ export class LiveClassroomService {
 
     return schedules.map((schedule) => {
       const availability = this.joinAvailability(schedule, now);
+      const isConfirmed = Boolean(schedule.teacherConfirmedAt);
+      const meetingStarted = Boolean(schedule.livekitRoomCreatedAt);
       return {
         scheduleId: schedule.id,
         classId: schedule.classId,
@@ -138,6 +224,15 @@ export class LiveClassroomService {
         endAt: schedule.endAt.toISOString(),
         status: schedule.status,
         ...availability,
+        isConfirmed,
+        meetingStarted,
+        canJoin: availability.canJoin && isConfirmed && meetingStarted,
+        joinReason:
+          availability.canJoin && !isConfirmed
+            ? 'Giáo viên chưa xác nhận lịch'
+            : availability.canJoin && !meetingStarted
+              ? 'Giáo viên chưa bắt đầu lớp học'
+              : availability.joinReason,
       };
     });
   }
@@ -271,8 +366,14 @@ export class LiveClassroomService {
     }
   }
 
+  private assertTeacherConfirmed(schedule: ScheduleEntity) {
+    if (!schedule.teacherConfirmedAt) {
+      throw new ForbiddenException('Giáo viên chưa xác nhận lịch');
+    }
+  }
+
   private joinAvailability(schedule: ScheduleEntity, now: Date) {
-    const earlyMinutes = this.numberEnv('LIVEKIT_JOIN_EARLY_MINUTES', 15);
+    const earlyMinutes = this.numberEnv('LIVEKIT_JOIN_EARLY_MINUTES', 0);
     const lateMinutes = this.numberEnv('LIVEKIT_JOIN_LATE_MINUTES', 30);
     const joinAvailableAt = new Date(
       schedule.startAt.getTime() - earlyMinutes * 60000,
@@ -321,6 +422,99 @@ export class LiveClassroomService {
       sources.push(TrackSource.SCREEN_SHARE, TrackSource.SCREEN_SHARE_AUDIO);
     }
     return sources;
+  }
+
+  private scheduleRange(query: OnlineScheduleQueryDto) {
+    const now = new Date();
+    const from = query.from
+      ? new Date(query.from)
+      : new Date(now.getTime() - 86400000);
+    const to = query.to
+      ? new Date(query.to)
+      : new Date(now.getTime() + 30 * 86400000);
+    if (from >= to) throw new BadRequestException('from phải nhỏ hơn to');
+    return { from, to };
+  }
+
+  private async ensureLiveKitRoom(
+    schedule: ScheduleEntity,
+    credentials: LiveKitCredentials,
+  ) {
+    const roomName = this.roomName(schedule.id);
+    const client = this.roomServiceClient(credentials);
+    const existing = await this.findLiveKitRoom(client, roomName);
+    if (!existing) {
+      if (new Date() > schedule.endAt) {
+        throw new ForbiddenException('Buổi học đã kết thúc');
+      }
+      try {
+        await client.createRoom({
+          name: roomName,
+          emptyTimeout: this.numberEnv(
+            'LIVEKIT_ROOM_EMPTY_TIMEOUT_SECONDS',
+            300,
+          ),
+          departureTimeout: this.numberEnv(
+            'LIVEKIT_ROOM_DEPARTURE_TIMEOUT_SECONDS',
+            300,
+          ),
+          maxParticipants: this.numberEnv('LIVEKIT_ROOM_MAX_PARTICIPANTS', 100),
+          metadata: JSON.stringify({ scheduleId: schedule.id }),
+        });
+      } catch (error) {
+        // Hai request bắt đầu lớp đồng thời có thể cùng tạo một phòng.
+        if (!(await this.findLiveKitRoom(client, roomName))) {
+          this.logger.error(
+            `Không thể tạo phòng ${roomName}: ${String(error)}`,
+          );
+          throw new InternalServerErrorException('Không thể tạo phòng LiveKit');
+        }
+      }
+    }
+    if (!schedule.livekitRoomCreatedAt) {
+      const createdAt = new Date();
+      await this.scheduleRepo.update(schedule.id, {
+        livekitRoomCreatedAt: createdAt,
+      });
+      schedule.livekitRoomCreatedAt = createdAt;
+    }
+  }
+
+  private async assertLiveKitRoomExists(
+    roomName: string,
+    credentials: LiveKitCredentials,
+  ) {
+    const room = await this.findLiveKitRoom(
+      this.roomServiceClient(credentials),
+      roomName,
+    );
+    if (!room) {
+      throw new ForbiddenException('Giáo viên chưa bắt đầu lớp học');
+    }
+  }
+
+  private roomServiceClient(credentials: {
+    apiKey: string;
+    apiSecret: string;
+    internalUrl: string;
+  }) {
+    return new RoomServiceClient(
+      credentials.internalUrl,
+      credentials.apiKey,
+      credentials.apiSecret,
+    );
+  }
+
+  private async findLiveKitRoom(client: RoomServiceClient, roomName: string) {
+    try {
+      const rooms = await client.listRooms([roomName]);
+      return rooms.find((room) => room.name === roomName) ?? null;
+    } catch (error) {
+      this.logger.error(
+        `Không thể kiểm tra phòng ${roomName}: ${String(error)}`,
+      );
+      throw new InternalServerErrorException('Không thể kết nối LiveKit');
+    }
   }
 
   private async updateConnectedParticipant(
@@ -373,18 +567,8 @@ export class LiveClassroomService {
     return Number.isFinite(value) && value >= 0 ? value : fallback;
   }
 
-  private getLiveKitCredentials(required?: true): {
-    apiKey: string;
-    apiSecret: string;
-    publicUrl: string;
-    internalUrl: string;
-  };
-  private getLiveKitCredentials(required: false): {
-    apiKey: string;
-    apiSecret: string;
-    publicUrl: string;
-    internalUrl: string;
-  } | null;
+  private getLiveKitCredentials(required?: true): LiveKitCredentials;
+  private getLiveKitCredentials(required: false): LiveKitCredentials | null;
   private getLiveKitCredentials(required = true) {
     const apiKey = process.env.LIVEKIT_API_KEY?.trim();
     const apiSecret = process.env.LIVEKIT_API_SECRET?.trim();

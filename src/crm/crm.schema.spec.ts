@@ -52,7 +52,7 @@ describe('CRM synchronized schema', () => {
         (total, metadata) => total + metadata.foreignKeys.length,
         0,
       ),
-    ).toBe(83);
+    ).toBe(84);
   });
 
   it('schema đã đồng bộ có thể lưu và đọc dữ liệu', async () => {

@@ -53,6 +53,29 @@ npm run generate:crud
 Role `super_admin` và các permission theo mẫu `resource.action` được tự động
 seed khi ứng dụng khởi động.
 
+### Luồng lịch học online và LiveKit
+
+Giáo vụ tạo lịch bằng `POST /schedule`. Giáo viên lấy lịch cá nhân tại
+`GET /teacher/schedules/online`, sau đó xác nhận bằng
+`POST /schedule/:scheduleId/teacher-confirmation`. Từ giờ bắt đầu đến giờ kết
+thúc, giáo viên được phân công gọi `POST /schedule/:scheduleId/livekit/join`;
+request đầu tiên sẽ tạo phòng LiveKit và trả token tham gia. Học viên dùng cùng
+endpoint join nhưng chỉ được cấp token sau khi giáo viên đã mở phòng.
+
+Cần cấu hình các biến môi trường sau trên service:
+
+```env
+LIVEKIT_API_KEY=
+LIVEKIT_API_SECRET=
+LIVEKIT_PUBLIC_URL=wss://your-livekit-host
+LIVEKIT_URL=https://your-livekit-host
+```
+
+Các biến tùy chọn gồm `LIVEKIT_JOIN_EARLY_MINUTES` (mặc định `0`),
+`LIVEKIT_JOIN_LATE_MINUTES` (mặc định `30`), `LIVEKIT_TOKEN_TTL_SECONDS`
+(mặc định `7200`), `LIVEKIT_ROOM_EMPTY_TIMEOUT_SECONDS`,
+`LIVEKIT_ROOM_DEPARTURE_TIMEOUT_SECONDS` và `LIVEKIT_ROOM_MAX_PARTICIPANTS`.
+
 ## Project setup
 
 ```bash

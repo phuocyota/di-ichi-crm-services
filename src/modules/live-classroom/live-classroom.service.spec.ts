@@ -15,6 +15,14 @@ describe('LiveClassroomService integration', () => {
   let studentUserId: string;
   let teacherUserId: string;
   let outsiderUserId: string;
+  let classId: string;
+  let teacherId: string;
+  let branchId: string;
+  const liveKitRooms = new Set<string>();
+  const createRoom = jest.fn(({ name }: { name: string }) => {
+    liveKitRooms.add(name);
+    return Promise.resolve({ name });
+  });
 
   beforeAll(async () => {
     const database = newDb({ autoCreateForeignKeyIndices: true });
@@ -56,6 +64,7 @@ describe('LiveClassroomService integration', () => {
       name: 'Cơ sở LiveKit',
       status: 'active',
     });
+    branchId = branch.id;
     const course = await dataSource.getRepository(CRM_ENTITY_MAP.course).save({
       code: 'LIVE-COURSE',
       name: 'Khóa học LiveKit',
@@ -73,6 +82,7 @@ describe('LiveClassroomService integration', () => {
         endDate: '2026-12-31',
         status: 'active',
       });
+    classId = classEntity.id;
     const teacher = await dataSource.getRepository(CRM_ENTITY_MAP.staff).save({
       code: 'LIVE-TEACHER',
       branchId: branch.id,
@@ -80,6 +90,7 @@ describe('LiveClassroomService integration', () => {
       type: UserType.TEACHER,
       status: 'active',
     });
+    teacherId = teacher.id;
     const teacherUser = await dataSource
       .getRepository(CRM_ENTITY_MAP.userAccount)
       .save({
@@ -145,8 +156,12 @@ describe('LiveClassroomService integration', () => {
         startAt: new Date(now - 10 * 60000),
         endAt: new Date(now + 50 * 60000),
         status: ScheduleStatus.ACTIVE,
+        teacherConfirmedAt: new Date(now - 20 * 60000),
+        teacherConfirmedBy: teacherUserId,
+        livekitRoomCreatedAt: new Date(now - 10 * 60000),
       });
     scheduleId = schedule.id;
+    liveKitRooms.add(`schedule-${scheduleId}`);
 
     service = new LiveClassroomService(
       dataSource.getRepository(CRM_ENTITY_MAP.schedule),
@@ -155,6 +170,15 @@ describe('LiveClassroomService integration', () => {
       dataSource.getRepository(CRM_ENTITY_MAP.classStaff),
       dataSource.getRepository(CRM_ENTITY_MAP.classroomParticipantPermission),
     );
+    jest.spyOn(service as never, 'roomServiceClient').mockReturnValue({
+      listRooms: (names: string[]) =>
+        Promise.resolve(
+          names
+            .filter((name) => liveKitRooms.has(name))
+            .map((name) => ({ name })),
+        ),
+      createRoom,
+    } as never);
     process.env.LIVEKIT_API_KEY = 'test-api-key';
     process.env.LIVEKIT_API_SECRET = 'test-api-secret-with-enough-length';
     process.env.LIVEKIT_PUBLIC_URL = 'ws://localhost:7880';
@@ -207,5 +231,82 @@ describe('LiveClassroomService integration', () => {
         userType: UserType.STUDENT,
       }),
     ).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('xác nhận lịch và chỉ tạo một phòng khi giáo viên vào đúng giờ', async () => {
+    const now = Date.now();
+    const schedule = await dataSource
+      .getRepository(CRM_ENTITY_MAP.schedule)
+      .save({
+        classId,
+        teacherId,
+        branchId,
+        startAt: new Date(now - 1000),
+        endAt: new Date(now + 60 * 60000),
+        status: ScheduleStatus.UPCOMING,
+      });
+
+    await expect(
+      service.join(schedule.id, {
+        userId: studentUserId,
+        userType: UserType.STUDENT,
+      }),
+    ).rejects.toThrow('Giáo viên chưa xác nhận lịch');
+    await expect(
+      service.confirmSchedule(schedule.id, {
+        userId: studentUserId,
+        userType: UserType.STUDENT,
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+
+    const confirmation = await service.confirmSchedule(schedule.id, {
+      userId: teacherUserId,
+      userType: UserType.TEACHER,
+    });
+    expect(confirmation).toMatchObject({
+      scheduleId: schedule.id,
+      teacherConfirmedBy: teacherUserId,
+      alreadyConfirmed: false,
+    });
+    await expect(
+      service.confirmSchedule(schedule.id, {
+        userId: teacherUserId,
+        userType: UserType.TEACHER,
+      }),
+    ).resolves.toMatchObject({ alreadyConfirmed: true });
+
+    await expect(
+      service.join(schedule.id, {
+        userId: studentUserId,
+        userType: UserType.STUDENT,
+      }),
+    ).rejects.toThrow('Giáo viên chưa bắt đầu lớp học');
+
+    const roomName = `schedule-${schedule.id}`;
+    const callsBeforeStart = createRoom.mock.calls.length;
+    await service.join(schedule.id, {
+      userId: teacherUserId,
+      userType: UserType.TEACHER,
+    });
+    await service.join(schedule.id, {
+      userId: teacherUserId,
+      userType: UserType.TEACHER,
+    });
+    expect(liveKitRooms.has(roomName)).toBe(true);
+    expect(createRoom.mock.calls.length - callsBeforeStart).toBe(1);
+    expect(
+      (
+        await dataSource
+          .getRepository(CRM_ENTITY_MAP.schedule)
+          .findOneByOrFail({ id: schedule.id })
+      ).livekitRoomCreatedAt,
+    ).toBeInstanceOf(Date);
+
+    await expect(
+      service.join(schedule.id, {
+        userId: studentUserId,
+        userType: UserType.STUDENT,
+      }),
+    ).resolves.toMatchObject({ room: roomName, role: 'student' });
   });
 });

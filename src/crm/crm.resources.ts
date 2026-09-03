@@ -278,6 +278,9 @@ export const CRM_RESOURCES: CrmResourceDefinition[] = [
       c('teacherNote', 'text', { nullable: true }),
       fk('parentScheduleId', 'schedule', true),
       c('cancelledAt', 'timestamptz', { nullable: true }),
+      c('teacherConfirmedAt', 'timestamptz', { nullable: true }),
+      fk('teacherConfirmedBy', 'userAccount', true),
+      c('livekitRoomCreatedAt', 'timestamptz', { nullable: true }),
     ],
     {
       indexes: [
