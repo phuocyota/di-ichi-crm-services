@@ -7,9 +7,15 @@ import { SuccessResponseInterceptor } from './common/interceptors/success-respon
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
+  const studentLmsOrigin = 'https://di-ichi-student-lms.vercel.app';
+  const configuredOrigins =
+    process.env.CORS_ORIGIN?.split(',')
+      .map((origin) => origin.trim())
+      .filter(Boolean) ?? [];
   app.enableCors({
-    origin: process.env.CORS_ORIGIN?.split(',').map((origin) => origin.trim()) ||
-      true,
+    origin: configuredOrigins.length
+      ? [...new Set([...configuredOrigins, studentLmsOrigin])]
+      : true,
     credentials: true,
   });
   app.useGlobalPipes(

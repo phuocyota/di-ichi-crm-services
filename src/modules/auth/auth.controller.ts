@@ -11,6 +11,7 @@ import { LoginDto } from './dto/login.dto';
 import {
   LoginResponseDto,
   StaffLoginResponseDto,
+  StudentLoginResponseDto,
 } from './dto/login-response.dto';
 
 @ApiTags('Xác thực')
@@ -26,6 +27,16 @@ export class AuthController {
   @ApiUnauthorizedResponse({ description: 'Thông tin đăng nhập không hợp lệ' })
   login(@Body() dto: LoginDto) {
     return this.authService.login(dto);
+  }
+
+  @Public()
+  @Post('student/login')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Đăng nhập dành riêng cho học sinh' })
+  @ApiOkResponse({ type: StudentLoginResponseDto })
+  @ApiUnauthorizedResponse({ description: 'Thông tin đăng nhập không hợp lệ' })
+  studentLogin(@Body() dto: LoginDto) {
+    return this.authService.studentLogin(dto);
   }
 
   @Public()

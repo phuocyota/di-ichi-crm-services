@@ -22,3 +22,8 @@ export class StaffLoginResponseDto extends LoginResponseDto {
   @ApiProperty()
   fullName!: string;
 }
+
+export class StudentLoginResponseDto extends LoginResponseDto {
+  @ApiProperty()
+  fullName!: string;
+}

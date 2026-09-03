@@ -60,24 +60,37 @@ export class AuthService {
       user.staff?.type,
       Boolean(user.student),
     );
-    const secret = process.env.JWT_SECRET;
-    if (!secret) {
-      throw new InternalServerErrorException('JWT_SECRET chưa được cấu hình');
+    return this.createLoginResponse(user.id, userType);
+  }
+
+  async studentLogin(dto: LoginDto) {
+    const user = await this.userRepo
+      .createQueryBuilder('user')
+      .addSelect('user.passwordHash')
+      .leftJoinAndSelect('user.student', 'student')
+      .where('LOWER(user.email) = LOWER(:email)', { email: dto.email })
+      .getOne();
+
+    if (!user || !(await compare(dto.password, user.passwordHash))) {
+      throw new UnauthorizedException(ERROR_MESSAGES.INVALID_CREDENTIALS);
+    }
+    if (user.status !== UserStatus.ACTIVE) {
+      throw new ForbiddenException('Tài khoản chưa được kích hoạt');
+    }
+    if (user.lockedAt) {
+      throw new ForbiddenException('Tài khoản đã bị khóa');
+    }
+    if (!user.student) {
+      throw new ForbiddenException('Tài khoản không phải tài khoản học sinh');
+    }
+    if (user.student.status !== StudentStatus.ACTIVE) {
+      throw new ForbiddenException('Học sinh chưa được kích hoạt');
     }
 
-    const deviceId = randomUUID();
-    const accessTokenExpiresIn = process.env.JWT_ACCESS_EXPIRES_IN || '30d';
-    const payload: JwtPayload = { userId: user.id, userType, deviceId };
-    const accessToken = jwt.sign(payload, secret, {
-      expiresIn: accessTokenExpiresIn as jwt.SignOptions['expiresIn'],
-    });
-
-    await this.userRepo.update(user.id, {
-      lastLoginAt: new Date(),
-      updatedBy: user.id,
-    });
-
-    return { accessToken, userId: user.id, userType, deviceId };
+    return {
+      ...(await this.createLoginResponse(user.id, UserType.STUDENT)),
+      fullName: user.student.name,
+    };
   }
 
   async staffLogin(dto: LoginDto) {
@@ -117,6 +130,16 @@ export class AuthService {
     }
 
     const userType = this.resolveUserType([], staff.type);
+    const loginResponse = await this.createLoginResponse(user.id, userType);
+
+    return {
+      ...loginResponse,
+      branchId: staff.branchId,
+      fullName: staff.name,
+    };
+  }
+
+  private async createLoginResponse(userId: string, userType: UserType) {
     const secret = process.env.JWT_SECRET;
     if (!secret) {
       throw new InternalServerErrorException('JWT_SECRET chưa được cấu hình');
@@ -124,24 +147,17 @@ export class AuthService {
 
     const deviceId = randomUUID();
     const accessTokenExpiresIn = process.env.JWT_ACCESS_EXPIRES_IN || '30d';
-    const payload: JwtPayload = { userId: user.id, userType, deviceId };
+    const payload: JwtPayload = { userId, userType, deviceId };
     const accessToken = jwt.sign(payload, secret, {
       expiresIn: accessTokenExpiresIn as jwt.SignOptions['expiresIn'],
     });
 
-    await this.userRepo.update(user.id, {
+    await this.userRepo.update(userId, {
       lastLoginAt: new Date(),
-      updatedBy: user.id,
+      updatedBy: userId,
     });
 
-    return {
-      accessToken,
-      userId: user.id,
-      userType,
-      deviceId,
-      branchId: staff.branchId,
-      fullName: staff.name,
-    };
+    return { accessToken, userId, userType, deviceId };
   }
 
   private resolveUserType(

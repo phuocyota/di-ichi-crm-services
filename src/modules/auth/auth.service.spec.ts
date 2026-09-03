@@ -188,7 +188,7 @@ describe('AuthService integration', () => {
   });
 
   it('đăng nhập tài khoản học sinh không cần liên kết staff', async () => {
-    const result = await service.login({
+    const result = await service.studentLogin({
       email: 'STUDENT@example.com',
       password: 'student-password',
     });
@@ -196,6 +196,7 @@ describe('AuthService integration', () => {
     expect(result).toMatchObject({
       userId: studentUserId,
       userType: UserType.STUDENT,
+      fullName: 'Học sinh thử nghiệm',
     });
     const payload = jwt.verify(result.accessToken, jwtSecret) as {
       userId: string;
@@ -205,5 +206,14 @@ describe('AuthService integration', () => {
       userId: studentUserId,
       userType: UserType.STUDENT,
     });
+  });
+
+  it('từ chối tài khoản không phải học sinh trên student login', async () => {
+    await expect(
+      service.studentLogin({
+        email: 'admin@example.com',
+        password: 'StrongPassword123',
+      }),
+    ).rejects.toMatchObject({ status: 403 });
   });
 });
