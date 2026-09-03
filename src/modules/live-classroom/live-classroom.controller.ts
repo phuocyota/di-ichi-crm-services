@@ -1,0 +1,73 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
+import { User } from 'src/common/decorator/user.decorator';
+import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import { LiveClassroomJoinResponseDto } from './dto/live-classroom-response.dto';
+import { OnlineScheduleQueryDto } from './dto/online-schedule-query.dto';
+import { UpdateClassroomPermissionDto } from './dto/update-classroom-permission.dto';
+import { LiveClassroomGateway } from './live-classroom.gateway';
+import { LiveClassroomService } from './live-classroom.service';
+
+@ApiTags('Lớp học LiveKit')
+@ApiBearerAuth('access-token')
+@Controller()
+export class LiveClassroomController {
+  constructor(
+    private readonly service: LiveClassroomService,
+    private readonly gateway: LiveClassroomGateway,
+  ) {}
+
+  @Post('schedule/:scheduleId/livekit/join')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Kiểm tra quyền và cấp token tham gia LiveKit' })
+  @ApiOkResponse({ type: LiveClassroomJoinResponseDto })
+  join(
+    @Param('scheduleId', ParseUUIDPipe) scheduleId: string,
+    @User() user: JwtPayload,
+  ) {
+    return this.service.join(scheduleId, user);
+  }
+
+  @Get('student/schedules/online')
+  @ApiOperation({ summary: 'Lấy lịch học online của học sinh đăng nhập' })
+  listStudentSchedules(
+    @User() user: JwtPayload,
+    @Query() query: OnlineScheduleQueryDto,
+  ) {
+    return this.service.listStudentSchedules(user, query);
+  }
+
+  @Patch('schedule/:scheduleId/participants/:studentId/permissions')
+  @ApiOperation({ summary: 'Giáo viên cập nhật quyền học sinh trong buổi học' })
+  async updatePermissions(
+    @Param('scheduleId', ParseUUIDPipe) scheduleId: string,
+    @Param('studentId', ParseUUIDPipe) studentId: string,
+    @Body() dto: UpdateClassroomPermissionDto,
+    @User() user: JwtPayload,
+  ) {
+    const result = await this.service.updateStudentPermissions(
+      scheduleId,
+      studentId,
+      dto,
+      user,
+    );
+    this.gateway.emitPermissionChanged(result);
+    return result;
+  }
+}

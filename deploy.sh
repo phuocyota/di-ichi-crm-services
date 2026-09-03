@@ -1,3 +1,5 @@
+set -e
+
 echo "👉 Pull code từ branch develop..."
 git pull
 

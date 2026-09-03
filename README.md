@@ -36,14 +36,9 @@ migration và các nghiệp vụ liên bảng. Mỗi resource có các endpoint 
 
 Sao chép `.env.example` thành `.env` và cấu hình PostgreSQL trước khi khởi
 động. TypeORM đang bật `synchronize: true` ở mọi môi trường theo yêu cầu của
-dự án. Cần sao lưu database trước khi triển khai thay đổi entity lên production.
-
-Migration vẫn được hỗ trợ:
-
-```bash
-npm run migration:run
-npm run migration:revert
-```
+dự án. Luồng deploy dựa vào cơ chế này để đồng bộ thay đổi entity khi ứng dụng
+khởi động; không tự động chạy migration trước khi reload PM2. Cần sao lưu
+database trước khi triển khai thay đổi entity lên production.
 
 Frontend có thể cấu hình danh sách origin được phép gọi API bằng biến
 `CORS_ORIGIN` (phân tách bằng dấu phẩy). Khi không cấu hình, môi trường hiện tại
@@ -55,9 +50,8 @@ Khi cập nhật metadata ERD trong registry, tái tạo đồng bộ các entit
 npm run generate:crud
 ```
 
-Không chạy migration đồng thời trên nhiều instance trong lúc ứng dụng khác
-đang tự đồng bộ schema. Role `super_admin` và các permission theo mẫu
-`resource.action` được tự động seed khi ứng dụng khởi động.
+Role `super_admin` và các permission theo mẫu `resource.action` được tự động
+seed khi ứng dụng khởi động.
 
 ## Project setup
 

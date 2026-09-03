@@ -9,6 +9,11 @@ export class GetUserAccountDto extends PaginationRequestDto {
   @Validator.IsUUID()
   staffId?: string;
 
+  @ApiPropertyOptional({ description: 'Lọc theo học sinh liên kết' })
+  @Validator.IsOptional()
+  @Validator.IsUUID()
+  studentId?: string;
+
   @ApiPropertyOptional({ description: 'Lọc theo trường email' })
   @Validator.IsOptional()
   @Validator.IsString()

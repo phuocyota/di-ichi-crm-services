@@ -7,6 +7,12 @@ export class UserAccountResponseDto extends BaseDto {
   @ApiProperty({ description: 'Trường staffId', required: false })
   staffId?: string | null;
 
+  @ApiProperty({
+    description: 'Học sinh liên kết với tài khoản',
+    required: false,
+  })
+  studentId?: string | null;
+
   @ApiProperty({ description: 'Trường email', required: true })
   email!: string;
 

@@ -1,0 +1,25 @@
+import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { ClassStaffEntity } from '../class-staff/class-staff.entity';
+import { EnrollmentEntity } from '../enrollment/enrollment.entity';
+import { ScheduleEntity } from '../schedule/schedule.entity';
+import { UserAccountEntity } from '../user-account/user-account.entity';
+import { ClassroomParticipantPermissionEntity } from './classroom-participant-permission.entity';
+import { LiveClassroomController } from './live-classroom.controller';
+import { LiveClassroomGateway } from './live-classroom.gateway';
+import { LiveClassroomService } from './live-classroom.service';
+
+@Module({
+  imports: [
+    TypeOrmModule.forFeature([
+      ScheduleEntity,
+      UserAccountEntity,
+      EnrollmentEntity,
+      ClassStaffEntity,
+      ClassroomParticipantPermissionEntity,
+    ]),
+  ],
+  controllers: [LiveClassroomController],
+  providers: [LiveClassroomService, LiveClassroomGateway],
+})
+export class LiveClassroomModule {}

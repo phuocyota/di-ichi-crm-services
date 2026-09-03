@@ -17,6 +17,7 @@ import { UserStatus } from '../user-account/user-account.enum';
 import { UserRoleEntity } from '../user-role/user-role.entity';
 import { LoginDto } from './dto/login.dto';
 import { BranchEntity } from '../branch/branch.entity';
+import { StudentStatus } from 'src/common/enum/student-status.enum';
 
 @Injectable()
 export class AuthService {
@@ -32,6 +33,7 @@ export class AuthService {
       .createQueryBuilder('user')
       .addSelect('user.passwordHash')
       .leftJoinAndSelect('user.staff', 'staff')
+      .leftJoinAndSelect('user.student', 'student')
       .where('LOWER(user.email) = LOWER(:email)', { email: dto.email })
       .getOne();
 
@@ -50,7 +52,14 @@ export class AuthService {
       relations: { role: true },
     });
     const roles = userRoles.map(({ role }) => role.code);
-    const userType = this.resolveUserType(roles, user.staff?.type);
+    if (user.student && user.student.status !== StudentStatus.ACTIVE) {
+      throw new ForbiddenException('Học sinh chưa được kích hoạt');
+    }
+    const userType = this.resolveUserType(
+      roles,
+      user.staff?.type,
+      Boolean(user.student),
+    );
     const secret = process.env.JWT_SECRET;
     if (!secret) {
       throw new InternalServerErrorException('JWT_SECRET chưa được cấu hình');
@@ -135,8 +144,14 @@ export class AuthService {
     };
   }
 
-  private resolveUserType(roles: string[], staffType?: string): UserType {
+  private resolveUserType(
+    roles: string[],
+    staffType?: string,
+    isStudent = false,
+  ): UserType {
     if (roles.includes('super_admin')) return UserType.ADMIN;
+
+    if (isStudent) return UserType.STUDENT;
 
     const normalized = staffType
       ?.trim()

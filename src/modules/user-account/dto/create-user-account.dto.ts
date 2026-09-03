@@ -8,6 +8,14 @@ export class CreateUserAccountDto {
   @Validator.IsUUID()
   staffId?: string;
 
+  @ApiProperty({
+    description: 'Học sinh liên kết với tài khoản',
+    required: false,
+  })
+  @Validator.IsOptional()
+  @Validator.IsUUID()
+  studentId?: string;
+
   @ApiProperty({ description: 'Trường email', required: true })
   @Validator.IsString()
   @Validator.IsNotEmpty()

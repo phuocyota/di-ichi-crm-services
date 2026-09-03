@@ -15,6 +15,7 @@ import { AuthModule } from './modules/auth/auth.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { PotentialCandidateModule } from './modules/potential-candidate/potential-candidate.module';
 import { ZoomTokenModule } from './modules/zoom-token/zoom-token.module';
+import { LiveClassroomModule } from './modules/live-classroom/live-classroom.module';
 
 @Module({
   imports: [
@@ -25,6 +26,7 @@ import { ZoomTokenModule } from './modules/zoom-token/zoom-token.module';
     DashboardModule,
     PotentialCandidateModule,
     ZoomTokenModule,
+    LiveClassroomModule,
     ...CRM_MODULES,
   ],
   controllers: [AppController],

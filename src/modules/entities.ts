@@ -48,6 +48,7 @@ import { MessageChannelEntity } from './message-channel/message-channel.entity';
 import { MessageRecipientEntity } from './message-recipient/message-recipient.entity';
 import { FileObjectEntity } from './file-object/file-object.entity';
 import { AuditLogEntity } from './audit-log/audit-log.entity';
+import { ClassroomParticipantPermissionEntity } from './live-classroom/classroom-participant-permission.entity';
 
 export const CRM_ENTITIES = [
   BranchEntity,
@@ -100,6 +101,7 @@ export const CRM_ENTITIES = [
   MessageRecipientEntity,
   FileObjectEntity,
   AuditLogEntity,
+  ClassroomParticipantPermissionEntity,
 ];
 
 export const CRM_ENTITY_MAP = {
@@ -153,4 +155,5 @@ export const CRM_ENTITY_MAP = {
   messageRecipient: MessageRecipientEntity,
   fileObject: FileObjectEntity,
   auditLog: AuditLogEntity,
+  classroomParticipantPermission: ClassroomParticipantPermissionEntity,
 } as const;

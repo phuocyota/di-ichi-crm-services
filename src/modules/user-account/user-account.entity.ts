@@ -1,10 +1,12 @@
 import { Column, Entity, Unique, JoinColumn, ManyToOne } from 'typeorm';
 import { BaseEntity } from 'src/common/sql/base.entity';
 import { StaffEntity } from '../staff/staff.entity';
+import { StudentEntity } from '../student/student.entity';
 import { UserStatus } from './user-account.enum';
 
 @Entity('user')
 @Unique('uq_user_0', ['staffId'])
+@Unique('uq_user_student', ['studentId'])
 export class UserAccountEntity extends BaseEntity {
   @Column({ name: 'staff_id', type: 'uuid', nullable: true })
   staffId?: string | null;
@@ -12,6 +14,13 @@ export class UserAccountEntity extends BaseEntity {
   @ManyToOne(() => StaffEntity, { nullable: true, onDelete: 'CASCADE' })
   @JoinColumn({ name: 'staff_id' })
   staff?: StaffEntity | null;
+
+  @Column({ name: 'student_id', type: 'uuid', nullable: true })
+  studentId?: string | null;
+
+  @ManyToOne(() => StudentEntity, { nullable: true, onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'student_id' })
+  student?: StudentEntity | null;
 
   @Column({ name: 'email', type: 'varchar', unique: true })
   email!: string;

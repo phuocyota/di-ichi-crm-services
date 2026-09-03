@@ -492,6 +492,7 @@ export const CRM_RESOURCES: CrmResourceDefinition[] = [
     'Tài khoản',
     [
       fk('staffId', 'staff', true),
+      fk('studentId', 'student', true),
       c('email', 'varchar', { unique: true, search: true }),
       c('passwordHash', 'varchar', { hidden: true }),
       c('status', 'enum', {
@@ -504,7 +505,7 @@ export const CRM_RESOURCES: CrmResourceDefinition[] = [
     ],
     {
       table: 'user',
-      uniques: [{ columns: ['staffId'] }],
+      uniques: [{ columns: ['staffId'] }, { columns: ['studentId'] }],
     },
   ),
   r('authSession', 'Phiên đăng nhập', [

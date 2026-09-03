@@ -13,6 +13,7 @@ describe('AuthService integration', () => {
   let service: AuthService;
   let userId: string;
   let staffUserId: string;
+  let studentUserId: string;
   const jwtSecret = 'test-login-secret';
 
   beforeAll(async () => {
@@ -88,6 +89,25 @@ describe('AuthService integration', () => {
         status: UserStatus.ACTIVE,
       });
     staffUserId = staffUser.id;
+
+    const student = await dataSource
+      .getRepository(CRM_ENTITY_MAP.student)
+      .save({
+        code: 'TEST-STUDENT',
+        branchId: branch.id,
+        name: 'Học sinh thử nghiệm',
+        status: 'active',
+        birthDateEstimated: false,
+      });
+    const studentUser = await dataSource
+      .getRepository(CRM_ENTITY_MAP.userAccount)
+      .save({
+        studentId: student.id,
+        email: 'student@example.com',
+        passwordHash: await hash('student-password', 12),
+        status: UserStatus.ACTIVE,
+      });
+    studentUserId = studentUser.id;
 
     service = new AuthService(
       dataSource.getRepository(CRM_ENTITY_MAP.userAccount),
@@ -165,5 +185,25 @@ describe('AuthService integration', () => {
         password: 'StrongPassword123',
       }),
     ).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('đăng nhập tài khoản học sinh không cần liên kết staff', async () => {
+    const result = await service.login({
+      email: 'STUDENT@example.com',
+      password: 'student-password',
+    });
+
+    expect(result).toMatchObject({
+      userId: studentUserId,
+      userType: UserType.STUDENT,
+    });
+    const payload = jwt.verify(result.accessToken, jwtSecret) as {
+      userId: string;
+      userType: UserType;
+    };
+    expect(payload).toMatchObject({
+      userId: studentUserId,
+      userType: UserType.STUDENT,
+    });
   });
 });
