@@ -4,6 +4,8 @@ import { DataType, newDb } from 'pg-mem';
 import { DataSource } from 'typeorm';
 import { UserType } from 'src/common/enum/user-type.enum';
 import { CRM_ENTITIES, CRM_ENTITY_MAP } from '../entities';
+import { LiveKitSessionStoreService } from '../livekit/livekit-session-store.service';
+import { LiveKitService } from '../livekit/livekit.service';
 import { ScheduleStatus } from '../schedule/schedule.enum';
 import { UserStatus } from '../user-account/user-account.enum';
 import { LiveClassroomService } from './live-classroom.service';
@@ -163,14 +165,8 @@ describe('LiveClassroomService integration', () => {
     scheduleId = schedule.id;
     liveKitRooms.add(`schedule-${scheduleId}`);
 
-    service = new LiveClassroomService(
-      dataSource.getRepository(CRM_ENTITY_MAP.schedule),
-      dataSource.getRepository(CRM_ENTITY_MAP.userAccount),
-      dataSource.getRepository(CRM_ENTITY_MAP.enrollment),
-      dataSource.getRepository(CRM_ENTITY_MAP.classStaff),
-      dataSource.getRepository(CRM_ENTITY_MAP.classroomParticipantPermission),
-    );
-    jest.spyOn(service as never, 'roomServiceClient').mockReturnValue({
+    const liveKitService = new LiveKitService();
+    jest.spyOn(liveKitService as never, 'getRoomClient').mockReturnValue({
       listRooms: (names: string[]) =>
         Promise.resolve(
           names
@@ -179,6 +175,17 @@ describe('LiveClassroomService integration', () => {
         ),
       createRoom,
     } as never);
+    service = new LiveClassroomService(
+      dataSource.getRepository(CRM_ENTITY_MAP.schedule),
+      dataSource.getRepository(CRM_ENTITY_MAP.userAccount),
+      dataSource.getRepository(CRM_ENTITY_MAP.enrollment),
+      dataSource.getRepository(CRM_ENTITY_MAP.classStaff),
+      dataSource.getRepository(CRM_ENTITY_MAP.classroomParticipantPermission),
+      liveKitService,
+      new LiveKitSessionStoreService(
+        dataSource.getRepository(CRM_ENTITY_MAP.livekitSession),
+      ),
+    );
     process.env.LIVEKIT_API_KEY = 'test-api-key';
     process.env.LIVEKIT_API_SECRET = 'test-api-secret-with-enough-length';
     process.env.LIVEKIT_PUBLIC_URL = 'ws://localhost:7880';
@@ -301,6 +308,16 @@ describe('LiveClassroomService integration', () => {
           .findOneByOrFail({ id: schedule.id })
       ).livekitRoomCreatedAt,
     ).toBeInstanceOf(Date);
+    await expect(
+      dataSource
+        .getRepository(CRM_ENTITY_MAP.livekitSession)
+        .findOneByOrFail({ scheduleId: schedule.id }),
+    ).resolves.toMatchObject({
+      roomName,
+      status: 'active',
+      createdBy: teacherUserId,
+      metadata: { scheduleId: schedule.id },
+    });
 
     await expect(
       service.join(schedule.id, {

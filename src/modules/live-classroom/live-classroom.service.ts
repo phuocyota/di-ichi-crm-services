@@ -2,16 +2,10 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
-  InternalServerErrorException,
-  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import {
-  AccessToken,
-  RoomServiceClient,
-  TrackSource,
-} from 'livekit-server-sdk';
+import { TrackSource } from 'livekit-server-sdk';
 import { Repository } from 'typeorm';
 import { UserType } from 'src/common/enum/user-type.enum';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
@@ -20,6 +14,8 @@ import { EnrollmentEntity } from '../enrollment/enrollment.entity';
 import { ScheduleEntity } from '../schedule/schedule.entity';
 import { ScheduleStatus } from '../schedule/schedule.enum';
 import { UserAccountEntity } from '../user-account/user-account.entity';
+import { LiveKitSessionStoreService } from '../livekit/livekit-session-store.service';
+import { LiveKitService } from '../livekit/livekit.service';
 import { ClassroomParticipantPermissionEntity } from './classroom-participant-permission.entity';
 import { OnlineScheduleQueryDto } from './dto/online-schedule-query.dto';
 import { UpdateClassroomPermissionDto } from './dto/update-classroom-permission.dto';
@@ -41,17 +37,8 @@ const STUDENT_PERMISSIONS: ClassroomPermissions = {
   canControlBoard: false,
 };
 
-interface LiveKitCredentials {
-  apiKey: string;
-  apiSecret: string;
-  publicUrl: string;
-  internalUrl: string;
-}
-
 @Injectable()
 export class LiveClassroomService {
-  private readonly logger = new Logger(LiveClassroomService.name);
-
   constructor(
     @InjectRepository(ScheduleEntity)
     private readonly scheduleRepo: Repository<ScheduleEntity>,
@@ -63,6 +50,8 @@ export class LiveClassroomService {
     private readonly classStaffRepo: Repository<ClassStaffEntity>,
     @InjectRepository(ClassroomParticipantPermissionEntity)
     private readonly permissionRepo: Repository<ClassroomParticipantPermissionEntity>,
+    private readonly liveKitService: LiveKitService,
+    private readonly liveKitSessionStore: LiveKitSessionStoreService,
   ) {}
 
   async join(scheduleId: string, user: JwtPayload) {
@@ -70,38 +59,31 @@ export class LiveClassroomService {
     this.assertJoinWindow(schedule);
     this.assertTeacherConfirmed(schedule);
     const permissions = await this.getPermissions(scheduleId, actor);
-    const credentials = this.getLiveKitCredentials();
     const room = this.roomName(scheduleId);
     if (actor.role === 'teacher' && schedule.teacherId === actor.staffId) {
-      await this.ensureLiveKitRoom(schedule, credentials);
+      await this.ensureLiveKitRoom(schedule, actor.userId);
     } else {
-      await this.assertLiveKitRoomExists(room, credentials);
+      await this.assertLiveKitRoomExists(room);
     }
     const identity = this.identity(actor.userId);
-    const ttlSeconds = this.numberEnv('LIVEKIT_TOKEN_TTL_SECONDS', 7200);
-    const token = new AccessToken(credentials.apiKey, credentials.apiSecret, {
+    const tokenResult = await this.liveKitService.createParticipantToken({
+      room,
       identity,
       name: actor.displayName,
-      ttl: ttlSeconds,
-    });
-
-    token.addGrant({
-      roomJoin: true,
-      room,
       canSubscribe: true,
       canPublishData: true,
       canPublishSources: this.publishSources(permissions),
     });
 
     return {
-      serverUrl: credentials.publicUrl,
+      serverUrl: tokenResult.serverUrl,
       room,
       scheduleId,
       identity,
       displayName: actor.displayName,
       role: actor.role,
-      token: await token.toJwt(),
-      expiresAt: new Date(Date.now() + ttlSeconds * 1000).toISOString(),
+      token: tokenResult.token,
+      expiresAt: tokenResult.expiresAt,
       permissions,
     };
   }
@@ -438,39 +420,32 @@ export class LiveClassroomService {
 
   private async ensureLiveKitRoom(
     schedule: ScheduleEntity,
-    credentials: LiveKitCredentials,
+    actorUserId: string,
   ) {
     const roomName = this.roomName(schedule.id);
-    const client = this.roomServiceClient(credentials);
-    const existing = await this.findLiveKitRoom(client, roomName);
-    if (!existing) {
+    let room = await this.liveKitService.findRoom(roomName);
+    if (!room) {
       if (new Date() > schedule.endAt) {
         throw new ForbiddenException('Buổi học đã kết thúc');
       }
-      try {
-        await client.createRoom({
-          name: roomName,
-          emptyTimeout: this.numberEnv(
-            'LIVEKIT_ROOM_EMPTY_TIMEOUT_SECONDS',
-            300,
-          ),
-          departureTimeout: this.numberEnv(
-            'LIVEKIT_ROOM_DEPARTURE_TIMEOUT_SECONDS',
-            300,
-          ),
-          maxParticipants: this.numberEnv('LIVEKIT_ROOM_MAX_PARTICIPANTS', 100),
-          metadata: JSON.stringify({ scheduleId: schedule.id }),
-        });
-      } catch (error) {
-        // Hai request bắt đầu lớp đồng thời có thể cùng tạo một phòng.
-        if (!(await this.findLiveKitRoom(client, roomName))) {
-          this.logger.error(
-            `Không thể tạo phòng ${roomName}: ${String(error)}`,
-          );
-          throw new InternalServerErrorException('Không thể tạo phòng LiveKit');
-        }
-      }
+      room = await this.liveKitService.ensureRoom({
+        name: roomName,
+        emptyTimeout: this.numberEnv('LIVEKIT_ROOM_EMPTY_TIMEOUT_SECONDS', 300),
+        departureTimeout: this.numberEnv(
+          'LIVEKIT_ROOM_DEPARTURE_TIMEOUT_SECONDS',
+          300,
+        ),
+        maxParticipants: this.numberEnv('LIVEKIT_ROOM_MAX_PARTICIPANTS', 100),
+        metadata: JSON.stringify({ scheduleId: schedule.id }),
+      });
     }
+    await this.liveKitSessionStore.markRoomActive({
+      scheduleId: schedule.id,
+      roomName,
+      roomSid: room.sid,
+      actorUserId,
+      metadata: { scheduleId: schedule.id },
+    });
     if (!schedule.livekitRoomCreatedAt) {
       const createdAt = new Date();
       await this.scheduleRepo.update(schedule.id, {
@@ -480,40 +455,10 @@ export class LiveClassroomService {
     }
   }
 
-  private async assertLiveKitRoomExists(
-    roomName: string,
-    credentials: LiveKitCredentials,
-  ) {
-    const room = await this.findLiveKitRoom(
-      this.roomServiceClient(credentials),
-      roomName,
-    );
+  private async assertLiveKitRoomExists(roomName: string) {
+    const room = await this.liveKitService.findRoom(roomName);
     if (!room) {
       throw new ForbiddenException('Giáo viên chưa bắt đầu lớp học');
-    }
-  }
-
-  private roomServiceClient(credentials: {
-    apiKey: string;
-    apiSecret: string;
-    internalUrl: string;
-  }) {
-    return new RoomServiceClient(
-      credentials.internalUrl,
-      credentials.apiKey,
-      credentials.apiSecret,
-    );
-  }
-
-  private async findLiveKitRoom(client: RoomServiceClient, roomName: string) {
-    try {
-      const rooms = await client.listRooms([roomName]);
-      return rooms.find((room) => room.name === roomName) ?? null;
-    } catch (error) {
-      this.logger.error(
-        `Không thể kiểm tra phòng ${roomName}: ${String(error)}`,
-      );
-      throw new InternalServerErrorException('Không thể kết nối LiveKit');
     }
   }
 
@@ -522,30 +467,16 @@ export class LiveClassroomService {
     identity: string,
     permissions: ClassroomPermissions,
   ) {
-    const credentials = this.getLiveKitCredentials(false);
-    if (!credentials) return;
-    const client = new RoomServiceClient(
-      credentials.internalUrl,
-      credentials.apiKey,
-      credentials.apiSecret,
+    await this.liveKitService.updateParticipantIfConnected(
+      this.roomName(scheduleId),
+      identity,
+      {
+        canSubscribe: true,
+        canPublishData: true,
+        canPublish: this.publishSources(permissions).length > 0,
+        canPublishSources: this.publishSources(permissions),
+      },
     );
-    try {
-      await client.updateParticipant(
-        this.roomName(scheduleId),
-        identity,
-        undefined,
-        {
-          canSubscribe: true,
-          canPublishData: true,
-          canPublish: this.publishSources(permissions).length > 0,
-          canPublishSources: this.publishSources(permissions),
-        },
-      );
-    } catch (error) {
-      this.logger.debug(
-        `Không cập nhật participant offline ${identity}: ${String(error)}`,
-      );
-    }
   }
 
   private toPermissions(entity: ClassroomParticipantPermissionEntity) {
@@ -565,21 +496,5 @@ export class LiveClassroomService {
   private numberEnv(name: string, fallback: number) {
     const value = Number(process.env[name]);
     return Number.isFinite(value) && value >= 0 ? value : fallback;
-  }
-
-  private getLiveKitCredentials(required?: true): LiveKitCredentials;
-  private getLiveKitCredentials(required: false): LiveKitCredentials | null;
-  private getLiveKitCredentials(required = true) {
-    const apiKey = process.env.LIVEKIT_API_KEY?.trim();
-    const apiSecret = process.env.LIVEKIT_API_SECRET?.trim();
-    const publicUrl = process.env.LIVEKIT_PUBLIC_URL?.trim();
-    const internalUrl = process.env.LIVEKIT_URL?.trim() || publicUrl;
-    if (!apiKey || !apiSecret || !publicUrl || !internalUrl) {
-      if (!required) return null;
-      throw new InternalServerErrorException(
-        'LiveKit credentials chưa được cấu hình',
-      );
-    }
-    return { apiKey, apiSecret, publicUrl, internalUrl };
   }
 }

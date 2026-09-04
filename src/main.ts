@@ -6,7 +6,7 @@ import { ResponseLoggerInterceptor } from './common/interceptors/response-logger
 import { SuccessResponseInterceptor } from './common/interceptors/success-response.interceptor';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, { rawBody: true });
   const studentLmsOrigins = [
     'https://di-ichi-student-lms.vercel.app',
     'https://fe.student.di-ichi.edu.vn',

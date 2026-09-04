@@ -46,13 +46,13 @@ describe('CRM synchronized schema', () => {
   });
 
   it('tạo đủ bảng và toàn bộ foreign key', () => {
-    expect(dataSource.entityMetadatas).toHaveLength(51);
+    expect(dataSource.entityMetadatas).toHaveLength(54);
     expect(
       dataSource.entityMetadatas.reduce(
         (total, metadata) => total + metadata.foreignKeys.length,
         0,
       ),
-    ).toBe(84);
+    ).toBe(89);
   });
 
   it('schema đã đồng bộ có thể lưu và đọc dữ liệu', async () => {

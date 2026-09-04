@@ -1,0 +1,72 @@
+import { Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { LiveKitSessionEntity } from './livekit-session.entity';
+import { LiveKitSessionStatus } from './livekit.enum';
+
+interface MarkRoomActiveOptions {
+  scheduleId: string;
+  roomName: string;
+  roomSid?: string;
+  actorUserId?: string;
+  metadata?: Record<string, unknown>;
+}
+
+@Injectable()
+export class LiveKitSessionStoreService {
+  constructor(
+    @InjectRepository(LiveKitSessionEntity)
+    private readonly sessionRepo: Repository<LiveKitSessionEntity>,
+  ) {}
+
+  async markRoomActive(options: MarkRoomActiveOptions) {
+    const existing = await this.sessionRepo.findOneBy({
+      scheduleId: options.scheduleId,
+    });
+    let session =
+      existing ??
+      this.sessionRepo.create({
+        scheduleId: options.scheduleId,
+        roomName: options.roomName,
+        createdBy: options.actorUserId,
+      });
+
+    this.applyActiveState(session, options);
+    try {
+      return await this.sessionRepo.save(session);
+    } catch (error) {
+      // Hai request join đồng thời có thể cùng chưa nhìn thấy bản ghi phiên.
+      const racedSession = await this.sessionRepo.findOneBy({
+        scheduleId: options.scheduleId,
+      });
+      if (!racedSession) throw error;
+      session = racedSession;
+      this.applyActiveState(session, options);
+      return this.sessionRepo.save(session);
+    }
+  }
+
+  async markRoomEnded(roomName: string, endedAt = new Date()) {
+    const session = await this.sessionRepo.findOneBy({ roomName });
+    if (!session) return null;
+    session.status = LiveKitSessionStatus.ENDED;
+    session.endedAt = endedAt;
+    return this.sessionRepo.save(session);
+  }
+
+  private applyActiveState(
+    session: LiveKitSessionEntity,
+    options: MarkRoomActiveOptions,
+  ) {
+    session.roomName = options.roomName;
+    session.livekitRoomSid = options.roomSid || session.livekitRoomSid;
+    session.status = LiveKitSessionStatus.ACTIVE;
+    session.startedAt ??= new Date();
+    session.endedAt = null;
+    session.metadata = {
+      ...(session.metadata ?? {}),
+      ...(options.metadata ?? {}),
+    };
+    session.updatedBy = options.actorUserId;
+  }
+}

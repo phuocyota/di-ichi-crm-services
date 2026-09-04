@@ -71,6 +71,10 @@ LIVEKIT_PUBLIC_URL=wss://your-livekit-host
 LIVEKIT_URL=https://your-livekit-host
 ```
 
+Webhook LiveKit cần trỏ về `POST /livekit/webhook`. Endpoint xác thực chữ ký bằng
+`LIVEKIT_API_KEY` và `LIVEKIT_API_SECRET`, sau đó cập nhật phiên phòng, lịch sử
+tham gia và trạng thái recording trong database.
+
 Các biến tùy chọn gồm `LIVEKIT_JOIN_EARLY_MINUTES` (mặc định `0`),
 `LIVEKIT_JOIN_LATE_MINUTES` (mặc định `30`), `LIVEKIT_TOKEN_TTL_SECONDS`
 (mặc định `7200`), `LIVEKIT_ROOM_EMPTY_TIMEOUT_SECONDS`,
