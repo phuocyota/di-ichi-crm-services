@@ -15,8 +15,18 @@ export class LiveClassroomJoinResponseDto {
   @ApiProperty() identity!: string;
   @ApiProperty() displayName!: string;
   @ApiProperty({ enum: ['teacher', 'student'] }) role!: string;
+  @ApiProperty() isHost!: boolean;
   @ApiProperty() token!: string;
   @ApiProperty() expiresAt!: string;
+  @ApiProperty({ type: ClassroomPermissionsDto })
+  permissions!: ClassroomPermissionsDto;
+}
+
+export class ClassroomParticipantDto {
+  @ApiProperty({ format: 'uuid' }) studentId!: string;
+  @ApiProperty({ nullable: true }) identity!: string | null;
+  @ApiProperty() displayName!: string;
+  @ApiProperty() connected!: boolean;
   @ApiProperty({ type: ClassroomPermissionsDto })
   permissions!: ClassroomPermissionsDto;
 }

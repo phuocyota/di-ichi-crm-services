@@ -13,12 +13,12 @@ import { Server, Socket } from 'socket.io';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { LiveClassroomService } from './live-classroom.service';
 
-type AuthenticatedSocket = Socket & {
-  data: {
-    user?: JwtPayload;
-    schedules?: string[];
-  };
-};
+interface ClassroomSocketData {
+  user?: JwtPayload;
+  schedules?: string[];
+}
+
+type AuthenticatedSocket = Socket;
 
 interface ScheduleEvent<T = unknown> {
   scheduleId: string;
@@ -38,28 +38,34 @@ export class LiveClassroomGateway
   constructor(private readonly service: LiveClassroomService) {}
 
   handleConnection(client: AuthenticatedSocket) {
+    const auth = client.handshake.auth as Record<string, unknown>;
+    const headerAuthorization = client.handshake.headers.authorization;
     const rawToken =
-      client.handshake.auth?.token ??
-      client.handshake.headers.authorization?.replace(/^Bearer\s+/i, '');
+      (typeof auth.token === 'string' ? auth.token : undefined) ??
+      (typeof headerAuthorization === 'string'
+        ? headerAuthorization.replace(/^Bearer\s+/i, '')
+        : undefined);
     const secret = process.env.JWT_SECRET;
     if (!rawToken || !secret) return client.disconnect(true);
     try {
-      const payload = jwt.verify(String(rawToken), secret) as JwtPayload;
+      const payload = jwt.verify(rawToken, secret) as JwtPayload;
       if (!payload.userId || !payload.userType) throw new Error('Invalid JWT');
-      client.data.user = payload;
-      client.data.schedules = [];
+      const data = this.socketData(client);
+      data.user = payload;
+      data.schedules = [];
     } catch {
       client.disconnect(true);
     }
   }
 
   handleDisconnect(client: AuthenticatedSocket) {
-    for (const scheduleId of client.data.schedules ?? []) {
+    const data = this.socketData(client);
+    for (const scheduleId of data.schedules ?? []) {
       client
         .to(this.service.socketRoom(scheduleId))
         .emit('classroom:participant-left', {
           scheduleId,
-          userId: client.data.user?.userId,
+          userId: data.user?.userId,
         });
     }
   }
@@ -73,8 +79,9 @@ export class LiveClassroomGateway
     const scheduleId = this.requireScheduleId(payload?.scheduleId);
     const { actor } = await this.safeAuthorize(scheduleId, user);
     await client.join(this.service.socketRoom(scheduleId));
-    if (!client.data.schedules?.includes(scheduleId)) {
-      client.data.schedules = [...(client.data.schedules ?? []), scheduleId];
+    const data = this.socketData(client);
+    if (!data.schedules?.includes(scheduleId)) {
+      data.schedules = [...(data.schedules ?? []), scheduleId];
     }
     const participant = {
       scheduleId,
@@ -88,6 +95,25 @@ export class LiveClassroomGateway
       .to(this.service.socketRoom(scheduleId))
       .emit('classroom:participant-joined', participant);
     return participant;
+  }
+
+  @SubscribeMessage('classroom:watch')
+  async watchRooms(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() payload: { scheduleIds?: string[] },
+  ) {
+    const user = this.requireUser(client);
+    const scheduleIds = Array.isArray(payload?.scheduleIds)
+      ? [...new Set(payload.scheduleIds)].slice(0, 100)
+      : [];
+    const authorized: string[] = [];
+    for (const value of scheduleIds) {
+      const scheduleId = this.requireScheduleId(value);
+      await this.safeAuthorizeAccess(scheduleId, user);
+      await client.join(this.service.socketRoom(scheduleId));
+      authorized.push(scheduleId);
+    }
+    return { scheduleIds: authorized };
   }
 
   @SubscribeMessage('classroom:raise-hand')
@@ -189,6 +215,12 @@ export class LiveClassroomGateway
       .emit('classroom:permission-changed', result);
   }
 
+  emitClassroomStarted(event: { scheduleId: string; startedAt: string }) {
+    this.server
+      .to(this.service.socketRoom(event.scheduleId))
+      .emit('classroom:started', event);
+  }
+
   private async relayBoardEvent(
     client: AuthenticatedSocket,
     eventName: string,
@@ -212,9 +244,10 @@ export class LiveClassroomGateway
     return event;
   }
 
-  private requireUser(client: AuthenticatedSocket) {
-    if (!client.data.user) throw new WsException('Chưa xác thực');
-    return client.data.user;
+  private requireUser(client: AuthenticatedSocket): JwtPayload {
+    const user = this.socketData(client).user;
+    if (!user) throw new WsException('Chưa xác thực');
+    return user;
   }
 
   private requireScheduleId(value?: string) {
@@ -237,5 +270,19 @@ export class LiveClassroomGateway
         error instanceof Error ? error.message : 'Không có quyền truy cập',
       );
     }
+  }
+
+  private async safeAuthorizeAccess(scheduleId: string, user: JwtPayload) {
+    try {
+      return await this.service.authorizeSchedule(scheduleId, user);
+    } catch (error) {
+      throw new WsException(
+        error instanceof Error ? error.message : 'Không có quyền truy cập',
+      );
+    }
+  }
+
+  private socketData(client: AuthenticatedSocket) {
+    return client.data as ClassroomSocketData;
   }
 }

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment */
 import { randomUUID } from 'crypto';
 import * as jwt from 'jsonwebtoken';
 import { DataType, newDb } from 'pg-mem';
@@ -15,6 +16,7 @@ describe('LiveClassroomService integration', () => {
   let service: LiveClassroomService;
   let scheduleId: string;
   let studentUserId: string;
+  let studentId: string;
   let teacherUserId: string;
   let outsiderUserId: string;
   let classId: string;
@@ -112,6 +114,7 @@ describe('LiveClassroomService integration', () => {
         status: 'active',
         birthDateEstimated: false,
       });
+    studentId = student.id;
     const studentUser = await dataSource
       .getRepository(CRM_ENTITY_MAP.userAccount)
       .save({
@@ -166,6 +169,9 @@ describe('LiveClassroomService integration', () => {
     liveKitRooms.add(`schedule-${scheduleId}`);
 
     const liveKitService = new LiveKitService();
+    jest
+      .spyOn(liveKitService, 'updateParticipantIfConnected')
+      .mockResolvedValue(true);
     jest.spyOn(liveKitService as never, 'getRoomClient').mockReturnValue({
       listRooms: (names: string[]) =>
         Promise.resolve(
@@ -174,6 +180,12 @@ describe('LiveClassroomService integration', () => {
             .map((name) => ({ name })),
         ),
       createRoom,
+      listParticipants: () =>
+        Promise.resolve([
+          { identity: `user-${studentUserId}` },
+          { identity: `user-${teacherUserId}` },
+        ]),
+      updateParticipant: () => Promise.resolve(),
     } as never);
     service = new LiveClassroomService(
       dataSource.getRepository(CRM_ENTITY_MAP.schedule),
@@ -240,7 +252,7 @@ describe('LiveClassroomService integration', () => {
     ).rejects.toMatchObject({ status: 403 });
   });
 
-  it('xác nhận lịch và chỉ tạo một phòng khi giáo viên vào đúng giờ', async () => {
+  it('tự xác nhận lịch và chỉ tạo một phòng khi giáo viên chính vào đúng giờ', async () => {
     const now = Date.now();
     const schedule = await dataSource
       .getRepository(CRM_ENTITY_MAP.schedule)
@@ -259,55 +271,26 @@ describe('LiveClassroomService integration', () => {
         userType: UserType.STUDENT,
       }),
     ).rejects.toThrow('Giáo viên chưa xác nhận lịch');
+    const roomName = `schedule-${schedule.id}`;
+    const callsBeforeStart = createRoom.mock.calls.length;
     await expect(
-      service.confirmSchedule(schedule.id, {
-        userId: studentUserId,
-        userType: UserType.STUDENT,
-      }),
-    ).rejects.toMatchObject({ status: 403 });
-
-    const confirmation = await service.confirmSchedule(schedule.id, {
-      userId: teacherUserId,
-      userType: UserType.TEACHER,
-    });
-    expect(confirmation).toMatchObject({
-      scheduleId: schedule.id,
-      teacherConfirmedBy: teacherUserId,
-      alreadyConfirmed: false,
-    });
-    await expect(
-      service.confirmSchedule(schedule.id, {
+      service.join(schedule.id, {
         userId: teacherUserId,
         userType: UserType.TEACHER,
       }),
-    ).resolves.toMatchObject({ alreadyConfirmed: true });
-
-    await expect(
-      service.join(schedule.id, {
-        userId: studentUserId,
-        userType: UserType.STUDENT,
-      }),
-    ).rejects.toThrow('Giáo viên chưa bắt đầu lớp học');
-
-    const roomName = `schedule-${schedule.id}`;
-    const callsBeforeStart = createRoom.mock.calls.length;
-    await service.join(schedule.id, {
-      userId: teacherUserId,
-      userType: UserType.TEACHER,
-    });
+    ).resolves.toMatchObject({ room: roomName, role: 'teacher', isHost: true });
     await service.join(schedule.id, {
       userId: teacherUserId,
       userType: UserType.TEACHER,
     });
     expect(liveKitRooms.has(roomName)).toBe(true);
     expect(createRoom.mock.calls.length - callsBeforeStart).toBe(1);
-    expect(
-      (
-        await dataSource
-          .getRepository(CRM_ENTITY_MAP.schedule)
-          .findOneByOrFail({ id: schedule.id })
-      ).livekitRoomCreatedAt,
-    ).toBeInstanceOf(Date);
+    const savedSchedule = await dataSource
+      .getRepository(CRM_ENTITY_MAP.schedule)
+      .findOneByOrFail({ id: schedule.id });
+    expect(savedSchedule.livekitRoomCreatedAt).toBeInstanceOf(Date);
+    expect(savedSchedule.teacherConfirmedAt).toBeInstanceOf(Date);
+    expect(savedSchedule.teacherConfirmedBy).toBe(teacherUserId);
     await expect(
       dataSource
         .getRepository(CRM_ENTITY_MAP.livekitSession)
@@ -325,5 +308,32 @@ describe('LiveClassroomService integration', () => {
         userType: UserType.STUDENT,
       }),
     ).resolves.toMatchObject({ room: roomName, role: 'student' });
+  });
+
+  it('trả roster, trạng thái kết nối và cập nhật quyền học sinh', async () => {
+    const roster = await service.listParticipants(scheduleId, {
+      userId: teacherUserId,
+      userType: UserType.TEACHER,
+    });
+    expect(roster).toContainEqual(
+      expect.objectContaining({
+        studentId,
+        identity: `user-${studentUserId}`,
+        connected: true,
+        permissions: expect.objectContaining({ canUseMic: true }),
+      }),
+    );
+
+    await expect(
+      service.updateStudentPermissions(
+        scheduleId,
+        studentId,
+        { canUseMic: false },
+        { userId: teacherUserId, userType: UserType.TEACHER },
+      ),
+    ).resolves.toMatchObject({
+      identity: `user-${studentUserId}`,
+      permissions: expect.objectContaining({ canUseMic: false }),
+    });
   });
 });

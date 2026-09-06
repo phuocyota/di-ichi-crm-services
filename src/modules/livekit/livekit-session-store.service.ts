@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { LiveKitSessionEntity } from './livekit-session.entity';
 import { LiveKitSessionStatus } from './livekit.enum';
 
@@ -52,6 +52,18 @@ export class LiveKitSessionStoreService {
     session.status = LiveKitSessionStatus.ENDED;
     session.endedAt = endedAt;
     return this.sessionRepo.save(session);
+  }
+
+  async findActiveScheduleIds(scheduleIds: string[]) {
+    if (!scheduleIds.length) return new Set<string>();
+    const sessions = await this.sessionRepo.find({
+      select: { scheduleId: true },
+      where: {
+        scheduleId: In(scheduleIds),
+        status: LiveKitSessionStatus.ACTIVE,
+      },
+    });
+    return new Set(sessions.map((session) => session.scheduleId));
   }
 
   private applyActiveState(

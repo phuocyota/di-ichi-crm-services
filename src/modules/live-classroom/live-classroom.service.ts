@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { TrackSource } from 'livekit-server-sdk';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { UserType } from 'src/common/enum/user-type.enum';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { ClassStaffEntity } from '../class-staff/class-staff.entity';
@@ -57,10 +57,16 @@ export class LiveClassroomService {
   async join(scheduleId: string, user: JwtPayload) {
     const { schedule, actor } = await this.authorizeSchedule(scheduleId, user);
     this.assertJoinWindow(schedule);
-    this.assertTeacherConfirmed(schedule);
+    const isHost =
+      actor.role === 'teacher' && schedule.teacherId === actor.staffId;
+    if (isHost) {
+      await this.ensureTeacherConfirmed(schedule, actor.userId);
+    } else {
+      this.assertTeacherConfirmed(schedule);
+    }
     const permissions = await this.getPermissions(scheduleId, actor);
     const room = this.roomName(scheduleId);
-    if (actor.role === 'teacher' && schedule.teacherId === actor.staffId) {
+    if (isHost) {
       await this.ensureLiveKitRoom(schedule, actor.userId);
     } else {
       await this.assertLiveKitRoomExists(room);
@@ -82,6 +88,7 @@ export class LiveClassroomService {
       identity,
       displayName: actor.displayName,
       role: actor.role,
+      isHost,
       token: tokenResult.token,
       expiresAt: tokenResult.expiresAt,
       permissions,
@@ -142,6 +149,10 @@ export class LiveClassroomService {
       .orderBy('schedule.startAt', 'ASC')
       .getMany();
 
+    const activeScheduleIds =
+      await this.liveKitSessionStore.findActiveScheduleIds(
+        schedules.map((schedule) => schedule.id),
+      );
     return schedules.map((schedule) => {
       const availability = this.joinAvailability(schedule, now);
       const isConfirmed = Boolean(schedule.teacherConfirmedAt);
@@ -156,11 +167,9 @@ export class LiveClassroomService {
         status: schedule.status,
         isConfirmed,
         teacherConfirmedAt: schedule.teacherConfirmedAt?.toISOString() ?? null,
-        meetingStarted: Boolean(schedule.livekitRoomCreatedAt),
-        canStart: isConfirmed && availability.canJoin,
-        startReason: isConfirmed
-          ? availability.joinReason
-          : 'Giáo viên chưa xác nhận lịch',
+        meetingStarted: activeScheduleIds.has(schedule.id),
+        canStart: availability.canJoin,
+        startReason: availability.joinReason,
       };
     });
   }
@@ -191,10 +200,14 @@ export class LiveClassroomService {
       .orderBy('schedule.startAt', 'ASC')
       .getMany();
 
+    const activeScheduleIds =
+      await this.liveKitSessionStore.findActiveScheduleIds(
+        schedules.map((schedule) => schedule.id),
+      );
     return schedules.map((schedule) => {
       const availability = this.joinAvailability(schedule, now);
       const isConfirmed = Boolean(schedule.teacherConfirmedAt);
-      const meetingStarted = Boolean(schedule.livekitRoomCreatedAt);
+      const meetingStarted = activeScheduleIds.has(schedule.id);
       return {
         scheduleId: schedule.id,
         classId: schedule.classId,
@@ -215,6 +228,61 @@ export class LiveClassroomService {
             : availability.canJoin && !meetingStarted
               ? 'Giáo viên chưa bắt đầu lớp học'
               : availability.joinReason,
+      };
+    });
+  }
+
+  async listParticipants(scheduleId: string, user: JwtPayload) {
+    const { schedule, actor } = await this.authorizeSchedule(scheduleId, user);
+    if (actor.role !== 'teacher') {
+      throw new ForbiddenException('Chỉ giáo viên được xem danh sách lớp');
+    }
+
+    const enrollments = await this.enrollmentRepo.find({
+      where: { classId: schedule.classId, isCurrent: true },
+      relations: { student: true },
+      order: { student: { name: 'ASC' } },
+    });
+    const studentIds = enrollments.map((item) => item.studentId);
+    const [accounts, permissionEntities] = studentIds.length
+      ? await Promise.all([
+          this.userRepo.find({ where: { studentId: In(studentIds) } }),
+          this.permissionRepo.find({
+            where: { scheduleId, studentId: In(studentIds) },
+          }),
+        ])
+      : [[], []];
+    const accountByStudentId = new Map(
+      accounts.map((account) => [account.studentId, account]),
+    );
+    const permissionByStudentId = new Map(
+      permissionEntities.map((permission) => [
+        permission.studentId,
+        permission,
+      ]),
+    );
+    const roomName = this.roomName(scheduleId);
+    const room = await this.liveKitService.findRoom(roomName);
+    const connectedIdentities = new Set(
+      room
+        ? (await this.liveKitService.listParticipants(roomName)).map(
+            (participant) => participant.identity,
+          )
+        : [],
+    );
+
+    return enrollments.map((enrollment) => {
+      const account = accountByStudentId.get(enrollment.studentId);
+      const identity = account ? this.identity(account.id) : null;
+      const permission = permissionByStudentId.get(enrollment.studentId);
+      return {
+        studentId: enrollment.studentId,
+        identity,
+        displayName: enrollment.student.name,
+        connected: Boolean(identity && connectedIdentities.has(identity)),
+        permissions: permission
+          ? this.toPermissions(permission)
+          : { ...STUDENT_PERMISSIONS },
       };
     });
   }
@@ -352,6 +420,27 @@ export class LiveClassroomService {
     if (!schedule.teacherConfirmedAt) {
       throw new ForbiddenException('Giáo viên chưa xác nhận lịch');
     }
+  }
+
+  private async ensureTeacherConfirmed(
+    schedule: ScheduleEntity,
+    actorUserId: string,
+  ) {
+    if (schedule.teacherConfirmedAt) return;
+    if (schedule.status === ScheduleStatus.CONFLICT) {
+      throw new BadRequestException('Không thể mở lịch đang bị trùng');
+    }
+    if (schedule.endAt.getTime() < Date.now()) {
+      throw new BadRequestException('Không thể mở buổi học đã kết thúc');
+    }
+    const confirmedAt = new Date();
+    await this.scheduleRepo.update(schedule.id, {
+      teacherConfirmedAt: confirmedAt,
+      teacherConfirmedBy: actorUserId,
+      updatedBy: actorUserId,
+    });
+    schedule.teacherConfirmedAt = confirmedAt;
+    schedule.teacherConfirmedBy = actorUserId;
   }
 
   private joinAvailability(schedule: ScheduleEntity, now: Date) {

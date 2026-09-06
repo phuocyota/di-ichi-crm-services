@@ -18,7 +18,10 @@ import {
 } from '@nestjs/swagger';
 import { User } from 'src/common/decorator/user.decorator';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
-import { LiveClassroomJoinResponseDto } from './dto/live-classroom-response.dto';
+import {
+  ClassroomParticipantDto,
+  LiveClassroomJoinResponseDto,
+} from './dto/live-classroom-response.dto';
 import { OnlineScheduleQueryDto } from './dto/online-schedule-query.dto';
 import { UpdateClassroomPermissionDto } from './dto/update-classroom-permission.dto';
 import {
@@ -41,11 +44,28 @@ export class LiveClassroomController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Kiểm tra quyền và cấp token tham gia LiveKit' })
   @ApiOkResponse({ type: LiveClassroomJoinResponseDto })
-  join(
+  async join(
     @Param('scheduleId', ParseUUIDPipe) scheduleId: string,
     @User() user: JwtPayload,
   ) {
-    return this.service.join(scheduleId, user);
+    const result = await this.service.join(scheduleId, user);
+    if (result.isHost) {
+      this.gateway.emitClassroomStarted({
+        scheduleId,
+        startedAt: new Date().toISOString(),
+      });
+    }
+    return result;
+  }
+
+  @Get('schedule/:scheduleId/participants')
+  @ApiOperation({ summary: 'Danh sách học sinh và quyền trong lớp LiveKit' })
+  @ApiOkResponse({ type: [ClassroomParticipantDto] })
+  listParticipants(
+    @Param('scheduleId', ParseUUIDPipe) scheduleId: string,
+    @User() user: JwtPayload,
+  ) {
+    return this.service.listParticipants(scheduleId, user);
   }
 
   @Post('schedule/:scheduleId/teacher-confirmation')
