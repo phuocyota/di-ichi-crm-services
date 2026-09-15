@@ -1,5 +1,7 @@
 # FE Handoff — Di-Ichi CRM API
 
+> Lớp học online: xem [LiveKit handoff cho Teacher và Student LMS](FE_LIVEKIT_HANDOFF.md) cho contract và luồng tích hợp cập nhật ngày 15/09/2026. Các ghi chú tổng quan cũ bên dưới không thay thế tài liệu LiveKit này.
+
 > Cập nhật từ source backend ngày 13/08/2026. Swagger runtime tại `/swagger` là nguồn đối chiếu cuối cùng khi contract thay đổi.
 
 ## 1. Tổng quan

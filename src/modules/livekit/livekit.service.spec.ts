@@ -1,6 +1,6 @@
 import { InternalServerErrorException } from '@nestjs/common';
 import * as jwt from 'jsonwebtoken';
-import { TrackSource } from 'livekit-server-sdk';
+import { TwirpError, TrackSource } from 'livekit-server-sdk';
 import { LiveKitService } from './livekit.service';
 
 describe('LiveKitService', () => {
@@ -75,5 +75,29 @@ describe('LiveKitService', () => {
         identity: 'user-01',
       }),
     ).rejects.toBeInstanceOf(InternalServerErrorException);
+  });
+  it('distinguishes offline participants from LiveKit failures', async () => {
+    const removeParticipant = jest.fn().mockResolvedValue(undefined);
+    jest
+      .spyOn(service as never, 'getRoomClient')
+      .mockReturnValue({ removeParticipant } as never);
+    await expect(service.removeParticipant('room', 'identity')).resolves.toBe(
+      true,
+    );
+    removeParticipant.mockRejectedValueOnce(
+      new TwirpError('Not Found', 'offline', 404, 'not_found'),
+    );
+    await expect(service.removeParticipant('room', 'identity')).resolves.toBe(
+      false,
+    );
+    for (const error of [
+      new Error('timeout'),
+      new TwirpError('Unauthorized', 'invalid key', 401, 'unauthenticated'),
+    ]) {
+      removeParticipant.mockRejectedValueOnce(error);
+      await expect(
+        service.removeParticipant('room', 'identity'),
+      ).rejects.toBeInstanceOf(InternalServerErrorException);
+    }
   });
 });

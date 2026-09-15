@@ -5,7 +5,7 @@ import {
   type EgressInfo,
   type WebhookEvent,
 } from 'livekit-server-sdk';
-import { IsNull, Repository } from 'typeorm';
+import { IsNull, QueryFailedError, Repository } from 'typeorm';
 import { UserAccountEntity } from '../user-account/user-account.entity';
 import { LiveKitParticipantSessionEntity } from './livekit-participant-session.entity';
 import { LiveKitRecordingEntity } from './livekit-recording.entity';
@@ -36,6 +36,7 @@ export class LiveKitWebhookService {
         if (event.room?.name) {
           await this.sessionStore.markRoomEnded(
             event.room.name,
+            event.room.sid,
             this.eventDate(event),
           );
         }
@@ -88,18 +89,34 @@ export class LiveKitWebhookService {
       parsedUserId && (await this.userRepo.existsBy({ id: parsedUserId }))
         ? parsedUserId
         : null;
-    await this.participantRepo.save(
-      this.participantRepo.create({
-        livekitSessionId: session.id,
-        userId,
-        livekitParticipantSid: participant.sid || null,
-        identity: participant.identity,
-        joinedAt: this.timestampDate(
-          participant.joinedAt,
-          this.eventDate(event),
-        ),
-      }),
-    );
+    try {
+      await this.participantRepo.save(
+        this.participantRepo.create({
+          livekitSessionId: session.id,
+          userId,
+          livekitParticipantSid: participant.sid || null,
+          identity: participant.identity,
+          joinedAt: this.timestampDate(
+            participant.joinedAt,
+            this.eventDate(event),
+          ),
+        }),
+      );
+    } catch (error) {
+      if (error instanceof QueryFailedError) {
+        const driverError = error.driverError as {
+          code?: string;
+          constraint?: string;
+        };
+        if (
+          participant.sid &&
+          driverError.code === '23505' &&
+          driverError.constraint === 'uq_livekit_participant_sid'
+        )
+          return;
+      }
+      throw error;
+    }
   }
 
   private async participantLeft(event: WebhookEvent) {

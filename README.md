@@ -56,11 +56,20 @@ seed khi ứng dụng khởi động.
 ### Luồng lịch học online và LiveKit
 
 Giáo vụ tạo lịch bằng `POST /schedule`. Giáo viên lấy lịch cá nhân tại
-`GET /teacher/schedules/online`, sau đó xác nhận bằng
-`POST /schedule/:scheduleId/teacher-confirmation`. Từ giờ bắt đầu đến giờ kết
-thúc, giáo viên được phân công gọi `POST /schedule/:scheduleId/livekit/join`;
-request đầu tiên sẽ tạo phòng LiveKit và trả token tham gia. Học viên dùng cùng
-endpoint join nhưng chỉ được cấp token sau khi giáo viên đã mở phòng.
+`GET /teacher/schedules/online`, học sinh dùng `GET /student/schedules/online`.
+Giáo viên chính gọi `POST /schedule/:scheduleId/livekit/join` theo điều kiện giờ
+tham gia hiện tại; BE tự xác nhận và tạo/tái sử dụng phòng. Không bắt buộc gọi
+API teacher-confirmation riêng. Học sinh dùng cùng endpoint join sau khi giáo viên
+đã mở phòng; response chứa `data.serverUrl` và `data.token`.
+
+Giáo viên được phân công xem roster tại `GET /schedule/:scheduleId/participants`,
+sửa quyền bằng PATCH theo `studentId`, và ngắt kết nối học sinh bằng
+`DELETE /schedule/:scheduleId/participants/:identity` (`identity = user-<UUID tài khoản>`).
+Kick không cấm học sinh chủ động xin token vào lại. Room/participant đã offline
+trả HTTP 200 với `data.removed=false`; lỗi dịch vụ vẫn trả lỗi.
+
+Chi tiết contract, xử lý lỗi và điểm tích hợp hai FE:
+[FE_LIVEKIT_HANDOFF.md](FE_LIVEKIT_HANDOFF.md).
 
 Cần cấu hình các biến môi trường sau trên service:
 
@@ -74,6 +83,11 @@ LIVEKIT_URL=https://your-livekit-host
 Webhook LiveKit cần trỏ về `POST /livekit/webhook`. Endpoint xác thực chữ ký bằng
 `LIVEKIT_API_KEY` và `LIVEKIT_API_SECRET`, sau đó cập nhật phiên phòng, lịch sử
 tham gia và trạng thái recording trong database.
+
+Endpoint nhận raw body `application/webhook+json` bằng middleware riêng của module;
+thiếu/sai chữ ký trả 401, lỗi xử lý DB trả 500 để retry. Room finished chỉ đóng
+phiên khớp SID, không ghi đè thời điểm kết thúc khi event lặp. Không gọi webhook
+từ FE; cấu hình URL webhook trên LiveKit server là bước vận hành riêng.
 
 Các biến tùy chọn gồm `LIVEKIT_JOIN_EARLY_MINUTES` (mặc định `0`),
 `LIVEKIT_JOIN_LATE_MINUTES` (mặc định `30`), `LIVEKIT_TOKEN_TTL_SECONDS`

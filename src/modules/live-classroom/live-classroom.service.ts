@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { TrackSource } from 'livekit-server-sdk';
+import { isUUID } from 'class-validator';
 import { In, Repository } from 'typeorm';
 import { UserType } from 'src/common/enum/user-type.enum';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
@@ -285,6 +286,37 @@ export class LiveClassroomService {
           : { ...STUDENT_PERMISSIONS },
       };
     });
+  }
+
+  async kickParticipant(
+    scheduleId: string,
+    identity: string,
+    user: JwtPayload,
+  ) {
+    const userId = identity.startsWith('user-') ? identity.slice(5) : '';
+    if (!isUUID(userId)) throw new BadRequestException('identity không hợp lệ');
+    const { schedule, actor } = await this.authorizeSchedule(scheduleId, user);
+    if (actor.role !== 'teacher') {
+      throw new ForbiddenException('Chỉ giáo viên được kick học sinh');
+    }
+    const account = await this.userRepo.findOneBy({ id: userId });
+    if (
+      !account?.studentId ||
+      account.staffId ||
+      !(await this.enrollmentRepo.existsBy({
+        classId: schedule.classId,
+        studentId: account.studentId,
+        isCurrent: true,
+      }))
+    ) {
+      throw new NotFoundException('Học sinh không thuộc lớp này');
+    }
+    const canonicalIdentity = this.identity(account.id);
+    const removed = await this.liveKitService.removeParticipant(
+      this.roomName(scheduleId),
+      canonicalIdentity,
+    );
+    return { scheduleId, identity: canonicalIdentity, removed };
   }
 
   async updateStudentPermissions(

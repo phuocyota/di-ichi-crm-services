@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -21,6 +22,7 @@ import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import {
   ClassroomParticipantDto,
   LiveClassroomJoinResponseDto,
+  KickParticipantResponseDto,
 } from './dto/live-classroom-response.dto';
 import { OnlineScheduleQueryDto } from './dto/online-schedule-query.dto';
 import { UpdateClassroomPermissionDto } from './dto/update-classroom-permission.dto';
@@ -66,6 +68,20 @@ export class LiveClassroomController {
     @User() user: JwtPayload,
   ) {
     return this.service.listParticipants(scheduleId, user);
+  }
+
+  @Delete('schedule/:scheduleId/participants/:identity')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Ngắt kết nối LiveKit hiện tại của học sinh trong lớp',
+  })
+  @ApiOkResponse({ type: KickParticipantResponseDto })
+  kickParticipant(
+    @Param('scheduleId', ParseUUIDPipe) scheduleId: string,
+    @Param('identity') identity: string,
+    @User() user: JwtPayload,
+  ) {
+    return this.service.kickParticipant(scheduleId, identity, user);
   }
 
   @Post('schedule/:scheduleId/teacher-confirmation')

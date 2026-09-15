@@ -1,4 +1,11 @@
-import { Module } from '@nestjs/common';
+import {
+  MiddlewareConsumer,
+  Module,
+  NestModule,
+  RequestMethod,
+} from '@nestjs/common';
+import type { RawBodyRequest } from '@nestjs/common';
+import { raw, Request } from 'express';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { UserAccountEntity } from '../user-account/user-account.entity';
 import { LiveKitController } from './livekit.controller';
@@ -26,4 +33,17 @@ import { LiveKitService } from './livekit.service';
   ],
   exports: [LiveKitService, LiveKitSessionStoreService],
 })
-export class LiveKitModule {}
+export class LiveKitModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    consumer
+      .apply(
+        raw({
+          type: 'application/webhook+json',
+          verify: (request, _response, buffer) => {
+            (request as RawBodyRequest<Request>).rawBody = buffer;
+          },
+        }),
+      )
+      .forRoutes({ path: 'livekit/webhook', method: RequestMethod.POST });
+  }
+}

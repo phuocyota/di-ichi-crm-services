@@ -14,6 +14,7 @@ import { LiveClassroomService } from './live-classroom.service';
 describe('LiveClassroomService integration', () => {
   let dataSource: DataSource;
   let service: LiveClassroomService;
+  const removeParticipant = jest.fn().mockResolvedValue(undefined);
   let scheduleId: string;
   let studentUserId: string;
   let studentId: string;
@@ -180,6 +181,7 @@ describe('LiveClassroomService integration', () => {
             .map((name) => ({ name })),
         ),
       createRoom,
+      removeParticipant,
       listParticipants: () =>
         Promise.resolve([
           { identity: `user-${studentUserId}` },
@@ -334,6 +336,135 @@ describe('LiveClassroomService integration', () => {
     ).resolves.toMatchObject({
       identity: `user-${studentUserId}`,
       permissions: expect.objectContaining({ canUseMic: false }),
+    });
+  });
+  it('preserves the join window and cancelled schedule rules', async () => {
+    const repo = dataSource.getRepository(CRM_ENTITY_MAP.schedule);
+    const original = await repo.findOneByOrFail({ id: scheduleId });
+    const user = { userId: studentUserId, userType: UserType.STUDENT };
+    const now = Date.now();
+    try {
+      await repo.update(scheduleId, {
+        startAt: new Date(now + 86400000),
+        endAt: new Date(now + 90000000),
+      });
+      await expect(service.join(scheduleId, user)).rejects.toMatchObject({
+        status: 403,
+      });
+      await repo.update(scheduleId, {
+        startAt: new Date(now - 90000000),
+        endAt: new Date(now - 86400000),
+      });
+      await expect(service.join(scheduleId, user)).rejects.toMatchObject({
+        status: 403,
+      });
+      await repo.update(scheduleId, {
+        startAt: original.startAt,
+        endAt: original.endAt,
+        status: ScheduleStatus.CANCELLED,
+      });
+      await expect(service.join(scheduleId, user)).rejects.toMatchObject({
+        status: 403,
+      });
+    } finally {
+      await repo.update(scheduleId, {
+        startAt: original.startAt,
+        endAt: original.endAt,
+        status: original.status,
+      });
+    }
+  });
+
+  it('kicks a student and permits a new join token', async () => {
+    const identity = 'user-' + studentUserId;
+    await expect(
+      service.kickParticipant(scheduleId, identity, {
+        userId: teacherUserId,
+        userType: UserType.TEACHER,
+      }),
+    ).resolves.toEqual({ scheduleId, identity, removed: true });
+    expect(removeParticipant).toHaveBeenCalledWith(
+      'schedule-' + scheduleId,
+      identity,
+    );
+    await expect(
+      service.join(scheduleId, {
+        userId: studentUserId,
+        userType: UserType.STUDENT,
+      }),
+    ).resolves.toMatchObject({ identity });
+  });
+
+  it('rejects student actors, invalid identities and non-student or outside targets', async () => {
+    const teacher = { userId: teacherUserId, userType: UserType.TEACHER };
+    const before = removeParticipant.mock.calls.length;
+    await expect(
+      service.kickParticipant(scheduleId, 'user-' + studentUserId, {
+        userId: studentUserId,
+        userType: UserType.STUDENT,
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+    for (const id of [outsiderUserId, teacherUserId, randomUUID()]) {
+      await expect(
+        service.kickParticipant(scheduleId, 'user-' + id, teacher),
+      ).rejects.toMatchObject({ status: 404 });
+    }
+    await expect(
+      service.kickParticipant(scheduleId, 'invalid', teacher),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(removeParticipant.mock.calls.length).toBe(before);
+  });
+
+  it('allows assigned supporting teachers but rejects outside teachers', async () => {
+    const staff = await dataSource.getRepository(CRM_ENTITY_MAP.staff).save({
+      code: 'KICK-TEACHER',
+      branchId,
+      name: 'Supporting teacher',
+      type: UserType.TEACHER,
+      status: 'active',
+    });
+    const account = await dataSource
+      .getRepository(CRM_ENTITY_MAP.userAccount)
+      .save({
+        staffId: staff.id,
+        email: 'kick-teacher@example.com',
+        passwordHash: 'unused',
+        status: UserStatus.ACTIVE,
+      });
+    const user = { userId: account.id, userType: UserType.TEACHER };
+    await expect(
+      service.kickParticipant(scheduleId, 'user-' + studentUserId, user),
+    ).rejects.toMatchObject({ status: 403 });
+    await dataSource
+      .getRepository(CRM_ENTITY_MAP.classStaff)
+      .save({ classId, staffId: staff.id, role: 'assistant' });
+    await expect(
+      service.kickParticipant(scheduleId, 'user-' + studentUserId, user),
+    ).resolves.toMatchObject({ removed: true });
+  });
+
+  it('closes matching room SID once and ignores old room close events', async () => {
+    const repo = dataSource.getRepository(CRM_ENTITY_MAP.livekitSession);
+    const store = new LiveKitSessionStoreService(repo);
+    const roomName = 'schedule-' + scheduleId;
+    await store.markRoomActive({ scheduleId, roomName, roomSid: 'RM_old' });
+    const endedAt = new Date('2026-09-15T01:00:00Z');
+    await store.markRoomEnded(roomName, 'RM_old', endedAt);
+    await store.markRoomEnded(roomName, 'RM_old', new Date());
+    expect((await repo.findOneByOrFail({ scheduleId })).endedAt).toEqual(
+      endedAt,
+    );
+    await store.markRoomActive({ scheduleId, roomName, roomSid: 'RM_new' });
+    await store.markRoomEnded(roomName, 'RM_old');
+    await store.markRoomEnded(roomName, '');
+    expect(await repo.findOneByOrFail({ scheduleId })).toMatchObject({
+      status: 'active',
+      livekitRoomSid: 'RM_new',
+      endedAt: null,
+    });
+    await store.markRoomEnded(roomName, 'RM_new');
+    expect(await repo.findOneByOrFail({ scheduleId })).toMatchObject({
+      status: 'ended',
     });
   });
 });

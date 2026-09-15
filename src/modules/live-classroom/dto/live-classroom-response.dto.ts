@@ -30,3 +30,10 @@ export class ClassroomParticipantDto {
   @ApiProperty({ type: ClassroomPermissionsDto })
   permissions!: ClassroomPermissionsDto;
 }
+
+export class KickParticipantResponseDto {
+  @ApiProperty({ format: 'uuid' }) scheduleId!: string;
+  @ApiProperty() identity!: string;
+  @ApiProperty({ description: 'false nếu phòng hoặc participant đã offline' })
+  removed!: boolean;
+}

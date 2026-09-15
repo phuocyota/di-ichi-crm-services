@@ -2,6 +2,7 @@ import {
   Injectable,
   InternalServerErrorException,
   Logger,
+  UnauthorizedException,
 } from '@nestjs/common';
 import {
   AccessToken,
@@ -9,6 +10,7 @@ import {
   type Room,
   type ParticipantInfo,
   WebhookReceiver,
+  TwirpError,
 } from 'livekit-server-sdk';
 import type {
   LiveKitParticipantPermissions,
@@ -58,12 +60,17 @@ export class LiveKitService {
     };
   }
 
-  receiveWebhook(body: string, authorization?: string) {
+  async receiveWebhook(body: string, authorization?: string) {
     const credentials = this.getCredentials();
-    return new WebhookReceiver(
-      credentials.apiKey,
-      credentials.apiSecret,
-    ).receive(body, authorization);
+    if (!authorization) throw new UnauthorizedException('Thiếu chữ ký LiveKit');
+    try {
+      return await new WebhookReceiver(
+        credentials.apiKey,
+        credentials.apiSecret,
+      ).receive(body, authorization);
+    } catch {
+      throw new UnauthorizedException('Webhook LiveKit không hợp lệ');
+    }
   }
 
   async listRooms(names?: string[]): Promise<Room[]> {
@@ -115,7 +122,10 @@ export class LiveKitService {
   async removeParticipant(room: string, identity: string) {
     try {
       await this.getRoomClient().removeParticipant(room, identity);
+      return true;
     } catch (error) {
+      if (error instanceof TwirpError && error.code === 'not_found')
+        return false;
       this.throwConnectionError(
         `xóa người tham gia ${identity} khỏi phòng ${room}`,
         error,
