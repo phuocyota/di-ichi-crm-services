@@ -66,7 +66,11 @@ export const CRM_RESOURCES: CrmResourceDefinition[] = [
     c('code', 'varchar', { unique: true, search: true }),
     c('name', 'varchar', { search: true }),
     c('level', 'varchar', { nullable: true }),
-    c('defaultTuitionFee', 'bigint'),
+    c('ageRange', 'varchar', { nullable: true }),
+    c('duration', 'varchar', { nullable: true }),
+    c('outputCertificate', 'text', { nullable: true }),
+    c('orientation', 'text', { nullable: true }),
+    c('defaultTuitionFee', 'bigint', { nullable: true }),
     c('status'),
   ]),
   r('department', 'Bộ phận', [

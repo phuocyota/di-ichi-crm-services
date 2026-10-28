@@ -18,12 +18,33 @@ export class CreateCourseDto {
   @Validator.IsString()
   level?: string;
 
-  @ApiProperty({ description: 'Trường defaultTuitionFee', required: true })
+  @ApiProperty({ required: false, nullable: true })
+  @Validator.IsOptional()
   @Transformer.Type(() => Number)
   @Validator.IsNumber()
   @Validator.Min(0)
   @Validator.IsNotEmpty()
-  defaultTuitionFee!: number;
+  defaultTuitionFee?: number | null;
+
+  @ApiProperty({ required: false, nullable: true })
+  @Validator.IsOptional()
+  @Validator.IsString()
+  ageRange?: string | null;
+
+  @ApiProperty({ required: false, nullable: true })
+  @Validator.IsOptional()
+  @Validator.IsString()
+  duration?: string | null;
+
+  @ApiProperty({ required: false, nullable: true })
+  @Validator.IsOptional()
+  @Validator.IsString()
+  outputCertificate?: string | null;
+
+  @ApiProperty({ required: false, nullable: true })
+  @Validator.IsOptional()
+  @Validator.IsString()
+  orientation?: string | null;
 
   @ApiProperty({ description: 'Trường status', required: true })
   @Validator.IsString()

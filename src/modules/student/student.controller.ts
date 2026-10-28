@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -8,9 +9,14 @@ import {
   Patch,
   Post,
   Query,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import {
   ApiBearerAuth,
+  ApiBody,
+  ApiConsumes,
   ApiCreatedResponse,
   ApiOkResponse,
   ApiOperation,
@@ -24,12 +30,17 @@ import { CreateStudentDto, UpdateStudentDto } from './dto/create-student.dto';
 import { GetStudentDto } from './dto/get-student.dto';
 import { StudentListResponseDto, StudentResponseDto } from './dto/student.dto';
 import { StudentSummaryResponseDto } from './dto/student-summary.dto';
+import { StudentImportService } from '../student-import/student-import.service';
+import { ImportStudentResponseDto } from '../student-import/dto/import-student.dto';
 
 @ApiTags('Học viên')
 @ApiBearerAuth('access-token')
 @Controller('student')
 export class StudentController {
-  constructor(private readonly studentService: StudentService) {}
+  constructor(
+    private readonly studentService: StudentService,
+    private readonly studentImportService: StudentImportService,
+  ) {}
 
   @Post()
   @Permission('student.create')
@@ -37,6 +48,45 @@ export class StudentController {
   @ApiCreatedResponse({ type: StudentResponseDto })
   create(@Body() dto: CreateStudentDto, @User() user: JwtPayload) {
     return this.studentService.create(dto, user);
+  }
+
+  @Post('import')
+  @Permission('student.create')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: 10 * 1024 * 1024 }, // 10MB
+    }),
+  )
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        file: {
+          type: 'string',
+          format: 'binary',
+        },
+      },
+    },
+  })
+  @ApiOperation({ summary: 'Import học viên từ file Excel (.xlsx)' })
+  @ApiOkResponse({ type: ImportStudentResponseDto })
+  import(
+    @UploadedFile() file: { buffer: Buffer; mimetype: string; size: number },
+    @User() user: JwtPayload,
+  ): Promise<ImportStudentResponseDto> {
+    if (!file) {
+      throw new BadRequestException('Thiếu file upload');
+    }
+    if (
+      file.mimetype !==
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    ) {
+      throw new BadRequestException(
+        'File phải có định dạng .xlsx (application/vnd.openxmlformats-officedocument.spreadsheetml.sheet)',
+      );
+    }
+    return this.studentImportService.import(file.buffer, user);
   }
 
   @Get()

@@ -13,7 +13,19 @@ export class CourseResponseDto extends BaseDto {
   level?: string | null;
 
   @ApiProperty({ description: 'Trường defaultTuitionFee', required: true })
-  defaultTuitionFee!: number;
+  defaultTuitionFee!: number | null;
+
+  @ApiProperty({ required: false, nullable: true })
+  ageRange?: string | null;
+
+  @ApiProperty({ required: false, nullable: true })
+  duration?: string | null;
+
+  @ApiProperty({ required: false, nullable: true })
+  outputCertificate?: string | null;
+
+  @ApiProperty({ required: false, nullable: true })
+  orientation?: string | null;
 
   @ApiProperty({ description: 'Trường status', required: true })
   status!: string;

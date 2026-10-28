@@ -60,7 +60,7 @@ export class AuthService {
       user.staff?.type,
       Boolean(user.student),
     );
-    return this.createLoginResponse(user.id, userType);
+    return this.createLoginResponse(user.id, userType, user.staff?.branchId);
   }
 
   async studentLogin(dto: LoginDto) {
@@ -88,7 +88,7 @@ export class AuthService {
     }
 
     return {
-      ...(await this.createLoginResponse(user.id, UserType.STUDENT)),
+      ...(await this.createLoginResponse(user.id, UserType.STUDENT, null)),
       fullName: user.student.name,
     };
   }
@@ -130,7 +130,11 @@ export class AuthService {
     }
 
     const userType = this.resolveUserType([], staff.type);
-    const loginResponse = await this.createLoginResponse(user.id, userType);
+    const loginResponse = await this.createLoginResponse(
+      user.id,
+      userType,
+      staff.branchId,
+    );
 
     return {
       ...loginResponse,
@@ -139,7 +143,11 @@ export class AuthService {
     };
   }
 
-  private async createLoginResponse(userId: string, userType: UserType) {
+  private async createLoginResponse(
+    userId: string,
+    userType: UserType,
+    branchId: string | null = null,
+  ) {
     const secret = process.env.JWT_SECRET;
     if (!secret) {
       throw new InternalServerErrorException('JWT_SECRET chưa được cấu hình');
@@ -147,7 +155,12 @@ export class AuthService {
 
     const deviceId = randomUUID();
     const accessTokenExpiresIn = process.env.JWT_ACCESS_EXPIRES_IN || '30d';
-    const payload: JwtPayload = { userId, userType, deviceId };
+    const payload: JwtPayload = {
+      userId,
+      userType,
+      branchId: branchId ?? undefined,
+      deviceId,
+    };
     const accessToken = jwt.sign(payload, secret, {
       expiresIn: accessTokenExpiresIn as jwt.SignOptions['expiresIn'],
     });
