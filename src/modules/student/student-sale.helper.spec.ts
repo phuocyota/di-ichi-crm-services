@@ -12,10 +12,13 @@ const account = {
   status: 'ACTIVE',
   staff: { branchId, type: 'KINH_DOANH', status: 'active', deletedAt: null },
 };
-function setup(result: unknown = account) {
+function setup(result: unknown = account, isAdmin = false) {
   const findOne = jest.fn().mockResolvedValue(result);
   const manager = {
-    getRepository: () => ({ findOne }),
+    getRepository: () => ({
+      findOne,
+      exists: jest.fn().mockResolvedValue(isAdmin),
+    }),
   } as unknown as EntityManager;
   return { manager, findOne };
 }
@@ -75,6 +78,12 @@ describe('Explicit Sale assignment', () => {
     await expect(
       resolveStudentSale(manager, sale, branchId, null, false),
     ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+  it('rejects a super-admin account even when its staff type is business', async () => {
+    const { manager } = setup(account, true);
+    await expect(
+      resolveStudentSale(manager, admin, branchId, saleId, false),
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
   it('requires an assignment body but accepts explicit null', async () => {
     expect(

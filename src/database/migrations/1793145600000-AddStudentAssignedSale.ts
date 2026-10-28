@@ -20,14 +20,17 @@ export class AddStudentAssignedSale1793145600000 implements MigrationInterface {
     await queryRunner.query(`UPDATE public.student student
       SET assigned_sale_user_id = owner.id
       FROM public."user" owner JOIN public.staff staff ON staff.id = owner.staff_id
-      WHERE student.created_by = owner.id AND staff.type = 'KINH_DOANH'
+      WHERE student.created_by = owner.id AND REGEXP_REPLACE(UPPER(BTRIM(staff.type)), '[[:space:]-]+', '_', 'g') = 'KINH_DOANH'
         AND staff.branch_id = student.branch_id AND staff.deleted_at IS NULL
-        AND student.assigned_sale_user_id IS NULL`);
+        AND student.assigned_sale_user_id IS NULL
+        AND NOT EXISTS (SELECT 1 FROM public.user_role membership JOIN public.role ON role.id = membership.role_id WHERE membership.user_id = owner.id AND role.code = 'super_admin')`);
   }
 
-  async down(): Promise<void> {
-    throw new Error(
-      'Sale assignments contain business data. Restore a backup to revert this migration.',
+  down(): Promise<void> {
+    return Promise.reject(
+      new Error(
+        'Sale assignments contain business data. Restore a backup to revert this migration.',
+      ),
     );
   }
 }

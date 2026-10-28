@@ -35,7 +35,9 @@ export class StudentService {
     >(
       `SELECT account.id AS "userId", staff.id AS "staffId", staff.name, staff.branch_id AS "branchId"
        FROM "user" account JOIN staff ON staff.id = account.staff_id
-       WHERE account.status::text = 'ACTIVE' AND staff.type = 'KINH_DOANH'
+       WHERE account.status::text = 'ACTIVE' AND REGEXP_REPLACE(UPPER(BTRIM(staff.type)), '[[:space:]-]+', '_', 'g') = 'KINH_DOANH'
+         AND account.locked_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM user_role membership JOIN role ON role.id = membership.role_id WHERE membership.user_id = account.id AND role.code = 'super_admin')
          AND LOWER(staff.status::text) = 'active' AND staff.deleted_at IS NULL
          AND staff.branch_id = $1::uuid ORDER BY staff.name, account.id`,
       [branchId],

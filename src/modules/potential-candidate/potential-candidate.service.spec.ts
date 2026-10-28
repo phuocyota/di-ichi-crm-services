@@ -4,6 +4,7 @@ import { DataSource, EntityManager, QueryFailedError } from 'typeorm';
 import { UserType } from 'src/common/enum/user-type.enum';
 import { StudentGuardianEntity } from 'src/modules/student-guardian/student-guardian.entity';
 import { StudentEntity } from 'src/modules/student/student.entity';
+import { UserRoleEntity } from 'src/modules/user-role/user-role.entity';
 import { UserAccountEntity } from 'src/modules/user-account/user-account.entity';
 import { SortOrder } from './dto/get-potential-candidate.dto';
 import { PotentialCandidateService } from './potential-candidate.service';
@@ -181,12 +182,10 @@ describe('PotentialCandidateService', () => {
       getRepository: jest.fn((entity: unknown) => {
         if (entity === UserAccountEntity) {
           return {
-            findOne: jest
-              .fn()
-              .mockResolvedValue({
-                status: 'ACTIVE',
-                staff: { branchId, type: 'KINH_DOANH', status: 'active' },
-              }),
+            findOne: jest.fn().mockResolvedValue({
+              status: 'ACTIVE',
+              staff: { branchId, type: 'KINH_DOANH', status: 'active' },
+            }),
           };
         }
         return { createQueryBuilder: jest.fn().mockReturnValue(queryBuilder) };
@@ -222,7 +221,6 @@ describe('PotentialCandidateService', () => {
       status: 'trial',
       assignedSaleUserId: userId,
       birthDateEstimated: false,
-      assignedSaleUserId: userId,
     } as StudentEntity;
     const existingGuardian = {
       studentId,
@@ -307,7 +305,10 @@ describe('PotentialCandidateService', () => {
 
   const createManager = () => {
     const userRepo = {
-      findOne: jest.fn().mockResolvedValue({ staff: { branchId } }),
+      findOne: jest.fn().mockResolvedValue({
+        status: 'ACTIVE',
+        staff: { branchId, type: 'KINH_DOANH', status: 'active' },
+      }),
     };
     const studentRepo = {
       create: jest.fn((value: object) => value),
@@ -323,6 +324,8 @@ describe('PotentialCandidateService', () => {
       query: jest.fn().mockResolvedValue([{ nextNumber: '12' }]),
       getRepository: jest.fn((entity: unknown) => {
         if (entity === UserAccountEntity) return userRepo;
+        if (entity === UserRoleEntity)
+          return { exists: jest.fn().mockResolvedValue(false) };
         if (entity === StudentEntity) return studentRepo;
         if (entity === StudentGuardianEntity) return guardianRepo;
         throw new Error('Unexpected repository');

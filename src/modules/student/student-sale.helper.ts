@@ -2,6 +2,8 @@ import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { EntityManager } from 'typeorm';
 import { UserType } from 'src/common/enum/user-type.enum';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import { UserRoleEntity } from '../user-role/user-role.entity';
+import { UserStatus } from '../user-account/user-account.enum';
 import { UserAccountEntity } from '../user-account/user-account.entity';
 
 /** Creation defaults to the Sale's own account. Admin creation has no Sale by default. */
@@ -35,9 +37,13 @@ export async function resolveStudentSale(
   });
   if (
     !account ||
-    account.status !== 'ACTIVE' ||
+    account.status !== UserStatus.ACTIVE ||
+    account.lockedAt ||
     !account.staff ||
-    account.staff.type !== UserType.KINH_DOANH ||
+    account.staff.type
+      .trim()
+      .toUpperCase()
+      .replace(/[\s-]+/g, '_') !== 'KINH_DOANH' ||
     account.staff.status.toLowerCase() !== 'active' ||
     account.staff.deletedAt ||
     account.staff.branchId !== branchId
@@ -46,5 +52,10 @@ export async function resolveStudentSale(
       'Sale phải có tài khoản hoạt động, thuộc bộ phận kinh doanh và cùng cơ sở với học viên.',
     );
   }
+  const isAdmin = await manager
+    .getRepository(UserRoleEntity)
+    .exists({ where: { userId: saleUserId, role: { code: 'super_admin' } } });
+  if (isAdmin)
+    throw new BadRequestException('Tài khoản admin không phải Sale phụ trách.');
   return saleUserId;
 }
