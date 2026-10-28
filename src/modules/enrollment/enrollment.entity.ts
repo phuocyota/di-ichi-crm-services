@@ -26,6 +26,9 @@ export class EnrollmentEntity extends BaseEntity {
   @Column({ name: 'enrolled_at', type: 'date' })
   enrolledAt!: string;
 
+  @Column({ name: 'expires_at', type: 'date', nullable: true })
+  expiresAt?: string | null;
+
   @Column({ name: 'ended_at', type: 'date', nullable: true })
   endedAt?: string | null;
 

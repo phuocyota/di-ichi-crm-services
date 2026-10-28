@@ -1,5 +1,6 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsNumber, Min } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsOptional, IsInt, Min, Max } from 'class-validator';
 
 export class PaginationRequestDto {
   @ApiPropertyOptional({
@@ -9,7 +10,8 @@ export class PaginationRequestDto {
     minimum: 1,
   })
   @IsOptional()
-  @IsNumber({}, { message: 'page phải là một số' })
+  @Type(() => Number)
+  @IsInt({ message: 'page phải là một số' })
   @Min(1, { message: 'page phải lớn hơn hoặc bằng 1' })
   page?: number = 1;
 
@@ -20,8 +22,10 @@ export class PaginationRequestDto {
     minimum: 1,
   })
   @IsOptional()
-  @IsNumber({}, { message: 'size phải là một số' })
+  @Type(() => Number)
+  @IsInt({ message: 'size phải là một số' })
   @Min(1, { message: 'size phải lớn hơn hoặc bằng 1' })
+  @Max(100)
   size?: number = 10;
 
   //search

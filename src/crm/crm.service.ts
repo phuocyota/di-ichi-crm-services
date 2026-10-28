@@ -241,6 +241,7 @@ export class CrmService {
       'createdAt',
       'updatedAt',
     ]);
+    if (definition.name === 'enrollment') calculated.add('expiresAt');
     if (definition.name === 'schedule') {
       calculated.add('teacherConfirmedAt');
       calculated.add('teacherConfirmedBy');

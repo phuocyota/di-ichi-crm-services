@@ -33,6 +33,14 @@ import {
   AssignStudentSaleDto,
   StudentSaleOptionsQueryDto,
 } from './dto/assign-student-sale.dto';
+import { StudentOperationsService } from './student-operations.service';
+import { StudentProfileService } from './student-profile.service';
+import {
+  StudentProfileQueryDto,
+  StudentStatusActionDto,
+  TransferStudentClassDto,
+  ExtendStudentEnrollmentDto,
+} from './dto/student-operations.dto';
 import { StudentService } from './student.service';
 import { CreateStudentDto, UpdateStudentDto } from './dto/create-student.dto';
 import { GetStudentDto } from './dto/get-student.dto';
@@ -47,6 +55,8 @@ import { ImportStudentResponseDto } from '../student-import/dto/import-student.d
 export class StudentController {
   constructor(
     private readonly studentService: StudentService,
+    private readonly studentOperations: StudentOperationsService,
+    private readonly studentProfile: StudentProfileService,
     private readonly studentImportService: StudentImportService,
   ) {}
 
@@ -136,6 +146,71 @@ export class StudentController {
     @User() user: JwtPayload,
   ) {
     return this.studentService.assignSale(id, dto.saleUserId, user);
+  }
+
+  @Get(':id/profile')
+  @Permission('student.read')
+  @Roles(UserType.ADMIN)
+  @UseGuards(RolesGuard)
+  @ApiOperation({ summary: 'Hồ sơ học viên theo section, có phân trang' })
+  getProfile(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: StudentProfileQueryDto,
+    @User() user: JwtPayload,
+  ) {
+    return this.studentProfile.getProfile(id, query, user);
+  }
+
+  @Post(':id/transfer-class')
+  @Permission('student.update')
+  @Roles(UserType.ADMIN)
+  @UseGuards(RolesGuard)
+  @ApiOperation({ summary: 'Nghiệp vụ học viên: transfer-class' })
+  transferClass(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: TransferStudentClassDto,
+    @User() user: JwtPayload,
+  ) {
+    return this.studentOperations.transfer(id, dto, user);
+  }
+
+  @Post(':id/reserve')
+  @Permission('student.update')
+  @Roles(UserType.ADMIN)
+  @UseGuards(RolesGuard)
+  @ApiOperation({ summary: 'Nghiệp vụ học viên: reserve' })
+  reserve(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: StudentStatusActionDto,
+    @User() user: JwtPayload,
+  ) {
+    return this.studentOperations.changeStatus(id, 'reserve', dto, user);
+  }
+
+  @Post(':id/stop')
+  @Permission('student.update')
+  @Roles(UserType.ADMIN)
+  @UseGuards(RolesGuard)
+  @ApiOperation({ summary: 'Nghiệp vụ học viên: stop' })
+  stop(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: StudentStatusActionDto,
+    @User() user: JwtPayload,
+  ) {
+    return this.studentOperations.changeStatus(id, 'stop', dto, user);
+  }
+
+  @Post(':id/extend-enrollment')
+  @Permission('student.update')
+  @Roles(UserType.ADMIN)
+  @UseGuards(RolesGuard)
+  @ApiOperation({ summary: 'Nghiệp vụ học viên: extend-enrollment' })
+  extendEnrollment(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ExtendStudentEnrollmentDto,
+    @User() user: JwtPayload,
+  ) {
+    return this.studentOperations.extend(id, dto, user);
   }
 
   @Get(':id')

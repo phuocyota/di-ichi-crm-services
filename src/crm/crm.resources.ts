@@ -237,6 +237,7 @@ export const CRM_RESOURCES: CrmResourceDefinition[] = [
       fk('studentId', 'student'),
       fk('classId', 'class'),
       c('enrolledAt', 'date'),
+      c('expiresAt', 'date', { nullable: true }),
       c('endedAt', 'date', { nullable: true }),
       c('status'),
       c('reason', 'text', { nullable: true }),

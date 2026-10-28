@@ -3,6 +3,13 @@ import { BaseDto } from 'src/common/dto/base.dto';
 import { PaginationResponseDto } from 'src/common/dto/pagination.dto';
 
 export class EnrollmentResponseDto extends BaseDto {
+  @ApiProperty({
+    required: false,
+    nullable: true,
+    description: 'Hạn học riêng của ghi danh',
+  })
+  expiresAt?: string | null;
+
   @ApiProperty({ description: 'Trường studentId', required: true })
   studentId!: string;
 
