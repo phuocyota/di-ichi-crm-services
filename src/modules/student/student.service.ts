@@ -20,6 +20,28 @@ export class StudentService {
     return this.crmService.create('student', { ...dto }, user);
   }
 
+  assignSale(id: string, saleUserId: string | null, user: JwtPayload) {
+    return this.crmService.update(
+      'student',
+      id,
+      { assignedSaleUserId: saleUserId },
+      user,
+    );
+  }
+
+  getSaleOptions(branchId: string) {
+    return this.dataSource.query<
+      Array<{ userId: string; staffId: string; name: string; branchId: string }>
+    >(
+      `SELECT account.id AS "userId", staff.id AS "staffId", staff.name, staff.branch_id AS "branchId"
+       FROM "user" account JOIN staff ON staff.id = account.staff_id
+       WHERE account.status::text = 'ACTIVE' AND staff.type = 'KINH_DOANH'
+         AND LOWER(staff.status::text) = 'active' AND staff.deleted_at IS NULL
+         AND staff.branch_id = $1::uuid ORDER BY staff.name, account.id`,
+      [branchId],
+    );
+  }
+
   findAll(query: GetStudentDto) {
     return this.crmService.findAll('student', { ...query });
   }

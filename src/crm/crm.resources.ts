@@ -122,6 +122,7 @@ export const CRM_RESOURCES: CrmResourceDefinition[] = [
     c('note', 'text', { nullable: true }),
   ]),
   r('student', 'Học viên', [
+    fk('assignedSaleUserId', 'userAccount', true),
     c('code', 'varchar', { unique: true, search: true }),
     fk('branchId', 'branch'),
     c('name', 'varchar', { search: true }),

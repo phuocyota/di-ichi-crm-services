@@ -11,6 +11,7 @@ import {
   Query,
   UploadedFile,
   UseInterceptors,
+  UseGuards,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
@@ -25,6 +26,13 @@ import {
 import { User } from 'src/common/decorator/user.decorator';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { Permission } from 'src/crm/permission.decorator';
+import { Roles } from 'src/common/decorator/roles.decorator';
+import { RolesGuard } from 'src/common/guard/roles.guard';
+import { UserType } from 'src/common/enum/user-type.enum';
+import {
+  AssignStudentSaleDto,
+  StudentSaleOptionsQueryDto,
+} from './dto/assign-student-sale.dto';
 import { StudentService } from './student.service';
 import { CreateStudentDto, UpdateStudentDto } from './dto/create-student.dto';
 import { GetStudentDto } from './dto/get-student.dto';
@@ -103,6 +111,31 @@ export class StudentController {
   @ApiOkResponse({ type: StudentSummaryResponseDto })
   getSummary() {
     return this.studentService.getSummary();
+  }
+
+  @Get('sale-options')
+  @Permission('student.read')
+  @Roles(UserType.ADMIN)
+  @UseGuards(RolesGuard)
+  @ApiOperation({ summary: 'Danh sách Sale hoạt động theo cơ sở' })
+  getSaleOptions(@Query() query: StudentSaleOptionsQueryDto) {
+    return this.studentService.getSaleOptions(query.branchId);
+  }
+
+  @Patch(':id/sale')
+  @Permission('student.update')
+  @Roles(UserType.ADMIN)
+  @UseGuards(RolesGuard)
+  @ApiOperation({
+    summary: 'Gán, chuyển hoặc bỏ Sale phụ trách học viên/ứng viên',
+  })
+  @ApiOkResponse({ type: StudentResponseDto })
+  assignSale(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: AssignStudentSaleDto,
+    @User() user: JwtPayload,
+  ) {
+    return this.studentService.assignSale(id, dto.saleUserId, user);
   }
 
   @Get(':id')

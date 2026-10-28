@@ -107,9 +107,15 @@ export class DashboardService {
         WHERE branch_id = $1
           AND LOWER(status::text) = 'trial'
           AND deleted_at IS NULL
+          AND ($4::uuid IS NULL OR assigned_sale_user_id = $4::uuid)
         ORDER BY created_at DESC
       `,
-      [query.branchId, query.timezone, query.date],
+      [
+        query.branchId,
+        query.timezone,
+        query.date,
+        user.userType === UserType.ADMIN ? null : user.userId,
+      ],
     );
     const [appointmentSummaryRows, appointments] = await Promise.all([
       this.dataSource.query<AppointmentSummaryRow[]>(

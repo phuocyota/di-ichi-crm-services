@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { resolveStudentSale } from 'src/modules/student/student-sale.helper';
 import { hash } from 'bcryptjs';
 import { Brackets, EntityManager, QueryFailedError, Repository } from 'typeorm';
 import { DataSource } from 'typeorm';
@@ -23,6 +24,15 @@ export class CrmService {
     const data = await this.preparePayload(definition, body, false);
 
     return this.execute(async (manager) => {
+      if (definition.name === 'student') {
+        data.assignedSaleUserId = await resolveStudentSale(
+          manager,
+          user,
+          String(data.branchId),
+          data.assignedSaleUserId as string | null | undefined,
+          true,
+        );
+      }
       await this.ensureForeignKeys(manager, definition, data);
       this.validateBusinessRules(definition, data);
       await this.ensureScheduleAvailable(manager, definition, data);
@@ -132,6 +142,32 @@ export class CrmService {
         throw new NotFoundException(`${definition.label} không tồn tại`);
       }
       const previous = { ...record };
+      if (definition.name === 'student') {
+        if (record.deletedAt)
+          throw new NotFoundException('Học viên không tồn tại');
+        const branchId = String(data.branchId ?? record.branchId);
+        if (data.assignedSaleUserId !== undefined) {
+          data.assignedSaleUserId = await resolveStudentSale(
+            manager,
+            user,
+            branchId,
+            data.assignedSaleUserId as string | null,
+            false,
+          );
+        } else if (
+          data.branchId !== undefined &&
+          data.branchId !== record.branchId &&
+          record.assignedSaleUserId
+        ) {
+          await resolveStudentSale(
+            manager,
+            user,
+            branchId,
+            record.assignedSaleUserId as string,
+            false,
+          );
+        }
+      }
       await this.ensureForeignKeys(manager, definition, data);
       this.validateBusinessRules(definition, data, record);
       await this.ensureScheduleAvailable(manager, definition, data, id, record);

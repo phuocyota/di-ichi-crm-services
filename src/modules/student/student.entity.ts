@@ -1,6 +1,7 @@
 import { Column, Entity, JoinColumn, ManyToOne } from 'typeorm';
 import { BaseEntity } from 'src/common/sql/base.entity';
 import { BranchEntity } from '../branch/branch.entity';
+import { UserAccountEntity } from '../user-account/user-account.entity';
 import { StudentStatus } from 'src/common/enum/student-status.enum';
 
 @Entity('student')
@@ -14,6 +15,16 @@ export class StudentEntity extends BaseEntity {
   @ManyToOne(() => BranchEntity, { nullable: false, onDelete: 'CASCADE' })
   @JoinColumn({ name: 'branch_id' })
   branch!: BranchEntity;
+
+  @Column({ name: 'assigned_sale_user_id', type: 'uuid', nullable: true })
+  assignedSaleUserId?: string | null;
+
+  @ManyToOne(() => UserAccountEntity, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({
+    name: 'assigned_sale_user_id',
+    foreignKeyConstraintName: 'fk_student_assigned_sale_user',
+  })
+  assignedSaleUser?: UserAccountEntity | null;
 
   @Column({ name: 'name', type: 'varchar' })
   name!: string;

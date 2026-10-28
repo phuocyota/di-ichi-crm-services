@@ -42,8 +42,8 @@ describe('PotentialCandidateService', () => {
       stopped: 4,
     });
     expect(queryBuilder.andWhere).toHaveBeenCalledWith(
-      'student.createdBy = :createdBy',
-      { createdBy: userId },
+      'student.assignedSaleUserId = :saleUserId',
+      { saleUserId: userId },
     );
   });
 
@@ -70,7 +70,14 @@ describe('PotentialCandidateService', () => {
   });
 
   it('lists trial students with pagination and sorting', async () => {
-    const records = [{ id: studentId, status: 'trial', guardians: [] }];
+    const records = [
+      {
+        id: studentId,
+        status: 'trial',
+        assignedSaleUserId: userId,
+        guardians: [],
+      },
+    ];
     const queryBuilder = {
       leftJoinAndMapMany: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
@@ -104,8 +111,8 @@ describe('PotentialCandidateService', () => {
       { status: 'trial' },
     );
     expect(queryBuilder.andWhere).toHaveBeenCalledWith(
-      'candidate.createdBy = :createdBy',
-      { createdBy: userId },
+      'candidate.assignedSaleUserId = :saleUserId',
+      { saleUserId: userId },
     );
     expect(queryBuilder.orderBy).toHaveBeenCalledWith(
       'candidate.createdAt',
@@ -174,7 +181,12 @@ describe('PotentialCandidateService', () => {
       getRepository: jest.fn((entity: unknown) => {
         if (entity === UserAccountEntity) {
           return {
-            findOne: jest.fn().mockResolvedValue({ staff: { branchId } }),
+            findOne: jest
+              .fn()
+              .mockResolvedValue({
+                status: 'ACTIVE',
+                staff: { branchId, type: 'KINH_DOANH', status: 'active' },
+              }),
           };
         }
         return { createQueryBuilder: jest.fn().mockReturnValue(queryBuilder) };
@@ -197,8 +209,8 @@ describe('PotentialCandidateService', () => {
       },
     ]);
     expect(queryBuilder.andWhere).toHaveBeenCalledWith(
-      'candidate.createdBy = :createdBy',
-      { createdBy: userId },
+      'candidate.assignedSaleUserId = :saleUserId',
+      { saleUserId: userId },
     );
   });
 
@@ -208,7 +220,9 @@ describe('PotentialCandidateService', () => {
       name: 'Candidate',
       gender: 'Nam',
       status: 'trial',
+      assignedSaleUserId: userId,
       birthDateEstimated: false,
+      assignedSaleUserId: userId,
     } as StudentEntity;
     const existingGuardian = {
       studentId,
@@ -264,6 +278,7 @@ describe('PotentialCandidateService', () => {
     const student = {
       id: studentId,
       status: 'trial',
+      assignedSaleUserId: userId,
       deletedAt: null,
     } as StudentEntity;
     const studentRepo = {
@@ -347,6 +362,7 @@ describe('PotentialCandidateService', () => {
         birthDate: '2012-01-01',
         birthDateEstimated: true,
         status: 'trial',
+        assignedSaleUserId: userId,
       }),
     );
     expect(context.guardianRepo.save).toHaveBeenCalledWith([
@@ -379,7 +395,11 @@ describe('PotentialCandidateService', () => {
 
   it('retry toàn bộ transaction khi mã student bị trùng', async () => {
     const context = createManager();
-    const duplicate = new QueryFailedError('', [], { code: '23505' });
+    const duplicate = new QueryFailedError(
+      '',
+      [],
+      Object.assign(new Error('duplicate'), { code: '23505' }),
+    );
     const transaction = jest
       .fn()
       .mockRejectedValueOnce(duplicate)

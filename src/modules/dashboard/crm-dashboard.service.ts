@@ -1,0 +1,187 @@
+import { ForbiddenException, Injectable } from '@nestjs/common';
+import { DataSource } from 'typeorm';
+import { UserType } from 'src/common/enum/user-type.enum';
+import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import { GetCrmDashboardDto } from './dto/crm-dashboard.dto';
+
+type LeadRow = {
+  id: string;
+  name: string;
+  created_at: Date | string;
+  created_day: string;
+  note: string | null;
+  sale_user_id: string | null;
+  sale_staff_id: string | null;
+  sale_name: string | null;
+};
+
+// Sale ownership is explicit; the creator is retained for auditing only.
+@Injectable()
+export class CrmDashboardService {
+  constructor(private readonly dataSource: DataSource) {}
+
+  async getDashboard(query: GetCrmDashboardDto, user: JwtPayload) {
+    const admin = user.userType === UserType.ADMIN;
+    if (!admin && query.saleUserId && query.saleUserId !== user.userId) {
+      throw new ForbiddenException('Không được xem ứng viên của Sale khác.');
+    }
+    const saleUserId = admin ? (query.saleUserId ?? null) : user.userId;
+    const [clock] = await this.dataSource.query<Array<{ today: string }>>(
+      `SELECT TO_CHAR(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Bangkok', 'YYYY-MM-DD') AS today`,
+    );
+    const rows = await this.dataSource.query<LeadRow[]>(
+      `SELECT candidate.id, candidate.name, candidate.created_at, candidate.note,
+        TO_CHAR(candidate.created_at AT TIME ZONE 'Asia/Bangkok', 'YYYY-MM-DD') AS created_day,
+        owner.id AS sale_user_id, staff.id AS sale_staff_id, staff.name AS sale_name
+       FROM student candidate
+       LEFT JOIN "user" owner ON owner.id = candidate.assigned_sale_user_id
+       LEFT JOIN staff ON staff.id = owner.staff_id
+       WHERE candidate.status = 'trial' AND candidate.deleted_at IS NULL
+         AND ($1::uuid IS NULL OR candidate.assigned_sale_user_id = $1::uuid)
+         AND ($2::uuid IS NULL OR candidate.branch_id = $2::uuid)
+       ORDER BY candidate.created_at DESC, candidate.id ASC`,
+      [saleUserId, query.branchId ?? null],
+    );
+    const today = clock.today;
+    const todayDate = new Date(`${today}T00:00:00Z`);
+    const weekStart = new Date(todayDate);
+    weekStart.setUTCDate(
+      weekStart.getUTCDate() - ((weekStart.getUTCDay() + 6) % 7),
+    );
+    const dayKey = (date: Date) => date.toISOString().slice(0, 10);
+    const statuses = new Map<string, number>();
+    const sales = new Map<
+      string,
+      { userId: string; staffId: string; name: string; total: number }
+    >();
+    const countsByDay = new Map<string, number>();
+    const candidates = rows.map((row) => {
+      const metadata = this.metadata(row.note);
+      // Missing legacy metadata is shown explicitly instead of fabricating a CRM status.
+      const status =
+        typeof metadata.candidateStatus === 'string' &&
+        metadata.candidateStatus.trim()
+          ? metadata.candidateStatus.trim()
+          : 'Chưa cập nhật trạng thái';
+      statuses.set(status, (statuses.get(status) ?? 0) + 1);
+      countsByDay.set(
+        row.created_day,
+        (countsByDay.get(row.created_day) ?? 0) + 1,
+      );
+      let assignedSale: {
+        userId: string;
+        staffId: string;
+        name: string;
+      } | null = null;
+      if (row.sale_user_id && row.sale_staff_id && row.sale_name) {
+        const sale = sales.get(row.sale_user_id) ?? {
+          userId: row.sale_user_id,
+          staffId: row.sale_staff_id,
+          name: row.sale_name,
+          total: 0,
+        };
+        sale.total++;
+        sales.set(sale.userId, sale);
+        assignedSale = {
+          userId: sale.userId,
+          staffId: sale.staffId,
+          name: sale.name,
+        };
+      }
+      return {
+        id: row.id,
+        name: row.name,
+        createdAt: new Date(row.created_at).toISOString(),
+        status,
+        source: typeof metadata.source === 'string' ? metadata.source : null,
+        sale: assignedSale,
+      };
+    });
+    const period = (kind: 'day' | 'week' | 'month', count: number) => {
+      const starts = Array.from({ length: count }, (_, index) => {
+        const date = new Date(kind === 'week' ? weekStart : todayDate);
+        if (kind === 'month') {
+          date.setUTCDate(1);
+          date.setUTCMonth(date.getUTCMonth() - (count - 1 - index));
+        } else
+          date.setUTCDate(
+            date.getUTCDate() - (count - 1 - index) * (kind === 'week' ? 7 : 1),
+          );
+        return dayKey(date);
+      });
+      return {
+        label:
+          kind === 'day'
+            ? 'Theo ngày'
+            : kind === 'week'
+              ? 'Theo tuần'
+              : 'Theo tháng',
+        dataKey: kind,
+        data: starts.map((start, index) => ({
+          label:
+            kind === 'month'
+              ? start.slice(0, 7)
+              : `${start.slice(8, 10)}/${start.slice(5, 7)}`,
+          leads: [...countsByDay].reduce(
+            (sum, [day, count]) =>
+              day >= start &&
+              day < (starts[index + 1] ?? `${today}~`) &&
+              day <= today
+                ? sum + count
+                : sum,
+            0,
+          ),
+        })),
+      };
+    };
+    return {
+      date: today,
+      scope: {
+        saleUserId,
+        branchId: query.branchId ?? null,
+        ownership: 'assignedSaleUserId',
+      },
+      summary: {
+        totalLeads: rows.length,
+        leadsWithoutSale: rows.filter((row) => !row.sale_user_id).length,
+        newLeadsToday: countsByDay.get(today) ?? 0,
+        newLeadsThisWeek: rows.filter(
+          (row) =>
+            row.created_day >= dayKey(weekStart) && row.created_day <= today,
+        ).length,
+      },
+      leadChartPeriods: [
+        period('day', 7),
+        period('week', 4),
+        period('month', 6),
+      ],
+      leadStatusData: [...statuses].map(([name, count]) => ({
+        name,
+        count,
+        value: Math.round((count / rows.length) * 1000) / 10,
+      })),
+      sales: [...sales.values()].sort((a, b) => b.total - a.total),
+      leads: {
+        page: query.page,
+        size: query.size,
+        total: rows.length,
+        items: candidates.slice(
+          (query.page - 1) * query.size,
+          query.page * query.size,
+        ),
+      },
+    };
+  }
+
+  private metadata(note: string | null): Record<string, unknown> {
+    if (!note) return {};
+    try {
+      const result: unknown = JSON.parse(note);
+      return result && typeof result === 'object' && !Array.isArray(result)
+        ? (result as Record<string, unknown>)
+        : {};
+    } catch {
+      return {};
+    }
+  }
+}

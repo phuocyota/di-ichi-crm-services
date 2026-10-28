@@ -4,6 +4,13 @@ import { PaginationResponseDto } from 'src/common/dto/pagination.dto';
 import { StudentStatus } from 'src/common/enum/student-status.enum';
 
 export class StudentResponseDto extends BaseDto {
+  @ApiProperty({
+    required: false,
+    nullable: true,
+    description: 'User ID của Sale phụ trách, độc lập với người tạo',
+  })
+  assignedSaleUserId?: string | null;
+
   @ApiProperty({ description: 'Trường code', required: true })
   code!: string;
 

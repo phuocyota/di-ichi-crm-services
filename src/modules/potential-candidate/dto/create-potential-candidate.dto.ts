@@ -5,6 +5,15 @@ export const GENDERS = ['Nam', 'Nữ', 'Khác'] as const;
 export const PRIMARY_GUARDIANS = ['father', 'mother', 'other'] as const;
 
 export class CreatePotentialCandidateDto {
+  @ApiProperty({
+    description: 'User ID của Sale phụ trách; admin có thể để trống',
+    required: false,
+    nullable: true,
+  })
+  @Validator.IsOptional()
+  @Validator.IsUUID()
+  assignedSaleUserId?: string | null;
+
   @ApiProperty({ example: 'Nguyễn Minh Anh', maxLength: 150 })
   @Validator.IsString()
   @Validator.IsNotEmpty()

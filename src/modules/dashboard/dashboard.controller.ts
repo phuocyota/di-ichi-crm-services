@@ -1,4 +1,4 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+﻿import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOkResponse,
@@ -12,6 +12,8 @@ import { RolesGuard } from 'src/common/guard/roles.guard';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { Permission } from 'src/crm/permission.decorator';
 import { DashboardService } from './dashboard.service';
+import { CrmDashboardService } from './crm-dashboard.service';
+import { GetCrmDashboardDto } from './dto/crm-dashboard.dto';
 import { AdminDashboardResponseDto } from './dto/admin-dashboard.dto';
 import {
   GetOverviewDashboardDto,
@@ -22,7 +24,20 @@ import {
 @ApiBearerAuth('access-token')
 @Controller('dashboard')
 export class DashboardController {
-  constructor(private readonly dashboardService: DashboardService) {}
+  constructor(
+    private readonly dashboardService: DashboardService,
+    private readonly crmDashboardService: CrmDashboardService,
+  ) {}
+
+  @Get('crm')
+  @Permission('student.read')
+  @ApiOperation({ summary: 'Dashboard CRM theo Sale phụ trách ứng viên' })
+  getCrmDashboard(
+    @Query() query: GetCrmDashboardDto,
+    @User() user: JwtPayload,
+  ) {
+    return this.crmDashboardService.getDashboard(query, user);
+  }
 
   @Get('overview')
   @Permission('student.read')

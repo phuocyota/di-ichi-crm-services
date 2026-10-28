@@ -17,6 +17,7 @@ import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { UserType } from 'src/common/enum/user-type.enum';
 import { StudentGuardianEntity } from 'src/modules/student-guardian/student-guardian.entity';
 import { StudentEntity } from 'src/modules/student/student.entity';
+import { resolveStudentSale } from '../student/student-sale.helper';
 import { StudentStatus } from 'src/common/enum/student-status.enum';
 import { UserAccountEntity } from 'src/modules/user-account/user-account.entity';
 import {
@@ -71,8 +72,8 @@ export class PotentialCandidateService {
       });
 
     if (user.userType !== UserType.ADMIN) {
-      queryBuilder.andWhere('student.createdBy = :createdBy', {
-        createdBy: user.userId,
+      queryBuilder.andWhere('student.assignedSaleUserId = :saleUserId', {
+        saleUserId: user.userId,
       });
     }
 
@@ -120,8 +121,8 @@ export class PotentialCandidateService {
       .andWhere('candidate.deletedAt IS NULL');
 
     if (user.userType !== UserType.ADMIN) {
-      qb.andWhere('candidate.createdBy = :createdBy', {
-        createdBy: user.userId,
+      qb.andWhere('candidate.assignedSaleUserId = :saleUserId', {
+        saleUserId: user.userId,
       });
     }
     const keyword = query.q?.trim();
@@ -185,8 +186,8 @@ export class PotentialCandidateService {
       .andWhere('candidate.deletedAt IS NULL');
 
     if (user.userType !== UserType.ADMIN) {
-      queryBuilder.andWhere('candidate.createdBy = :createdBy', {
-        createdBy: user.userId,
+      queryBuilder.andWhere('candidate.assignedSaleUserId = :saleUserId', {
+        saleUserId: user.userId,
       });
     }
 
@@ -226,6 +227,13 @@ export class PotentialCandidateService {
               className: this.optional(dto.className),
               address: this.optional(dto.address),
               status: StudentStatus.TRIAL,
+              assignedSaleUserId: await resolveStudentSale(
+                manager,
+                user,
+                branchId,
+                dto.assignedSaleUserId,
+                true,
+              ),
               note: this.optional(dto.note),
               createdBy: user.userId,
             }),
@@ -271,7 +279,24 @@ export class PotentialCandidateService {
         where: { id, status: StudentStatus.TRIAL, deletedAt: IsNull() },
       });
       if (!student) this.throwCandidateNotFound();
+      if (
+        user.userType !== UserType.ADMIN &&
+        student.assignedSaleUserId !== user.userId
+      ) {
+        throw new ForbiddenException(
+          'Ứng viên không thuộc Sale đang đăng nhập.',
+        );
+      }
 
+      if (dto.assignedSaleUserId !== undefined) {
+        student.assignedSaleUserId = await resolveStudentSale(
+          manager,
+          user,
+          student.branchId,
+          dto.assignedSaleUserId,
+          false,
+        );
+      }
       if (dto.name !== undefined) student.name = dto.name.trim();
       if (dto.gender !== undefined) student.gender = dto.gender;
       if (dto.birthDate !== undefined || dto.birthYear !== undefined) {
@@ -335,6 +360,14 @@ export class PotentialCandidateService {
         where: { id, status: StudentStatus.TRIAL, deletedAt: IsNull() },
       });
       if (!student) this.throwCandidateNotFound();
+      if (
+        user.userType !== UserType.ADMIN &&
+        student.assignedSaleUserId !== user.userId
+      ) {
+        throw new ForbiddenException(
+          'Ứng viên không thuộc Sale đang đăng nhập.',
+        );
+      }
 
       student.deletedAt = new Date();
       student.updatedBy = user.userId;

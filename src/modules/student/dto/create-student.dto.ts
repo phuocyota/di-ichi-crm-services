@@ -3,6 +3,15 @@ import { ApiProperty, PartialType } from '@nestjs/swagger';
 import { StudentStatus } from 'src/common/enum/student-status.enum';
 
 export class CreateStudentDto {
+  @ApiProperty({
+    description: 'User ID của Sale phụ trách; admin có thể để trống',
+    required: false,
+    nullable: true,
+  })
+  @Validator.IsOptional()
+  @Validator.IsUUID()
+  assignedSaleUserId?: string | null;
+
   @ApiProperty({ description: 'Trường code', required: true })
   @Validator.IsString()
   @Validator.IsNotEmpty()
