@@ -179,6 +179,36 @@ export class PortalService {
         })
       : [];
     const profile = ctx.student ? ctx.user.student! : ctx.user.staff!;
+    const attendance =
+      schedules.length && studentIds.length
+        ? await this.repo(AttendanceRecordEntity).findBy({
+            scheduleId: In(schedules.map((s) => s.id)),
+            studentId: In(studentIds),
+          })
+        : [];
+    for (const presence of attendance) {
+      if (
+        !records.some(
+          (r) =>
+            r.kind === 'attendance' &&
+            r.parentId === presence.scheduleId &&
+            r.ownerId === presence.studentId,
+        )
+      ) {
+        records.push(
+          this.repo(PortalRecordEntity).create({
+            id: presence.id,
+            classId: schedules.find((s) => s.id === presence.scheduleId)!
+              .classId,
+            kind: 'attendance',
+            parentId: presence.scheduleId,
+            ownerId: presence.studentId,
+            content: { status: 'present' },
+            createdAt: presence.createdAt,
+          }),
+        );
+      }
+    }
     const visible = records.filter(
       (r) =>
         !ctx.student ||

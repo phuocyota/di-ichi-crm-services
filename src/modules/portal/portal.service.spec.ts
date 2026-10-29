@@ -167,11 +167,11 @@ describe('Portal integration: scoped and durable teacher/student workflow', () =
   });
 
   it('requires JWT over HTTP, validates DTOs and rejects client-injected grading fields', async () => {
-    await request(app.getHttpServer<Server>())
+    await request(app.getHttpServer() as Server)
       .get('/portal/snapshot')
       .expect(401);
     const token = jwt.sign(student, process.env.JWT_SECRET!);
-    await request(app.getHttpServer<Server>())
+    await request(app.getHttpServer() as Server)
       .get('/portal/snapshot')
       .set('Authorization', `Bearer ${token}`)
       .expect(200)
@@ -181,12 +181,12 @@ describe('Portal integration: scoped and durable teacher/student workflow', () =
             .name,
         ).toBe('Student 0');
       });
-    await request(app.getHttpServer<Server>())
+    await request(app.getHttpServer() as Server)
       .post(`/portal/homework/${randomUUID()}/submissions`)
       .set('Authorization', `Bearer ${token}`)
       .send({ fileIds: [], note: 'A', score: 100 })
       .expect(400);
-    await request(app.getHttpServer<Server>())
+    await request(app.getHttpServer() as Server)
       .patch('/portal/lessons/not-a-uuid/progress')
       .set('Authorization', `Bearer ${token}`)
       .send({ percent: 100 })
@@ -194,13 +194,13 @@ describe('Portal integration: scoped and durable teacher/student workflow', () =
   });
   it('uploads and downloads actual bytes with authorization and shares only attached submission files', async () => {
     const token = jwt.sign(student, process.env.JWT_SECRET!);
-    const uploaded = await request(app.getHttpServer<Server>())
+    const uploaded = await request(app.getHttpServer() as Server)
       .post('/portal/files')
       .set('Authorization', `Bearer ${token}`)
       .attach('file', Buffer.from('actual homework bytes'), 'answer.txt')
       .expect(201);
     const fileId = (uploaded.body as { data: { id: string } }).data.id;
-    const downloaded = await request(app.getHttpServer<Server>())
+    const downloaded = await request(app.getHttpServer() as Server)
       .get(`/portal/files/${fileId}`)
       .set('Authorization', `Bearer ${token}`)
       .expect(200);
