@@ -8,6 +8,9 @@ import {
 import { Public } from 'src/common/decorator/public.decorator';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
+import { ChangeStudentPasswordDto } from './dto/change-student-password.dto';
+import { User } from 'src/common/decorator/user.decorator';
+import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import {
   LoginResponseDto,
   StaffLoginResponseDto,
@@ -18,6 +21,13 @@ import {
 @Controller('auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
+
+  @Post('student/change-password')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Học sinh đổi mật khẩu bằng mật khẩu hiện tại' })
+  changeStudentPassword(@User() user: JwtPayload, @Body() dto: ChangeStudentPasswordDto) {
+    return this.authService.changeStudentPassword(user, dto);
+  }
 
   @Public()
   @Post('login')
