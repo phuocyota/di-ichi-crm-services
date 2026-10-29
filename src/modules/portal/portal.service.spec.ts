@@ -151,7 +151,7 @@ describe('Portal integration: scoped and durable teacher/student workflow', () =
         forbidNonWhitelisted: true,
       }),
     );
-    app.useGlobalGuards(new AuthGuard(new Reflector()));
+    app.useGlobalGuards(new AuthGuard(new Reflector(), db));
     app.useGlobalInterceptors(new SuccessResponseInterceptor());
     await app.init();
   });

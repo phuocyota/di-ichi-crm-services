@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Injectable,
   InternalServerErrorException,
@@ -51,12 +52,12 @@ export class AuthService {
     )
       throw new ForbiddenException('Tài khoản học sinh không hoạt động');
     if (!(await compare(dto.currentPassword, user.passwordHash)))
-      throw new UnauthorizedException('Mật khẩu hiện tại không đúng');
+      throw new BadRequestException('Mật khẩu hiện tại không đúng');
     if (dto.currentPassword === dto.newPassword)
       throw new ForbiddenException('Mật khẩu mới phải khác mật khẩu hiện tại');
     const result = await this.userRepo.update(
       { id: user.id, passwordHash: user.passwordHash },
-      { passwordHash: await hash(dto.newPassword, 12), updatedBy: user.id },
+      { passwordHash: await hash(dto.newPassword, 12), tokenVersion: () => '"token_version" + 1', updatedBy: user.id },
     );
     if (!result.affected)
       throw new UnauthorizedException('Mật khẩu đã thay đổi; vui lòng thử lại');
@@ -87,7 +88,7 @@ export class AuthService {
       relations: { role: true },
     });
     const roles = userRoles.map(({ role }) => role.code);
-    if (user.student && user.student.status !== StudentStatus.ACTIVE) {
+    if (user.student && (user.student.deletedAt || user.student.status !== StudentStatus.ACTIVE)) {
       throw new ForbiddenException('Học sinh chưa được kích hoạt');
     }
     const userType = this.resolveUserType(
@@ -95,7 +96,7 @@ export class AuthService {
       user.staff?.type,
       Boolean(user.student),
     );
-    return this.createLoginResponse(user.id, userType, user.staff?.branchId);
+    return this.createLoginResponse(user.id, userType, user.staff?.branchId, user.tokenVersion);
   }
 
   async studentLogin(dto: LoginDto) {
@@ -118,12 +119,12 @@ export class AuthService {
     if (!user.student) {
       throw new ForbiddenException('Tài khoản không phải tài khoản học sinh');
     }
-    if (user.student.status !== StudentStatus.ACTIVE) {
+    if (user.student.deletedAt || user.student.status !== StudentStatus.ACTIVE) {
       throw new ForbiddenException('Học sinh chưa được kích hoạt');
     }
 
     return {
-      ...(await this.createLoginResponse(user.id, UserType.STUDENT, null)),
+      ...(await this.createLoginResponse(user.id, UserType.STUDENT, null, user.tokenVersion)),
       fullName: user.student.name,
     };
   }
@@ -169,6 +170,7 @@ export class AuthService {
       user.id,
       userType,
       staff.branchId,
+      user.tokenVersion,
     );
 
     return {
@@ -182,6 +184,7 @@ export class AuthService {
     userId: string,
     userType: UserType,
     branchId: string | null = null,
+    tokenVersion = 0,
   ) {
     const secret = process.env.JWT_SECRET;
     if (!secret) {
@@ -195,6 +198,7 @@ export class AuthService {
       userType,
       branchId: branchId ?? undefined,
       deviceId,
+      tokenVersion,
     };
     const accessToken = jwt.sign(payload, secret, {
       expiresIn: accessTokenExpiresIn as jwt.SignOptions['expiresIn'],

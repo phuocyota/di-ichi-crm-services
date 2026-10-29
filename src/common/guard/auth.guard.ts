@@ -10,14 +10,17 @@ import { IS_PUBLIC_KEY } from '../decorator/public.decorator';
 import { JwtPayload } from '../interface/jwt-payload.interface';
 import { ERROR_MESSAGES } from '../constant/error-messages.constant';
 import { Request } from 'express';
+import { DataSource } from 'typeorm';
+import { UserAccountEntity } from 'src/modules/user-account/user-account.entity';
+import { UserStatus } from 'src/modules/user-account/user-account.enum';
 
 type AuthenticatedRequest = Request & { user?: JwtPayload };
 
 @Injectable()
 export class AuthGuard implements CanActivate {
-  constructor(private reflector: Reflector) {}
+  constructor(private reflector: Reflector, private readonly dataSource: DataSource) {}
 
-  canActivate(context: ExecutionContext): boolean {
+  async canActivate(context: ExecutionContext): Promise<boolean> {
     // Check if route is marked as public
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
       context.getHandler(),
@@ -40,12 +43,18 @@ export class AuthGuard implements CanActivate {
     const token = authHeader.replace('Bearer ', '');
 
     try {
-      const secret = process.env.JWT_SECRET || 'secretKey';
+      const secret = process.env.JWT_SECRET;
+      if (!secret) throw new UnauthorizedException();
       const decoded = jwt.verify(token, secret) as JwtPayload;
 
       // Validate required fields
       if (!decoded.userId || !decoded.userType) {
         throw new UnauthorizedException(ERROR_MESSAGES.INVALID_TOKEN_STRUCTURE);
+      }
+      const account = await this.dataSource.getRepository(UserAccountEntity).findOneBy({ id: decoded.userId });
+      const version = decoded.tokenVersion ?? 0;
+      if (!account || account.status !== UserStatus.ACTIVE || account.lockedAt || !Number.isInteger(version) || version < 0 || version !== account.tokenVersion) {
+        throw new UnauthorizedException('Phiên đăng nhập đã hết hiệu lực');
       }
       // Attach user to request
       request.user = decoded;

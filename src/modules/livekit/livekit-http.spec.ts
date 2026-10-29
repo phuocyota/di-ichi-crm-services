@@ -21,6 +21,7 @@ import { LiveClassroomController } from '../live-classroom/live-classroom.contro
 import { LiveClassroomService } from '../live-classroom/live-classroom.service';
 import { LiveClassroomGateway } from '../live-classroom/live-classroom.gateway';
 import { UserAccountEntity } from '../user-account/user-account.entity';
+import { DataSource } from 'typeorm';
 import { LiveKitModule } from './livekit.module';
 import { LiveKitWebhookService } from './livekit-webhook.service';
 import { LiveKitSessionEntity } from './livekit-session.entity';
@@ -64,6 +65,7 @@ describe('LiveKit HTTP contract', () => {
       imports: [LiveKitModule],
       controllers: [JsonController, LiveClassroomController],
       providers: [
+        { provide: DataSource, useValue: { getRepository: () => ({ findOneBy: async () => ({ status: 'ACTIVE', tokenVersion: 0 }) }) } },
         { provide: APP_GUARD, useClass: AuthGuard },
         { provide: LiveClassroomService, useValue: { kickParticipant } },
         { provide: LiveClassroomGateway, useValue: {} },

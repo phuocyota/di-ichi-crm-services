@@ -23,7 +23,7 @@ export class CrmService {
 
   async create(resourceName: string, body: Payload, user: JwtPayload) {
     const definition = this.getDefinition(resourceName);
-    if (definition.name === 'student')
+    if (['student', 'userAccount'].includes(definition.name))
       body = { ...body, email: this.studentEmail(body.email) };
     const data = await this.preparePayload(definition, body, false);
     const studentPasswordHash =
@@ -42,7 +42,7 @@ export class CrmService {
       await this.ensureForeignKeys(manager, definition, data);
       this.validateBusinessRules(definition, data);
       await this.ensureScheduleAvailable(manager, definition, data);
-      if (definition.name === 'student')
+      if (['student', 'userAccount'].includes(definition.name))
         await this.assertAccountEmailAvailable(manager, String(data.email));
       const repo = this.getRepository(manager, definition.name);
       const record = repo.create({ ...data, createdBy: user.userId });
@@ -161,17 +161,25 @@ export class CrmService {
     user: JwtPayload,
   ) {
     const definition = this.getDefinition(resourceName);
-    if (definition.name === 'student' && body.email !== undefined)
+    if (['student', 'userAccount'].includes(definition.name) && body.email !== undefined)
       body = { ...body, email: this.studentEmail(body.email) };
     const data = await this.preparePayload(definition, body, true);
 
     return this.execute(async (manager) => {
       const repo = this.getRepository(manager, definition.name);
-      const record = await repo.findOne({ where: { id } });
+      const record = await repo.findOne({ where: { id }, ...(definition.name === 'userAccount' ? { lock: { mode: 'pessimistic_write' as const } } : {}) });
       if (!record) {
         throw new NotFoundException(`${definition.label} không tồn tại`);
       }
       const previous = { ...record };
+      if (definition.name === 'userAccount') {
+        if (data.email !== undefined) {
+          const email = this.studentEmail(data.email);
+          await this.assertAccountEmailAvailable(manager, email, id);
+          if (record.studentId) await manager.getRepository(CRM_ENTITY_MAP.student).update(String(record.studentId), { email, updatedBy: user.userId });
+        }
+        if (data.passwordHash !== undefined) record.tokenVersion = Number(record.tokenVersion ?? 0) + 1;
+      }
       if (definition.name === 'student') {
         if (record.deletedAt)
           throw new NotFoundException('Học viên không tồn tại');

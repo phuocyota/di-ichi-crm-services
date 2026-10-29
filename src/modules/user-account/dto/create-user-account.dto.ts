@@ -1,6 +1,7 @@
 import * as Validator from 'class-validator';
 import { ApiProperty, PartialType } from '@nestjs/swagger';
 import { UserStatus } from '../user-account.enum';
+import { Transform } from 'class-transformer';
 
 export class CreateUserAccountDto {
   @ApiProperty({ description: 'Trường staffId', required: false })
@@ -17,7 +18,8 @@ export class CreateUserAccountDto {
   studentId?: string;
 
   @ApiProperty({ description: 'Trường email', required: true })
-  @Validator.IsString()
+  @Transform(({ value }: { value: unknown }) => typeof value === 'string' ? value.trim().toLowerCase() : value)
+  @Validator.IsEmail()
   @Validator.IsNotEmpty()
   email!: string;
 

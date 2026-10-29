@@ -5,6 +5,7 @@ export interface JwtPayload {
   userType: UserType;
   branchId?: string;
   deviceId?: string;
+  tokenVersion?: number;
   iat?: number;
   exp?: number;
 }
