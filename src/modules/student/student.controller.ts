@@ -62,7 +62,11 @@ export class StudentController {
 
   @Post()
   @Permission('student.create')
-  @ApiOperation({ summary: 'Tạo Học viên' })
+  @ApiOperation({
+    summary: 'Tạo Học viên',
+    description:
+      'Bắt buộc nhập email để tạo đồng thời học viên và tài khoản đăng nhập có role học sinh. Mật khẩu ban đầu là 123456.',
+  })
   @ApiCreatedResponse({ type: StudentResponseDto })
   create(@Body() dto: CreateStudentDto, @User() user: JwtPayload) {
     return this.studentService.create(dto, user);

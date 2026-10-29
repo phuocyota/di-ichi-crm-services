@@ -1,0 +1,42 @@
+# Tạo tài khoản học sinh cùng học viên
+
+## Tạo học viên
+
+`POST /student` bắt buộc `email` đúng định dạng. Email được trim và chuyển thành chữ thường.
+Nếu email đã thuộc một tài khoản khác (kể cả khác chữ hoa/thường), API trả `409`.
+
+Trong một transaction backend thực hiện:
+
+1. Tạo student và giữ nguyên logic Sale phụ trách.
+2. Tạo user liên kết `studentId`, trạng thái `ACTIVE`, email trùng email học viên.
+3. Hash mật khẩu ban đầu `123456` bằng bcrypt, không lưu plaintext.
+4. Gắn user_role với role code `student`, tên `Học sinh`.
+
+Lỗi ở bất kỳ bước nào làm rollback cả transaction. API không tự tạo user cho học viên đã tồn tại.
+Response student giữ contract hiện tại; không trả hash/mật khẩu.
+Khi sửa email học viên, email của user liên kết được cập nhật trong cùng transaction.
+UserType JWT sau đăng nhập bằng `/auth/student/login` là `STUDENT`.
+Luồng login vẫn yêu cầu student ở trạng thái `active` như trước.
+
+Form CRM đã yêu cầu Email đăng nhập và thông báo mật khẩu ban đầu.
+Import Excel cần thêm cột `Email` hoặc `Email học viên`; thiếu/sai email sẽ báo lỗi cho dòng đó.
+Import vẫn giữ cơ chế lưu riêng guardian/enrollment/finance hiện có; chỉ student + user + role là một giao dịch nguyên tử.
+
+## Student đổi mật khẩu
+
+Student LMS có mục `Đổi mật khẩu` trên Header, route `/profile`.
+
+`POST /auth/student/change-password` cần Bearer JWT của học sinh:
+
+```json
+{ "currentPassword": "<mật khẩu hiện tại>", "newPassword": "<mật khẩu mới>" }
+```
+
+Mật khẩu mới ít nhất 8 ký tự, tối đa 72 byte để phù hợp bcrypt. Backend kiểm tra tài khoản hoạt động,
+mật khẩu cũ và loại người dùng. Chỉ thay hash khi giá trị hash hiện tại chưa bị thay đổi đồng thời.
+Response: `{ "success": true, "message": "Thành công", "data": { "changed": true } }`.
+Frontend xác nhận mật khẩu mới trước khi gửi và chỉ báo thành công khi API thành công.
+Các trường password được che trong log request/response.
+
+Không đổi schema database và không tạo/bổ sung tài khoản cho dữ liệu live trong lần sửa source này.
+Cần triển khai backend trước CRM và Student LMS. Teacher/LiveKit không đổi.

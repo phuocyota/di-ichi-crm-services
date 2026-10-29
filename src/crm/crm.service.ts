@@ -61,13 +61,11 @@ export class CrmService {
         const roles = manager.getRepository(CRM_ENTITY_MAP.role);
         await roles.upsert({ code: 'student', name: 'Học sinh' }, ['code']);
         const role = await roles.findOneByOrFail({ code: 'student' });
-        await manager
-          .getRepository(CRM_ENTITY_MAP.userRole)
-          .save({
-            userId: account.id,
-            roleId: role.id,
-            createdBy: user.userId,
-          });
+        await manager.getRepository(CRM_ENTITY_MAP.userRole).save({
+          userId: account.id,
+          roleId: role.id,
+          createdBy: user.userId,
+        });
       }
       await this.recalculateFromResource(manager, definition.name, saved);
       return this.toResponse(definition, saved);
@@ -178,19 +176,16 @@ export class CrmService {
         if (record.deletedAt)
           throw new NotFoundException('Học viên không tồn tại');
         if (data.email !== undefined) {
+          const email = this.studentEmail(data.email);
           const account = await manager
             .getRepository(CRM_ENTITY_MAP.userAccount)
             .findOneBy({ studentId: id });
-          await this.assertAccountEmailAvailable(
-            manager,
-            String(data.email),
-            account?.id,
-          );
+          await this.assertAccountEmailAvailable(manager, email, account?.id);
           if (account)
             await manager
               .getRepository(CRM_ENTITY_MAP.userAccount)
               .update(account.id, {
-                email: String(data.email),
+                email,
                 updatedBy: user.userId,
               });
         }

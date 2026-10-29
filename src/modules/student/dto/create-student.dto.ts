@@ -51,7 +51,11 @@ export class CreateStudentDto {
   @Validator.IsString()
   phone?: string;
 
-  @ApiProperty({ description: 'Email đăng nhập của học viên', required: true })
+  @ApiProperty({
+    description:
+      'Bắt buộc nhập email để tạo tài khoản đăng nhập cho học viên. Email này được dùng làm tên đăng nhập.',
+    required: true,
+  })
   @Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? value.trim().toLowerCase() : value,
   )
