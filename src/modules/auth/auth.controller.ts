@@ -25,7 +25,10 @@ export class AuthController {
   @Post('student/change-password')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Học sinh đổi mật khẩu bằng mật khẩu hiện tại' })
-  changeStudentPassword(@User() user: JwtPayload, @Body() dto: ChangeStudentPasswordDto) {
+  changeStudentPassword(
+    @User() user: JwtPayload,
+    @Body() dto: ChangeStudentPasswordDto,
+  ) {
     return this.authService.changeStudentPassword(user, dto);
   }
 

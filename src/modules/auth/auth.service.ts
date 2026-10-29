@@ -29,15 +29,37 @@ export class AuthService {
     private readonly userRoleRepo: Repository<UserRoleEntity>,
   ) {}
 
-  async changeStudentPassword(payload: JwtPayload, dto: ChangeStudentPasswordDto) {
-    if (payload.userType !== UserType.STUDENT) throw new ForbiddenException('Chức năng dành cho học sinh');
-    const user = await this.userRepo.createQueryBuilder('user').addSelect('user.passwordHash')
-      .leftJoinAndSelect('user.student', 'student').where('user.id = :id', { id: payload.userId }).getOne();
-    if (!user || user.status !== UserStatus.ACTIVE || user.lockedAt || !user.student || user.student.deletedAt || user.student.status !== StudentStatus.ACTIVE) throw new ForbiddenException('Tài khoản học sinh không hoạt động');
-    if (!await compare(dto.currentPassword, user.passwordHash)) throw new UnauthorizedException('Mật khẩu hiện tại không đúng');
-    if (dto.currentPassword === dto.newPassword) throw new ForbiddenException('Mật khẩu mới phải khác mật khẩu hiện tại');
-    const result = await this.userRepo.update({ id: user.id, passwordHash: user.passwordHash }, { passwordHash: await hash(dto.newPassword, 12), updatedBy: user.id });
-    if (!result.affected) throw new UnauthorizedException('Mật khẩu đã thay đổi; vui lòng thử lại');
+  async changeStudentPassword(
+    payload: JwtPayload,
+    dto: ChangeStudentPasswordDto,
+  ) {
+    if (payload.userType !== UserType.STUDENT)
+      throw new ForbiddenException('Chức năng dành cho học sinh');
+    const user = await this.userRepo
+      .createQueryBuilder('user')
+      .addSelect('user.passwordHash')
+      .leftJoinAndSelect('user.student', 'student')
+      .where('user.id = :id', { id: payload.userId })
+      .getOne();
+    if (
+      !user ||
+      user.status !== UserStatus.ACTIVE ||
+      user.lockedAt ||
+      !user.student ||
+      user.student.deletedAt ||
+      user.student.status !== StudentStatus.ACTIVE
+    )
+      throw new ForbiddenException('Tài khoản học sinh không hoạt động');
+    if (!(await compare(dto.currentPassword, user.passwordHash)))
+      throw new UnauthorizedException('Mật khẩu hiện tại không đúng');
+    if (dto.currentPassword === dto.newPassword)
+      throw new ForbiddenException('Mật khẩu mới phải khác mật khẩu hiện tại');
+    const result = await this.userRepo.update(
+      { id: user.id, passwordHash: user.passwordHash },
+      { passwordHash: await hash(dto.newPassword, 12), updatedBy: user.id },
+    );
+    if (!result.affected)
+      throw new UnauthorizedException('Mật khẩu đã thay đổi; vui lòng thử lại');
     return { changed: true };
   }
 

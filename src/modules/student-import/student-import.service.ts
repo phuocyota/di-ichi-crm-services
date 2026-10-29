@@ -116,7 +116,15 @@ export class StudentImportService {
       studentName: raw.studentName ?? undefined,
     };
     if (!raw.email || !isEmail(raw.email.trim())) {
-      return { kind: 'skipped', payload: { ...baseSkip, reason: 'error', message: 'Bắt buộc nhập email học viên hợp lệ để tạo tài khoản đăng nhập' } };
+      return {
+        kind: 'skipped',
+        payload: {
+          ...baseSkip,
+          reason: 'error',
+          message:
+            'Bắt buộc nhập email học viên hợp lệ để tạo tài khoản đăng nhập',
+        },
+      };
     }
 
     // 1. Validate tối thiểu
@@ -351,7 +359,10 @@ export class StudentImportService {
       .createQueryBuilder('c')
       .select(['c.id', 'c.code', 'c.startDate', 'c.courseId'])
       .getMany();
-    const byCode = new Map<string, { id: string; startDate: string; courseId: string }>();
+    const byCode = new Map<
+      string,
+      { id: string; startDate: string; courseId: string }
+    >();
     for (const c of list) {
       byCode.set(c.code, {
         id: c.id,

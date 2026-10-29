@@ -55,8 +55,8 @@ const HEADER_MAP: Record<string, keyof RawStudentRow> = {
   'ngay ket thuc': 'endedAt',
   'khóa học': 'courseLevel',
   'khoa hoc': 'courseLevel',
-  'lớp': 'classCode',
-  'lop': 'classCode',
+  lớp: 'classCode',
+  lop: 'classCode',
   'lớp bắt đầu': 'classStartDate',
   'lop bat dau': 'classStartDate',
   'ca học': 'schedule',
@@ -217,9 +217,8 @@ export function parseExcel(buffer: Buffer): ParsedSheet[] {
 
     // Header ở row index 1 (sau row tổng ở row 0)
     const headerRow = rows[1] ?? [];
-    const headerKeys: (keyof RawStudentRow | null)[] = headerRow.map(
-      resolveHeader,
-    );
+    const headerKeys: (keyof RawStudentRow | null)[] =
+      headerRow.map(resolveHeader);
 
     const dataRows: RawStudentRow[] = [];
     for (let i = 2; i < rows.length; i++) {

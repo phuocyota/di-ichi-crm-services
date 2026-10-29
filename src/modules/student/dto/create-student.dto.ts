@@ -52,7 +52,9 @@ export class CreateStudentDto {
   phone?: string;
 
   @ApiProperty({ description: 'Email đăng nhập của học viên', required: true })
-  @Transform(({ value }: { value: unknown }) => typeof value === 'string' ? value.trim().toLowerCase() : value)
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim().toLowerCase() : value,
+  )
   @Validator.IsEmail()
   @Validator.IsNotEmpty()
   email!: string;
