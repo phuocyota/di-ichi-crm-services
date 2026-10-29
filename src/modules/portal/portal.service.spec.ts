@@ -1,0 +1,439 @@
+import type { Server } from 'http';
+import { randomUUID } from 'crypto';
+import { mkdtemp, rm } from 'fs/promises';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { ValidationPipe } from '@nestjs/common';
+import type { INestApplication } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
+import * as jwt from 'jsonwebtoken';
+import { AuthGuard } from 'src/common/guard/auth.guard';
+import { SuccessResponseInterceptor } from 'src/common/interceptors/success-response.interceptor';
+import { PortalController } from './portal.controller';
+import { DataType, newDb } from 'pg-mem';
+import { DataSource } from 'typeorm';
+import { CRM_ENTITIES, CRM_ENTITY_MAP as E } from '../entities';
+import { PortalService } from './portal.service';
+import { PortalRecordEntity } from './portal-record.entity';
+import { UserType } from 'src/common/enum/user-type.enum';
+import { UserStatus } from '../user-account/user-account.enum';
+import { StudentStatus } from 'src/common/enum/student-status.enum';
+import { ScheduleStatus } from '../schedule/schedule.enum';
+import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+
+describe('Portal integration: scoped and durable teacher/student workflow', () => {
+  let app: INestApplication, uploadDir: string;
+  const previousUploadDir = process.env.PORTAL_UPLOAD_DIR;
+  const previousSecret = process.env.JWT_SECRET;
+  let db: DataSource,
+    service: PortalService,
+    teacher: JwtPayload,
+    student: JwtPayload,
+    outsider: JwtPayload;
+  let classId: string, studentId: string, scheduleId: string;
+  beforeAll(async () => {
+    const memory = newDb({ autoCreateForeignKeyIndices: true });
+    memory.public.registerFunction({
+      name: 'current_database',
+      implementation: () => 'portal_test',
+    });
+    memory.public.registerFunction({
+      name: 'version',
+      implementation: () => 'PostgreSQL 16',
+    });
+    memory.public.registerFunction({
+      name: 'uuid_generate_v4',
+      returns: DataType.uuid,
+      impure: true,
+      implementation: randomUUID,
+    });
+    memory.public.registerFunction({
+      name: 'quote_ident',
+      args: [DataType.text],
+      returns: DataType.text,
+      implementation: (v: string) => v,
+    });
+    memory.public.registerFunction({
+      name: 'obj_description',
+      args: [DataType.regclass, DataType.text],
+      returns: DataType.text,
+      implementation: () => null,
+    });
+    db = memory.adapters.createTypeormDataSource({
+      type: 'postgres',
+      entities: CRM_ENTITIES,
+      synchronize: true,
+    }) as DataSource;
+    await db.initialize();
+    service = new PortalService(db);
+    const branch = await db
+      .getRepository(E.branch)
+      .save({ code: 'PORTAL', name: 'Portal', status: 'active' });
+    const staff = await db.getRepository(E.staff).save({
+      code: 'T1',
+      name: 'Teacher',
+      branchId: branch.id,
+      type: 'TEACHER',
+      status: 'active',
+    });
+    const account = await db.getRepository(E.userAccount).save({
+      staffId: staff.id,
+      email: 'teacher@test.local',
+      passwordHash: 'not-a-real-login',
+      status: UserStatus.ACTIVE,
+    });
+    teacher = { userId: account.id, userType: UserType.TEACHER };
+    const course = await db
+      .getRepository(E.course)
+      .save({ code: 'C1', name: 'Course', status: 'active' });
+    const cls = await db.getRepository(E.class).save({
+      code: 'CLS1',
+      name: 'Class',
+      courseId: course.id,
+      maxSize: 30,
+      startDate: '2026-01-01',
+      endDate: '2027-01-01',
+      status: 'active',
+    });
+    classId = cls.id;
+    await db
+      .getRepository(E.classStaff)
+      .save({ classId, staffId: staff.id, role: 'teacher' });
+    for (let i = 0; i < 2; i++) {
+      const pupil = await db.getRepository(E.student).save({
+        code: `S${i}`,
+        name: `Student ${i}`,
+        branchId: branch.id,
+        status: StudentStatus.ACTIVE,
+      });
+      const user = await db.getRepository(E.userAccount).save({
+        studentId: pupil.id,
+        email: `student${i}@test.local`,
+        passwordHash: 'not-a-real-login',
+        status: UserStatus.ACTIVE,
+      });
+      const jwt = { userId: user.id, userType: UserType.STUDENT };
+      if (i === 0) {
+        studentId = pupil.id;
+        student = jwt;
+        await db.getRepository(E.enrollment).save({
+          classId,
+          studentId,
+          enrolledAt: '2026-01-01',
+          status: 'active',
+          isCurrent: true,
+        });
+      } else outsider = jwt;
+    }
+    const schedule = await db.getRepository(E.schedule).save({
+      classId,
+      teacherId: staff.id,
+      branchId: branch.id,
+      startAt: new Date(),
+      endAt: new Date(Date.now() + 3600000),
+      status: ScheduleStatus.ACTIVE,
+    });
+    scheduleId = schedule.id;
+    uploadDir = await mkdtemp(join(tmpdir(), 'di-ichi-portal-test-'));
+    process.env.PORTAL_UPLOAD_DIR = uploadDir;
+    process.env.JWT_SECRET = 'portal-tests-only';
+    const module = await Test.createTestingModule({
+      controllers: [PortalController],
+      providers: [PortalService, { provide: DataSource, useValue: db }],
+    }).compile();
+    app = module.createNestApplication();
+    app.useGlobalPipes(
+      new ValidationPipe({
+        transform: true,
+        whitelist: true,
+        forbidNonWhitelisted: true,
+      }),
+    );
+    app.useGlobalGuards(new AuthGuard(new Reflector()));
+    app.useGlobalInterceptors(new SuccessResponseInterceptor());
+    await app.init();
+  });
+  afterAll(async () => {
+    await app?.close();
+    if (uploadDir?.startsWith(join(tmpdir(), 'di-ichi-portal-test-')))
+      await rm(uploadDir, { recursive: true, force: true });
+    if (previousUploadDir === undefined) delete process.env.PORTAL_UPLOAD_DIR;
+    else process.env.PORTAL_UPLOAD_DIR = previousUploadDir;
+    if (previousSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = previousSecret;
+    if (db?.isInitialized) await db.destroy();
+  });
+
+  it('requires JWT over HTTP, validates DTOs and rejects client-injected grading fields', async () => {
+    await request(app.getHttpServer<Server>())
+      .get('/portal/snapshot')
+      .expect(401);
+    const token = jwt.sign(student, process.env.JWT_SECRET!);
+    await request(app.getHttpServer<Server>())
+      .get('/portal/snapshot')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(200)
+      .expect((res) => {
+        expect(
+          (res.body as { data: { profile: { name: string } } }).data.profile
+            .name,
+        ).toBe('Student 0');
+      });
+    await request(app.getHttpServer<Server>())
+      .post(`/portal/homework/${randomUUID()}/submissions`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ fileIds: [], note: 'A', score: 100 })
+      .expect(400);
+    await request(app.getHttpServer<Server>())
+      .patch('/portal/lessons/not-a-uuid/progress')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ percent: 100 })
+      .expect(400);
+  });
+  it('uploads and downloads actual bytes with authorization and shares only attached submission files', async () => {
+    const token = jwt.sign(student, process.env.JWT_SECRET!);
+    const uploaded = await request(app.getHttpServer<Server>())
+      .post('/portal/files')
+      .set('Authorization', `Bearer ${token}`)
+      .attach('file', Buffer.from('actual homework bytes'), 'answer.txt')
+      .expect(201);
+    const fileId = (uploaded.body as { data: { id: string } }).data.id;
+    const downloaded = await request(app.getHttpServer<Server>())
+      .get(`/portal/files/${fileId}`)
+      .set('Authorization', `Bearer ${token}`)
+      .expect(200);
+    expect((downloaded.body as Buffer).toString()).toBe(
+      'actual homework bytes',
+    );
+    expect(downloaded.headers['content-disposition']).toContain('answer.txt');
+    await expect(service.file(teacher, fileId)).rejects.toMatchObject({
+      status: 403,
+    });
+    const hw = await service.homework(teacher, {
+      classId,
+      title: 'File homework',
+      deadline: '2027-01-01',
+    });
+    await service.submit(student, hw.id, { note: '', fileIds: [fileId] });
+    expect((await service.file(teacher, fileId)).buffer?.toString()).toBe(
+      'actual homework bytes',
+    );
+    await expect(service.file(outsider, fileId)).rejects.toMatchObject({
+      status: 403,
+    });
+  });
+  it('stores manual scores with the real teacher identity and refuses grades above maxScore', async () => {
+    const dto = {
+      classId,
+      studentId,
+      teacherId: randomUUID(),
+      title: 'Speaking',
+      subject: 'English',
+      scoreDate: '2026-10-29',
+      score: 8,
+      maxScore: 10,
+    };
+    const saved = await service.saveScore(teacher, dto);
+    expect(saved.teacherId).toBe((await service.context(teacher)).user.staffId);
+    expect(
+      (await service.snapshot(student)).scores.some((s) => s.id === saved.id),
+    ).toBe(true);
+    await expect(service.saveScore(student, dto)).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(
+      service.saveScore(teacher, { ...dto, score: 20 }),
+    ).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('loads only enrolled/assigned classes and rejects cross-class mutations', async () => {
+    expect((await service.snapshot(student)).classes.map((c) => c.id)).toEqual([
+      classId,
+    ]);
+    expect((await service.snapshot(outsider)).classes).toEqual([]);
+    await expect(
+      service.homework(student, {
+        classId,
+        title: 'X',
+        deadline: '2027-01-01',
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(
+      service.saveRecord(outsider, {
+        classId,
+        kind: 'discussion',
+        content: { title: 'X' },
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+  });
+  it('persists submission, draft grading and returned grade without leaking draft marks', async () => {
+    const homework = await service.homework(teacher, {
+      classId,
+      title: 'Homework',
+      deadline: '2027-01-01',
+    });
+    const submission = await service.submit(student, homework.id, {
+      note: 'My answer',
+      fileIds: [],
+    });
+    await service.grade(teacher, submission.id, {
+      score: 83,
+      note: 'Draft feedback',
+      returned: false,
+    });
+    let snapshot = await service.snapshot(student);
+    expect(
+      snapshot.submissions.find((s) => s.id === submission.id)?.score,
+    ).toBeNull();
+    expect(
+      snapshot.records.some((r) =>
+        JSON.stringify(r.content).includes('Draft feedback'),
+      ),
+    ).toBe(false);
+    await service.grade(teacher, submission.id, {
+      score: 83,
+      note: 'Returned feedback',
+      returned: true,
+    });
+    snapshot = await service.snapshot(student);
+    expect(
+      Number(snapshot.submissions.find((s) => s.id === submission.id)?.score),
+    ).toBe(83);
+    expect((await service.snapshot(outsider)).submissions).toEqual([]);
+    await expect(
+      service.submit(student, homework.id, {
+        note: 'Replace graded work',
+        fileIds: [],
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+  });
+  it('keeps correct answers server-side, resumes attempts, scores once and freezes used questions', async () => {
+    const dto = {
+      classId,
+      kind: 'quiz',
+      content: {
+        title: 'Quiz',
+        duration: 10,
+        questions: [{ prompt: '2+2?', options: ['3', '4'], answer: 1 }],
+      },
+    };
+    const quiz = await service.saveRecord(teacher, dto);
+    expect(
+      (await service.snapshot(student)).records.find((r) => r.id === quiz.id)
+        ?.content.questions?.[0],
+    ).not.toHaveProperty('answer');
+    const attempt = await service.startAttempt(student, quiz.id);
+    expect((await service.startAttempt(student, quiz.id)).id).toBe(attempt.id);
+    await service.answers(student, attempt.id, [1], false);
+    const result = await service.answers(student, attempt.id, [1], true);
+    expect(result.content.score).toBe(100);
+    expect(
+      (await service.answers(student, attempt.id, [0], true)).content.score,
+    ).toBe(100);
+    await expect(
+      service.saveRecord(teacher, dto, quiz.id),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      service.answers(outsider, attempt.id, [1], true),
+    ).rejects.toMatchObject({ status: 403 });
+  });
+  it('uses server expiry and previously saved answers after timeout', async () => {
+    const quiz = await service.saveRecord(teacher, {
+      classId,
+      kind: 'exam',
+      content: {
+        title: 'Exam',
+        duration: 1,
+        questions: [{ prompt: 'A?', options: ['A', 'B'], answer: 0 }],
+      },
+    });
+    const attempt = await service.startAttempt(student, quiz.id);
+    await db.getRepository(PortalRecordEntity).update(attempt.id, {
+      content: {
+        ...attempt.content,
+        expiresAt: '2020-01-01T00:00:00Z',
+        answers: [1],
+      },
+    });
+    expect(
+      (await service.answers(student, attempt.id, [0], true)).content.score,
+    ).toBe(0);
+  });
+  it('persists attendance statuses and keeps legacy presence records consistent', async () => {
+    await service.attendance(teacher, scheduleId, {
+      studentId,
+      status: 'present',
+    });
+    expect(
+      await db
+        .getRepository(E.attendanceRecord)
+        .countBy({ scheduleId, studentId }),
+    ).toBe(1);
+    await service.attendance(teacher, scheduleId, {
+      studentId,
+      status: 'absent',
+    });
+    expect(
+      await db
+        .getRepository(E.attendanceRecord)
+        .countBy({ scheduleId, studentId }),
+    ).toBe(0);
+    expect(
+      (await service.snapshot(student)).records.find(
+        (r) => r.kind === 'attendance',
+      )?.content.status,
+    ).toBe('absent');
+  });
+  it('stores progress monotonically and hides teacher-only reports', async () => {
+    const lesson = await service.saveRecord(teacher, {
+      classId,
+      kind: 'lesson',
+      content: { title: 'Lesson', url: 'https://example.org/lesson' },
+    });
+    await service.progress(student, lesson.id, 100);
+    expect(
+      (await service.progress(student, lesson.id, 20)).content.percent,
+    ).toBe(100);
+    await service.saveRecord(teacher, {
+      classId,
+      kind: 'report',
+      parentId: scheduleId,
+      content: { title: 'Private report', body: 'Teacher notes' },
+    });
+    expect(
+      (await service.snapshot(student)).records.some(
+        (r) => r.kind === 'report',
+      ),
+    ).toBe(false);
+  });
+  it('rejects unpublished quiz access, foreign file references and unsafe resource URLs', async () => {
+    const quiz = await service.saveRecord(teacher, {
+      classId,
+      kind: 'quiz',
+      content: {
+        title: 'Draft',
+        published: false,
+        duration: 10,
+        questions: [{ prompt: 'Q', options: ['A', 'B'], answer: 0 }],
+      },
+    });
+    expect(
+      (await service.snapshot(student)).records.some((r) => r.id === quiz.id),
+    ).toBe(false);
+    await expect(service.startAttempt(student, quiz.id)).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(
+      service.ownFiles(student, [randomUUID()]),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(
+      service.saveRecord(teacher, {
+        classId,
+        kind: 'material',
+        content: { title: 'Bad', url: 'javascript:alert(1)' },
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+  });
+});

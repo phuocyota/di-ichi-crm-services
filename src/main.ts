@@ -16,6 +16,7 @@ async function bootstrap() {
       .map((origin) => origin.trim())
       .filter(Boolean) ?? [];
   app.enableCors({
+    exposedHeaders: ['Content-Disposition'],
     origin: configuredOrigins.length
       ? [...new Set([...configuredOrigins, ...studentLmsOrigins])]
       : true,

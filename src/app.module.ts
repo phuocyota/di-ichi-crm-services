@@ -17,6 +17,7 @@ import { PotentialCandidateModule } from './modules/potential-candidate/potentia
 import { ZoomTokenModule } from './modules/zoom-token/zoom-token.module';
 import { LiveClassroomModule } from './modules/live-classroom/live-classroom.module';
 import { StudentImportModule } from './modules/student-import/student-import.module';
+import { PortalModule } from './modules/portal/portal.module';
 
 @Module({
   imports: [
@@ -29,6 +30,7 @@ import { StudentImportModule } from './modules/student-import/student-import.mod
     ZoomTokenModule,
     LiveClassroomModule,
     StudentImportModule,
+    PortalModule,
     ...CRM_MODULES,
   ],
   controllers: [AppController],
