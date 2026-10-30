@@ -12,6 +12,8 @@ import * as jwt from 'jsonwebtoken';
 import { Reflector } from '@nestjs/core';
 import type { ExecutionContext } from '@nestjs/common';
 import { AuthGuard } from 'src/common/guard/auth.guard';
+import { StudentService } from '../modules/student/student.service';
+import { StudentStatus } from 'src/common/enum/student-status.enum';
 
 const requestContext = (token: string) =>
   ({
@@ -409,6 +411,137 @@ describe('CrmService integration', () => {
     await expect(
       service.update('student', student.id, { email: '' }, user),
     ).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('provisions a legacy student without email, exposes the real account status, and never resets an existing account', async () => {
+    const branch = await dataSource
+      .getRepository(CRM_ENTITY_MAP.branch)
+      .findOneByOrFail({ code: 'CN-LOGIN' });
+    const legacy = await dataSource
+      .getRepository(CRM_ENTITY_MAP.student)
+      .save({
+        code: 'HV-LEGACY',
+        branchId: branch.id,
+        name: 'Legacy student',
+        status: StudentStatus.ACTIVE,
+      });
+    const students = new StudentService(
+      dataSource.getRepository(CRM_ENTITY_MAP.student),
+      service,
+      dataSource,
+    );
+    expect(await students.findOne(legacy.id)).toMatchObject({
+      hasAccount: false,
+      accountId: null,
+      loginEmail: null,
+    });
+    const created = await students.createAccount(
+      legacy.id,
+      '  Legacy.Login@Example.com ',
+      user,
+    );
+    expect(created).toMatchObject({
+      studentId: legacy.id,
+      email: 'legacy.login@example.com',
+      userType: UserType.STUDENT,
+    });
+    const account = await dataSource
+      .getRepository(CRM_ENTITY_MAP.userAccount)
+      .createQueryBuilder('account')
+      .addSelect('account.passwordHash')
+      .where('account.id = :id', { id: created.accountId })
+      .getOneOrFail();
+    expect(account.studentId).toBe(legacy.id);
+    expect(await compare('123456', account.passwordHash)).toBe(true);
+    const role = await dataSource
+      .getRepository(CRM_ENTITY_MAP.role)
+      .findOneByOrFail({ code: 'student' });
+    expect(
+      await dataSource
+        .getRepository(CRM_ENTITY_MAP.userRole)
+        .countBy({ userId: account.id, roleId: role.id }),
+    ).toBe(1);
+    expect(await students.findOne(legacy.id)).toMatchObject({
+      email: created.email,
+      hasAccount: true,
+      accountId: account.id,
+      loginEmail: created.email,
+    });
+    expect(
+      (await students.findAll({ page: 1, size: 100 })).data.find(
+        (s) => s.id === legacy.id,
+      ),
+    ).toMatchObject({ hasAccount: true, accountId: account.id });
+    const auth = new AuthService(
+      dataSource.getRepository(CRM_ENTITY_MAP.userAccount),
+      dataSource.getRepository(CRM_ENTITY_MAP.userRole),
+    );
+    await auth.changeStudentPassword(
+      { userId: account.id, userType: UserType.STUDENT },
+      { currentPassword: '123456', newPassword: 'LegacyPassword2026!' },
+    );
+    await expect(
+      students.createAccount(legacy.id, 'replacement@example.com', user),
+    ).rejects.toMatchObject({ status: 409 });
+    const unchanged = await dataSource
+      .getRepository(CRM_ENTITY_MAP.userAccount)
+      .createQueryBuilder('account')
+      .addSelect('account.passwordHash')
+      .where('account.id = :id', { id: account.id })
+      .getOneOrFail();
+    expect(await compare('LegacyPassword2026!', unchanged.passwordHash)).toBe(
+      true,
+    );
+    expect(unchanged.email).toBe(created.email);
+    expect(
+      await dataSource
+        .getRepository(CRM_ENTITY_MAP.userAccount)
+        .countBy({ studentId: legacy.id }),
+    ).toBe(1);
+  });
+
+  it('rejects invalid, duplicate and unauthorized legacy-account requests without changing the student', async () => {
+    const branch = await dataSource
+      .getRepository(CRM_ENTITY_MAP.branch)
+      .findOneByOrFail({ code: 'CN-LOGIN' });
+    const legacy = await dataSource
+      .getRepository(CRM_ENTITY_MAP.student)
+      .save({
+        code: 'HV-LEGACY-ERROR',
+        branchId: branch.id,
+        name: 'No account',
+        status: StudentStatus.TRIAL,
+      });
+    const usersBefore = await dataSource
+      .getRepository(CRM_ENTITY_MAP.userAccount)
+      .count();
+    for (const email of ['', 'invalid'])
+      await expect(
+        service.createStudentAccount(legacy.id, email, user),
+      ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      service.createStudentAccount(legacy.id, 'LEGACY.LOGIN@EXAMPLE.COM', user),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      service.createStudentAccount(legacy.id, 'other.legacy@example.com', {
+        userId: user.userId,
+        userType: UserType.TEACHER,
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+    const unchanged = await dataSource
+      .getRepository(CRM_ENTITY_MAP.student)
+      .findOneByOrFail({ id: legacy.id });
+    expect(unchanged.email).toBeNull();
+    expect(unchanged.status).toBe(StudentStatus.TRIAL);
+    expect(
+      await dataSource.getRepository(CRM_ENTITY_MAP.userAccount).count(),
+    ).toBe(usersBefore);
+    await dataSource
+      .getRepository(CRM_ENTITY_MAP.student)
+      .update(legacy.id, { deletedAt: new Date() });
+    await expect(
+      service.createStudentAccount(legacy.id, 'other.legacy@example.com', user),
+    ).rejects.toMatchObject({ status: 404 });
   });
 
   it('tự tính lại công nợ khi thanh toán, hoàn tiền và áp ưu đãi', async () => {

@@ -5,6 +5,14 @@ import { StudentStatus } from 'src/common/enum/student-status.enum';
 
 export class StudentResponseDto extends BaseDto {
   @ApiProperty({
+    description:
+      'Có user đăng nhập liên kết hay chưa (trả ở API danh sách/chi tiết)',
+    required: false,
+  })
+  hasAccount?: boolean;
+  @ApiProperty({ required: false, nullable: true }) accountId?: string | null;
+  @ApiProperty({ required: false, nullable: true }) loginEmail?: string | null;
+  @ApiProperty({
     required: false,
     nullable: true,
     description: 'User ID của Sale phụ trách, độc lập với người tạo',

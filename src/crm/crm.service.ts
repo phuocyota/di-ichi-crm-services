@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -9,13 +10,15 @@ import { hash } from 'bcryptjs';
 import { isEmail } from 'class-validator';
 import { UserStatus } from 'src/modules/user-account/user-account.enum';
 import { Brackets, EntityManager, QueryFailedError, Repository } from 'typeorm';
-import { DataSource } from 'typeorm';
+import { DataSource, IsNull } from 'typeorm';
+import { UserType } from 'src/common/enum/user-type.enum';
 import { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { CRM_RESOURCE_MAP } from './crm.resources';
 import { CrmColumnDefinition, CrmResourceDefinition } from './crm.types';
 import { CRM_ENTITY_MAP } from 'src/modules/entities';
 
 type Payload = Record<string, unknown>;
+const STUDENT_INITIAL_PASSWORD = '123456';
 
 @Injectable()
 export class CrmService {
@@ -27,7 +30,9 @@ export class CrmService {
       body = { ...body, email: this.studentEmail(body.email) };
     const data = await this.preparePayload(definition, body, false);
     const studentPasswordHash =
-      definition.name === 'student' ? await hash('123456', 12) : null;
+      definition.name === 'student'
+        ? await hash(STUDENT_INITIAL_PASSWORD, 12)
+        : null;
 
     return this.execute(async (manager) => {
       if (definition.name === 'student') {
@@ -48,28 +53,83 @@ export class CrmService {
       const record = repo.create({ ...data, createdBy: user.userId });
       const saved = await repo.save(record);
       if (definition.name === 'student') {
-        const accounts = manager.getRepository(CRM_ENTITY_MAP.userAccount);
-        const account = await accounts.save(
-          accounts.create({
-            studentId: String(saved.id),
-            email: String(data.email),
-            passwordHash: studentPasswordHash!,
-            status: UserStatus.ACTIVE,
-            createdBy: user.userId,
-          }),
+        await this.createLinkedStudentAccount(
+          manager,
+          String(saved.id),
+          String(data.email),
+          studentPasswordHash!,
+          user.userId,
         );
-        const roles = manager.getRepository(CRM_ENTITY_MAP.role);
-        await roles.upsert({ code: 'student', name: 'Học sinh' }, ['code']);
-        const role = await roles.findOneByOrFail({ code: 'student' });
-        await manager.getRepository(CRM_ENTITY_MAP.userRole).save({
-          userId: account.id,
-          roleId: role.id,
-          createdBy: user.userId,
-        });
       }
       await this.recalculateFromResource(manager, definition.name, saved);
       return this.toResponse(definition, saved);
     });
+  }
+
+  async createStudentAccount(
+    studentId: string,
+    emailInput: string,
+    user: JwtPayload,
+  ) {
+    if (user.userType !== UserType.ADMIN)
+      throw new ForbiddenException('Chỉ admin được tạo tài khoản học viên');
+    const email = this.studentEmail(emailInput);
+    const passwordHash = await hash(STUDENT_INITIAL_PASSWORD, 12);
+    return this.execute(async (manager) => {
+      const students = manager.getRepository(CRM_ENTITY_MAP.student);
+      const student = await students.findOne({
+        where: { id: studentId, deletedAt: IsNull() },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!student) throw new NotFoundException('Học viên không tồn tại');
+      if (
+        await manager
+          .getRepository(CRM_ENTITY_MAP.userAccount)
+          .existsBy({ studentId })
+      )
+        throw new ConflictException('Học viên đã có tài khoản đăng nhập');
+      await this.assertAccountEmailAvailable(manager, email);
+      const account = await this.createLinkedStudentAccount(
+        manager,
+        studentId,
+        email,
+        passwordHash,
+        user.userId,
+      );
+      await students.update(studentId, { email, updatedBy: user.userId });
+      return {
+        studentId,
+        accountId: account.id,
+        email,
+        userType: UserType.STUDENT,
+      };
+    });
+  }
+
+  private async createLinkedStudentAccount(
+    manager: EntityManager,
+    studentId: string,
+    email: string,
+    passwordHash: string,
+    actorId: string,
+  ) {
+    const accounts = manager.getRepository(CRM_ENTITY_MAP.userAccount);
+    const account = await accounts.save(
+      accounts.create({
+        studentId,
+        email,
+        passwordHash,
+        status: UserStatus.ACTIVE,
+        createdBy: actorId,
+      }),
+    );
+    const roles = manager.getRepository(CRM_ENTITY_MAP.role);
+    await roles.upsert({ code: 'student', name: 'Học sinh' }, ['code']);
+    const role = await roles.findOneByOrFail({ code: 'student' });
+    await manager
+      .getRepository(CRM_ENTITY_MAP.userRole)
+      .save({ userId: account.id, roleId: role.id, createdBy: actorId });
+    return account;
   }
 
   async findAll(resourceName: string, query: Payload) {

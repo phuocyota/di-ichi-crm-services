@@ -48,6 +48,10 @@ import { StudentListResponseDto, StudentResponseDto } from './dto/student.dto';
 import { StudentSummaryResponseDto } from './dto/student-summary.dto';
 import { StudentImportService } from '../student-import/student-import.service';
 import { ImportStudentResponseDto } from '../student-import/dto/import-student.dto';
+import {
+  CreateStudentAccountDto,
+  StudentAccountResponseDto,
+} from './dto/create-student-account.dto';
 
 @ApiTags('Học viên')
 @ApiBearerAuth('access-token')
@@ -163,6 +167,24 @@ export class StudentController {
     @User() user: JwtPayload,
   ) {
     return this.studentProfile.getProfile(id, query, user);
+  }
+
+  @Post(':id/account')
+  @Permission('student.update')
+  @Roles(UserType.ADMIN)
+  @UseGuards(RolesGuard)
+  @ApiOperation({
+    summary: 'Tạo tài khoản đăng nhập cho học viên cũ chưa có user',
+    description:
+      'Nhập email để tạo user role học sinh, mật khẩu ban đầu 123456. Không đổi mật khẩu hay tạo lại nếu học viên đã có user.',
+  })
+  @ApiCreatedResponse({ type: StudentAccountResponseDto })
+  createAccount(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CreateStudentAccountDto,
+    @User() user: JwtPayload,
+  ) {
+    return this.studentService.createAccount(id, dto.email, user);
   }
 
   @Post(':id/transfer-class')

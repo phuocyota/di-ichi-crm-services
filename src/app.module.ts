@@ -18,6 +18,7 @@ import { ZoomTokenModule } from './modules/zoom-token/zoom-token.module';
 import { LiveClassroomModule } from './modules/live-classroom/live-classroom.module';
 import { StudentImportModule } from './modules/student-import/student-import.module';
 import { PortalModule } from './modules/portal/portal.module';
+import { SystemSettingsModule } from './modules/system-settings/system-settings.module';
 
 @Module({
   imports: [
@@ -31,6 +32,7 @@ import { PortalModule } from './modules/portal/portal.module';
     LiveClassroomModule,
     StudentImportModule,
     PortalModule,
+    SystemSettingsModule,
     ...CRM_MODULES,
   ],
   controllers: [AppController],

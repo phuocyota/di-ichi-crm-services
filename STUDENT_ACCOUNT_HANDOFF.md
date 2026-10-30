@@ -1,5 +1,18 @@
 # Tạo tài khoản học sinh cùng học viên
 
+## Tạo tài khoản cho học viên cũ
+
+- Danh sách và hồ sơ CRM có nút **Tạo tài khoản** cho admin khi học viên chưa có user liên kết.
+- Điều kiện hiển thị dựa trên `hasAccount` do backend trả về, không suy luận từ email trống.
+- Admin nhập email; API tạo user `ACTIVE`, role `student`, mật khẩu ban đầu `123456` và cập nhật email học viên trong cùng transaction.
+- `POST /student/:id/account`, body `{ "email": "student@example.com" }`, cần JWT admin và quyền `student.update`.
+- API trả `{studentId, accountId, email, userType: "STUDENT"}`; không trả hash/mật khẩu.
+- Email trùng hoặc học viên đã có tài khoản trả `409`. Không tạo lại hay reset mật khẩu hiện có. Học viên đã xóa mềm trả `404`.
+- `GET /student` và `GET /student/:id` trả thêm `hasAccount`, `accountId`, `loginEmail` để cập nhật giao diện.
+- Tạo tài khoản không thay đổi trạng thái học viên. Học viên vẫn cần ở trạng thái `active` để đăng nhập.
+- Không tạo hàng loạt tài khoản cũ và không sửa dữ liệu live khi cập nhật source.
+- Kiểm tra CRM: `node scripts/verify-student-accounts.mjs` (API adapter và render, không ghi dữ liệu live).
+
 ## Tạo học viên
 
 `POST /student` bắt buộc `email` đúng định dạng. Email được trim và chuyển thành chữ thường.
