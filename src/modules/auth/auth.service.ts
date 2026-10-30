@@ -57,7 +57,11 @@ export class AuthService {
       throw new ForbiddenException('Mật khẩu mới phải khác mật khẩu hiện tại');
     const result = await this.userRepo.update(
       { id: user.id, passwordHash: user.passwordHash },
-      { passwordHash: await hash(dto.newPassword, 12), tokenVersion: () => '"token_version" + 1', updatedBy: user.id },
+      {
+        passwordHash: await hash(dto.newPassword, 12),
+        tokenVersion: () => '"token_version" + 1',
+        updatedBy: user.id,
+      },
     );
     if (!result.affected)
       throw new UnauthorizedException('Mật khẩu đã thay đổi; vui lòng thử lại');
@@ -88,7 +92,10 @@ export class AuthService {
       relations: { role: true },
     });
     const roles = userRoles.map(({ role }) => role.code);
-    if (user.student && (user.student.deletedAt || user.student.status !== StudentStatus.ACTIVE)) {
+    if (
+      user.student &&
+      (user.student.deletedAt || user.student.status !== StudentStatus.ACTIVE)
+    ) {
       throw new ForbiddenException('Học sinh chưa được kích hoạt');
     }
     const userType = this.resolveUserType(
@@ -96,7 +103,12 @@ export class AuthService {
       user.staff?.type,
       Boolean(user.student),
     );
-    return this.createLoginResponse(user.id, userType, user.staff?.branchId, user.tokenVersion);
+    return this.createLoginResponse(
+      user.id,
+      userType,
+      user.staff?.branchId,
+      user.tokenVersion,
+    );
   }
 
   async studentLogin(dto: LoginDto) {
@@ -119,12 +131,20 @@ export class AuthService {
     if (!user.student) {
       throw new ForbiddenException('Tài khoản không phải tài khoản học sinh');
     }
-    if (user.student.deletedAt || user.student.status !== StudentStatus.ACTIVE) {
+    if (
+      user.student.deletedAt ||
+      user.student.status !== StudentStatus.ACTIVE
+    ) {
       throw new ForbiddenException('Học sinh chưa được kích hoạt');
     }
 
     return {
-      ...(await this.createLoginResponse(user.id, UserType.STUDENT, null, user.tokenVersion)),
+      ...(await this.createLoginResponse(
+        user.id,
+        UserType.STUDENT,
+        null,
+        user.tokenVersion,
+      )),
       fullName: user.student.name,
     };
   }
@@ -198,7 +218,7 @@ export class AuthService {
       userType,
       branchId: branchId ?? undefined,
       deviceId,
-      tokenVersion,
+      tokenVersion: Number(tokenVersion),
     };
     const accessToken = jwt.sign(payload, secret, {
       expiresIn: accessTokenExpiresIn as jwt.SignOptions['expiresIn'],

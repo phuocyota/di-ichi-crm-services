@@ -161,13 +161,21 @@ export class CrmService {
     user: JwtPayload,
   ) {
     const definition = this.getDefinition(resourceName);
-    if (['student', 'userAccount'].includes(definition.name) && body.email !== undefined)
+    if (
+      ['student', 'userAccount'].includes(definition.name) &&
+      body.email !== undefined
+    )
       body = { ...body, email: this.studentEmail(body.email) };
     const data = await this.preparePayload(definition, body, true);
 
     return this.execute(async (manager) => {
       const repo = this.getRepository(manager, definition.name);
-      const record = await repo.findOne({ where: { id }, ...(definition.name === 'userAccount' ? { lock: { mode: 'pessimistic_write' as const } } : {}) });
+      const record = await repo.findOne({
+        where: { id },
+        ...(definition.name === 'userAccount'
+          ? { lock: { mode: 'pessimistic_write' as const } }
+          : {}),
+      });
       if (!record) {
         throw new NotFoundException(`${definition.label} không tồn tại`);
       }
@@ -176,9 +184,16 @@ export class CrmService {
         if (data.email !== undefined) {
           const email = this.studentEmail(data.email);
           await this.assertAccountEmailAvailable(manager, email, id);
-          if (record.studentId) await manager.getRepository(CRM_ENTITY_MAP.student).update(String(record.studentId), { email, updatedBy: user.userId });
+          if (typeof record.studentId === 'string')
+            await manager
+              .getRepository(CRM_ENTITY_MAP.student)
+              .update(record.studentId, {
+                email,
+                updatedBy: user.userId,
+              });
         }
-        if (data.passwordHash !== undefined) record.tokenVersion = Number(record.tokenVersion ?? 0) + 1;
+        if (data.passwordHash !== undefined)
+          record.tokenVersion = Number(record.tokenVersion ?? 0) + 1;
       }
       if (definition.name === 'student') {
         if (record.deletedAt)
@@ -260,9 +275,7 @@ export class CrmService {
 
   private studentEmail(value: unknown): string {
     if (typeof value !== 'string' || !isEmail(value.trim()))
-      throw new BadRequestException(
-        'Email học viên là bắt buộc và phải đúng định dạng',
-      );
+      throw new BadRequestException('Email là bắt buộc và phải đúng định dạng');
     return value.trim().toLowerCase();
   }
 

@@ -65,7 +65,14 @@ describe('LiveKit HTTP contract', () => {
       imports: [LiveKitModule],
       controllers: [JsonController, LiveClassroomController],
       providers: [
-        { provide: DataSource, useValue: { getRepository: () => ({ findOneBy: async () => ({ status: 'ACTIVE', tokenVersion: 0 }) }) } },
+        {
+          provide: DataSource,
+          useValue: {
+            getRepository: () => ({
+              findOneBy: async () => ({ status: 'ACTIVE', tokenVersion: 0 }),
+            }),
+          },
+        },
         { provide: APP_GUARD, useClass: AuthGuard },
         { provide: LiveClassroomService, useValue: { kickParticipant } },
         { provide: LiveClassroomGateway, useValue: {} },

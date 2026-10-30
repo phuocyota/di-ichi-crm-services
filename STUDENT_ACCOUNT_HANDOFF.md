@@ -38,5 +38,28 @@ Response: `{ "success": true, "message": "Thành công", "data": { "changed": tr
 Frontend xác nhận mật khẩu mới trước khi gửi và chỉ báo thành công khi API thành công.
 Các trường password được che trong log request/response.
 
-Không đổi schema database và không tạo/bổ sung tài khoản cho dữ liệu live trong lần sửa source này.
-Cần triển khai backend trước CRM và Student LMS. Teacher/LiveKit không đổi.
+## Cập nhật xác thực và email
+
+- Tất cả API tạo/sửa user đều kiểm tra email, trim và chuyển về chữ thường.
+- Migration `1793404800000-HardenAccountIdentity` tạo unique index theo `LOWER(BTRIM(email))`, chuẩn hóa email cũ và thêm cột `user.token_version`.
+- Migration dừng trước khi đổi dữ liệu nếu có các tài khoản trùng email sau chuẩn hóa. Không tự gộp hoặc xóa tài khoản.
+- Token mới chứa `tokenVersion`; token cũ không có trường này được xem là phiên bản 0 để tương thích dữ liệu hiện hành.
+- Học sinh đổi mật khẩu hoặc admin đặt lại mật khẩu sẽ tăng phiên bản trong cùng thao tác lưu hash. API từ chối token phiên bản cũ.
+- Cả login chung và student login đều chặn học viên có `deletedAt`.
+- Sai mật khẩu hiện tại khi đổi mật khẩu trả `400`; token hết hạn/bị thu hồi trả `401`.
+- Student LMS chuyển về trang đăng nhập sau đổi mật khẩu thành công, hoặc khi API trả `401` cho phiên hết hạn. Tab khác cũng nhận thay đổi đăng xuất qua sự kiện storage.
+
+Triển khai backend trước Student LMS. `deploy.sh` chạy migrations trước khi reload PM2.
+Nếu triển khai thủ công, chạy `npm run migration:run` trước khi khởi động bản backend mới.
+Thư mục upload và mật khẩu ban đầu `123456` giữ nguyên.
+Chưa chạy migration hoặc sửa dữ liệu production trong lần thay đổi source này.
+
+Truy vấn chỉ đọc để tìm email trùng trước khi triển khai:
+
+```sql
+SELECT LOWER(BTRIM(email)) AS login_email, COUNT(*) AS accounts,
+       ARRAY_AGG(id) AS account_ids
+FROM "user"
+GROUP BY LOWER(BTRIM(email))
+HAVING COUNT(*) > 1;
+```

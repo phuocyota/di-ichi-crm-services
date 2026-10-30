@@ -216,4 +216,22 @@ describe('AuthService integration', () => {
       }),
     ).rejects.toMatchObject({ status: 403 });
   });
+  it('blocks a soft-deleted active student on both login endpoints', async () => {
+    const account = await dataSource
+      .getRepository(CRM_ENTITY_MAP.userAccount)
+      .findOneByOrFail({ id: studentUserId });
+    await dataSource
+      .getRepository(CRM_ENTITY_MAP.student)
+      .update(account.studentId!, { deletedAt: new Date() });
+    const credentials = {
+      email: 'student@example.com',
+      password: 'student-password',
+    };
+    await expect(service.studentLogin(credentials)).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(service.login(credentials)).rejects.toMatchObject({
+      status: 403,
+    });
+  });
 });

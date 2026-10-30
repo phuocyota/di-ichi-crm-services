@@ -167,6 +167,15 @@ describe('Portal integration: scoped and durable teacher/student workflow', () =
   });
 
   it('requires JWT over HTTP, validates DTOs and rejects client-injected grading fields', async () => {
+    expect(
+      Number(
+        (
+          await db
+            .getRepository(E.userAccount)
+            .findOneByOrFail({ id: student.userId })
+        ).tokenVersion,
+      ),
+    ).toBe(0);
     await request(app.getHttpServer() as Server)
       .get('/portal/snapshot')
       .expect(401);

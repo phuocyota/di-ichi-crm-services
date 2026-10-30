@@ -18,7 +18,9 @@ export class CreateUserAccountDto {
   studentId?: string;
 
   @ApiProperty({ description: 'Trường email', required: true })
-  @Transform(({ value }: { value: unknown }) => typeof value === 'string' ? value.trim().toLowerCase() : value)
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim().toLowerCase() : value,
+  )
   @Validator.IsEmail()
   @Validator.IsNotEmpty()
   email!: string;

@@ -18,7 +18,10 @@ type AuthenticatedRequest = Request & { user?: JwtPayload };
 
 @Injectable()
 export class AuthGuard implements CanActivate {
-  constructor(private reflector: Reflector, private readonly dataSource: DataSource) {}
+  constructor(
+    private reflector: Reflector,
+    private readonly dataSource: DataSource,
+  ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     // Check if route is marked as public
@@ -42,26 +45,34 @@ export class AuthGuard implements CanActivate {
 
     const token = authHeader.replace('Bearer ', '');
 
+    let decoded: JwtPayload;
     try {
       const secret = process.env.JWT_SECRET;
       if (!secret) throw new UnauthorizedException();
-      const decoded = jwt.verify(token, secret) as JwtPayload;
+      decoded = jwt.verify(token, secret) as JwtPayload;
 
       // Validate required fields
       if (!decoded.userId || !decoded.userType) {
         throw new UnauthorizedException(ERROR_MESSAGES.INVALID_TOKEN_STRUCTURE);
       }
-      const account = await this.dataSource.getRepository(UserAccountEntity).findOneBy({ id: decoded.userId });
-      const version = decoded.tokenVersion ?? 0;
-      if (!account || account.status !== UserStatus.ACTIVE || account.lockedAt || !Number.isInteger(version) || version < 0 || version !== account.tokenVersion) {
-        throw new UnauthorizedException('Phiên đăng nhập đã hết hiệu lực');
-      }
-      // Attach user to request
-      request.user = decoded;
-
-      return true;
     } catch {
       throw new UnauthorizedException(ERROR_MESSAGES.INVALID_TOKEN);
     }
+    const account = await this.dataSource
+      .getRepository(UserAccountEntity)
+      .findOneBy({ id: decoded.userId });
+    const version = decoded.tokenVersion ?? 0;
+    if (
+      !account ||
+      account.status !== UserStatus.ACTIVE ||
+      account.lockedAt ||
+      !Number.isInteger(version) ||
+      version < 0 ||
+      version !== Number(account.tokenVersion)
+    ) {
+      throw new UnauthorizedException('Phiên đăng nhập đã hết hiệu lực');
+    }
+    request.user = decoded;
+    return true;
   }
 }

@@ -8,6 +8,19 @@ import { CrmSeedService } from './crm-seed.service';
 import { AuthService } from '../modules/auth/auth.service';
 import { compare } from 'bcryptjs';
 import { sanitizeData } from 'src/common/utils/sanitize-data.util';
+import * as jwt from 'jsonwebtoken';
+import { Reflector } from '@nestjs/core';
+import type { ExecutionContext } from '@nestjs/common';
+import { AuthGuard } from 'src/common/guard/auth.guard';
+
+const requestContext = (token: string) =>
+  ({
+    getHandler: () => function route() {},
+    getClass: () => class Controller {},
+    switchToHttp: () => ({
+      getRequest: () => ({ headers: { authorization: `Bearer ${token}` } }),
+    }),
+  }) as unknown as ExecutionContext;
 
 describe('CrmService integration', () => {
   let dataSource: DataSource;
@@ -19,6 +32,12 @@ describe('CrmService integration', () => {
     database.public.registerFunction({
       name: 'current_database',
       implementation: () => 'di_ichi_crm_test',
+    });
+    database.public.registerFunction({
+      name: 'btrim',
+      args: [DataType.text],
+      returns: DataType.text,
+      implementation: (value: string) => value.trim(),
     });
     database.public.registerFunction({
       name: 'version',
@@ -48,6 +67,9 @@ describe('CrmService integration', () => {
       synchronize: true,
     }) as DataSource;
     await dataSource.initialize();
+    await dataSource.query(
+      'CREATE UNIQUE INDEX uq_user_email_normalized ON "user" (LOWER(BTRIM(email)))',
+    );
     service = new CrmService(dataSource);
   });
 
@@ -190,17 +212,22 @@ describe('CrmService integration', () => {
     const previousSecret = process.env.JWT_SECRET;
     process.env.JWT_SECRET = 'student-provisioning-test';
     try {
-      expect(
-        (await auth.studentLogin({ email: account.email, password: '123456' }))
-          .userType,
-      ).toBe(UserType.STUDENT);
+      const oldLogin = await auth.studentLogin({
+        email: account.email,
+        password: '123456',
+      });
+      expect(oldLogin.userType).toBe(UserType.STUDENT);
+      const guard = new AuthGuard(new Reflector(), dataSource);
+      await expect(
+        guard.canActivate(requestContext(oldLogin.accessToken)),
+      ).resolves.toBe(true);
       const identity = { userId: account.id, userType: UserType.STUDENT };
       await expect(
         auth.changeStudentPassword(identity, {
           currentPassword: 'wrong',
           newPassword: 'NewPassword2026!',
         }),
-      ).rejects.toMatchObject({ status: 401 });
+      ).rejects.toMatchObject({ status: 400 });
       await expect(
         auth.changeStudentPassword(user, {
           currentPassword: '123456',
@@ -214,16 +241,46 @@ describe('CrmService integration', () => {
         }),
       ).toEqual({ changed: true });
       await expect(
+        guard.canActivate(requestContext(oldLogin.accessToken)),
+      ).rejects.toMatchObject({ status: 401 });
+      await expect(
         auth.studentLogin({ email: account.email, password: '123456' }),
       ).rejects.toMatchObject({ status: 401 });
+      const newLogin = await auth.studentLogin({
+        email: account.email,
+        password: 'NewPassword2026!',
+      });
+      expect(newLogin.userId).toBe(account.id);
       expect(
         (
-          await auth.studentLogin({
-            email: account.email,
-            password: 'NewPassword2026!',
-          })
-        ).userId,
-      ).toBe(account.id);
+          jwt.verify(newLogin.accessToken, process.env.JWT_SECRET!) as {
+            tokenVersion: number;
+          }
+        ).tokenVersion,
+      ).toBe(1);
+      await expect(
+        guard.canActivate(requestContext(newLogin.accessToken)),
+      ).resolves.toBe(true);
+      await service.update(
+        'userAccount',
+        account.id,
+        { password: 'AdminReset2026!' },
+        user,
+      );
+      await expect(
+        guard.canActivate(requestContext(newLogin.accessToken)),
+      ).rejects.toMatchObject({ status: 401 });
+      const resetLogin = await auth.studentLogin({
+        email: account.email,
+        password: 'AdminReset2026!',
+      });
+      expect(
+        (
+          jwt.verify(resetLogin.accessToken, process.env.JWT_SECRET!) as {
+            tokenVersion: number;
+          }
+        ).tokenVersion,
+      ).toBe(2);
       const redacted = sanitizeData({
         currentPassword: '123456',
         newPassword: 'NewPassword2026!',
@@ -236,6 +293,74 @@ describe('CrmService integration', () => {
       if (previousSecret === undefined) delete process.env.JWT_SECRET;
       else process.env.JWT_SECRET = previousSecret;
     }
+  });
+
+  it('normalizes and validates email on generic user create/update and enforces case-insensitive uniqueness in the DB', async () => {
+    const account = await service.create(
+      'userAccount',
+      {
+        email: '  Case.Test@Example.com  ',
+        password: 'Password2026!',
+        status: 'ACTIVE',
+      },
+      user,
+    );
+    expect(account.email).toBe('case.test@example.com');
+    await expect(
+      service.create(
+        'userAccount',
+        {
+          email: 'CASE.TEST@EXAMPLE.COM',
+          password: 'Password2026!',
+          status: 'ACTIVE',
+        },
+        user,
+      ),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      service.create(
+        'userAccount',
+        { email: 'invalid', password: 'Password2026!', status: 'ACTIVE' },
+        user,
+      ),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      service.update(
+        'userAccount',
+        String(account.id),
+        { email: 'invalid' },
+        user,
+      ),
+    ).rejects.toMatchObject({ status: 400 });
+    const other = await service.create(
+      'userAccount',
+      {
+        email: 'other.case@example.com',
+        password: 'Password2026!',
+        status: 'ACTIVE',
+      },
+      user,
+    );
+    await expect(
+      service.update(
+        'userAccount',
+        String(other.id),
+        { email: 'CASE.TEST@EXAMPLE.COM' },
+        user,
+      ),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      dataSource.query(
+        `INSERT INTO "user" (email, password_hash, status) VALUES (' CASE.TEST@EXAMPLE.COM ', 'test-only-hash', 'ACTIVE')`,
+      ),
+    ).rejects.toMatchObject({ driverError: { code: '23505' } });
+    const edited = await service.update(
+      'userAccount',
+      String(account.id),
+      { email: '  Edited.Case@Example.com ' },
+      user,
+    );
+    expect(edited.email).toBe('edited.case@example.com');
   });
 
   it('rejects duplicate account email without creating an extra student, and synchronizes email edits', async () => {
