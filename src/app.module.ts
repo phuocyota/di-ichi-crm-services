@@ -19,6 +19,7 @@ import { LiveClassroomModule } from './modules/live-classroom/live-classroom.mod
 import { StudentImportModule } from './modules/student-import/student-import.module';
 import { PortalModule } from './modules/portal/portal.module';
 import { SystemSettingsModule } from './modules/system-settings/system-settings.module';
+import { WorkspaceModule } from './modules/workspace/workspace.module';
 
 @Module({
   imports: [
@@ -33,6 +34,7 @@ import { SystemSettingsModule } from './modules/system-settings/system-settings.
     StudentImportModule,
     PortalModule,
     SystemSettingsModule,
+    WorkspaceModule,
     ...CRM_MODULES,
   ],
   controllers: [AppController],

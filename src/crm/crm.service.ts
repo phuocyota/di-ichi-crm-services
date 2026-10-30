@@ -24,6 +24,27 @@ const STUDENT_INITIAL_PASSWORD = '123456';
 export class CrmService {
   constructor(private readonly dataSource: DataSource) {}
 
+  async createSchedules(inputs: Payload[], user: JwtPayload) {
+    const definition = this.getDefinition('schedule');
+    const payloads = await Promise.all(
+      inputs.map((input) => this.preparePayload(definition, input, false)),
+    );
+    return this.execute(async (manager) => {
+      const result: Payload[] = [];
+      for (const data of payloads) {
+        await this.ensureForeignKeys(manager, definition, data);
+        this.validateBusinessRules(definition, data);
+        await this.ensureScheduleAvailable(manager, definition, data);
+        const repo = this.getRepository(manager, 'schedule');
+        const row = await repo.save(
+          repo.create({ ...data, createdBy: user.userId }),
+        );
+        result.push(this.toResponse(definition, row));
+      }
+      return result;
+    });
+  }
+
   async create(resourceName: string, body: Payload, user: JwtPayload) {
     const definition = this.getDefinition(resourceName);
     if (['student', 'userAccount'].includes(definition.name))

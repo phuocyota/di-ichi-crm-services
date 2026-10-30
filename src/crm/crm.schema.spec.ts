@@ -46,7 +46,7 @@ describe('CRM synchronized schema', () => {
   });
 
   it('tạo đủ bảng và toàn bộ foreign key', () => {
-    expect(dataSource.entityMetadatas).toHaveLength(55);
+    expect(dataSource.entityMetadatas).toHaveLength(56);
     expect(
       dataSource.entityMetadatas.reduce(
         (total, metadata) => total + metadata.foreignKeys.length,
