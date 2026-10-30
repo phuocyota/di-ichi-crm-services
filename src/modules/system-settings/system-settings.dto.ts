@@ -1,4 +1,4 @@
-import { OmitType } from '@nestjs/swagger';
+import { ApiProperty, OmitType } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
   ArrayUnique,
@@ -21,7 +21,12 @@ import { UserStatus } from '../user-account/user-account.enum';
 
 export class SettingsEmployeeDto extends OmitType(CreateStaffDto, [
   'deletedAt',
+  'email',
 ] as const) {
+  @ApiProperty({
+    description: 'Email dùng để tạo tài khoản đăng nhập nhân viên',
+    required: true,
+  })
   @Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? value.trim().toLowerCase() : value,
   )

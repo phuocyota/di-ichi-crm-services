@@ -52,17 +52,15 @@ export class SystemSettingsService {
     before: Record<string, unknown> | null,
     after: Record<string, unknown> | null,
   ) {
-    return m
-      .getRepository(E.auditLog)
-      .save({
-        actorUserId: user.userId,
-        entityType: `system-settings.${kind}`,
-        entityId: id,
-        action,
-        beforeData: before,
-        afterData: after,
-        createdBy: user.userId,
-      });
+    return m.getRepository(E.auditLog).save({
+      actorUserId: user.userId,
+      entityType: `system-settings.${kind}`,
+      entityId: id,
+      action,
+      beforeData: before,
+      afterData: after,
+      createdBy: user.userId,
+    });
   }
   async snapshot(user: JwtPayload) {
     this.admin(user);
@@ -82,19 +80,17 @@ export class SystemSettingsService {
       this.db
         .getRepository(E.staff)
         .find({ where: { deletedAt: IsNull() }, order: { name: 'ASC' } }),
-      this.db
-        .getRepository(E.userAccount)
-        .find({
-          select: {
-            id: true,
-            staffId: true,
-            studentId: true,
-            email: true,
-            status: true,
-            lockedAt: true,
-            lastLoginAt: true,
-          },
-        }),
+      this.db.getRepository(E.userAccount).find({
+        select: {
+          id: true,
+          staffId: true,
+          studentId: true,
+          email: true,
+          status: true,
+          lockedAt: true,
+          lastLoginAt: true,
+        },
+      }),
       this.db.getRepository(E.role).find({ order: { name: 'ASC' } }),
       this.db.getRepository(E.permission).find({ order: { code: 'ASC' } }),
       this.db.getRepository(E.rolePermission).find(),
@@ -103,30 +99,26 @@ export class SystemSettingsService {
       this.db.getRepository(E.department).find(),
       this.db.getRepository(E.position).find(),
       this.db.getRepository(E.specialty).find(),
-      this.db
-        .getRepository(E.auditLog)
-        .find({
-          where: {
-            entityType: In([
-              'system-settings.staff',
-              'system-settings.account',
-              'system-settings.role',
-            ]),
-          },
-          order: { createdAt: 'DESC' },
-          take: 100,
-        }),
+      this.db.getRepository(E.auditLog).find({
+        where: {
+          entityType: In([
+            'system-settings.staff',
+            'system-settings.account',
+            'system-settings.role',
+          ]),
+        },
+        order: { createdAt: 'DESC' },
+        take: 100,
+      }),
     ]);
     const studentIds = accounts.flatMap((a) =>
       a.studentId ? [a.studentId] : [],
     );
     const students = studentIds.length
-      ? await this.db
-          .getRepository(E.student)
-          .find({
-            where: { id: In(studentIds) },
-            select: { id: true, name: true },
-          })
+      ? await this.db.getRepository(E.student).find({
+          where: { id: In(studentIds) },
+          select: { id: true, name: true },
+        })
       : [];
     return {
       staff,
@@ -167,7 +159,7 @@ export class SystemSettingsService {
         'Vai trò học sinh không dùng cho tài khoản nhân viên',
       );
     if (
-      staffType !== UserType.ADMIN &&
+      staffType !== String(UserType.ADMIN) &&
       roles.some((r) => r.code.toLowerCase() === 'super_admin')
     )
       throw new BadRequestException(
@@ -213,7 +205,7 @@ export class SystemSettingsService {
         );
       if (
         account?.id === user.userId &&
-        (dto.type !== UserType.ADMIN ||
+        (dto.type !== String(UserType.ADMIN) ||
           dto.status.toLowerCase() !== 'active' ||
           dto.accountStatus !== UserStatus.ACTIVE)
       )
@@ -318,13 +310,11 @@ export class SystemSettingsService {
       throw new BadRequestException('Không thể tự khóa tài khoản đang sử dụng');
     return this.write(async (m) => {
       const account = await this.staffAccount(m, id);
-      await m
-        .getRepository(E.userAccount)
-        .update(id, {
-          lockedAt: locked ? new Date() : null,
-          tokenVersion: () => '"token_version" + 1',
-          updatedBy: user.userId,
-        });
+      await m.getRepository(E.userAccount).update(id, {
+        lockedAt: locked ? new Date() : null,
+        tokenVersion: () => '"token_version" + 1',
+        updatedBy: user.userId,
+      });
       await this.audit(
         m,
         user,
@@ -342,13 +332,11 @@ export class SystemSettingsService {
     const passwordHash = await hash(password, 12);
     return this.write(async (m) => {
       await this.staffAccount(m, id);
-      await m
-        .getRepository(E.userAccount)
-        .update(id, {
-          passwordHash,
-          tokenVersion: () => '"token_version" + 1',
-          updatedBy: user.userId,
-        });
+      await m.getRepository(E.userAccount).update(id, {
+        passwordHash,
+        tokenVersion: () => '"token_version" + 1',
+        updatedBy: user.userId,
+      });
       await this.audit(m, user, 'account', id, 'account.reset-password', null, {
         passwordReset: true,
       });
@@ -362,12 +350,10 @@ export class SystemSettingsService {
       await this.validateRoles(m, roleIds, account.staff!.type);
       const before = await m.getRepository(E.userRole).findBy({ userId: id });
       await this.replaceRoles(m, id, roleIds);
-      await m
-        .getRepository(E.userAccount)
-        .update(id, {
-          tokenVersion: () => '"token_version" + 1',
-          updatedBy: user.userId,
-        });
+      await m.getRepository(E.userAccount).update(id, {
+        tokenVersion: () => '"token_version" + 1',
+        updatedBy: user.userId,
+      });
       await this.audit(
         m,
         user,

@@ -96,23 +96,19 @@ describe('System Settings real database and HTTP workflow', () => {
       .getRepository(E.branch)
       .save({ code: 'TEST', name: 'Test Branch', status: 'active' });
     branchId = branch.id;
-    const owner = await db
-      .getRepository(E.staff)
-      .save({
-        code: 'OWNER',
-        branchId,
-        name: 'Owner',
-        type: 'ADMIN',
-        status: 'active',
-      });
-    const account = await db
-      .getRepository(E.userAccount)
-      .save({
-        staffId: owner.id,
-        email: 'owner@example.test',
-        status: UserStatus.ACTIVE,
-        passwordHash: 'not-used-for-login',
-      });
+    const owner = await db.getRepository(E.staff).save({
+      code: 'OWNER',
+      branchId,
+      name: 'Owner',
+      type: 'ADMIN',
+      status: 'active',
+    });
+    const account = await db.getRepository(E.userAccount).save({
+      staffId: owner.id,
+      email: 'owner@example.test',
+      status: UserStatus.ACTIVE,
+      passwordHash: 'not-used-for-login',
+    });
     admin = { userId: account.id, userType: UserType.ADMIN };
     process.env.JWT_SECRET = secret;
     service = new SystemSettingsService(db);
@@ -166,6 +162,13 @@ describe('System Settings real database and HTTP workflow', () => {
       .set('Authorization', `Bearer ${sign(admin)}`)
       .send({ ...dto(), managerId: randomUUID() })
       .expect(400);
+    for (const email of [undefined, null, '', 'invalid']) {
+      await request(app.getHttpServer())
+        .post('/system-settings/employees')
+        .set('Authorization', `Bearer ${sign(admin)}`)
+        .send({ ...dto(), email })
+        .expect(400);
+    }
   });
   it('creates a role with real permissions and atomically creates a staff-linked login account', async () => {
     const role = await service.saveRole(admin, {
