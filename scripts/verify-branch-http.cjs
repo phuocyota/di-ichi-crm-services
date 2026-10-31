@@ -1,0 +1,415 @@
+// End-to-end HTTP + TypeORM tests against a disposable PostgreSQL/WASM server.
+// Intentionally does not import AppModule or production data-source options.
+require('ts-node/register');
+require('tsconfig-paths/register');
+require('reflect-metadata');
+const { PGlite } = require('@electric-sql/pglite');
+const { PGLiteSocketServer } = require('@electric-sql/pglite-socket');
+const { DataSource } = require('typeorm');
+const { Test } = require('@nestjs/testing');
+const { Global, Module, ValidationPipe, Logger } = require('@nestjs/common');
+const { APP_GUARD, APP_INTERCEPTOR, APP_FILTER } = require('@nestjs/core');
+const request = require('supertest');
+const assert = require('node:assert/strict');
+const { hash } = require('bcryptjs');
+const { CRM_ENTITIES, CRM_ENTITY_MAP: E } = require('../src/modules/entities');
+const { installBranchSecurity } = require('../src/database/branch-security');
+const {
+  BranchTransactionService,
+} = require('../src/common/branch-scope/branch-transaction.service');
+const {
+  BranchScopeInterceptor,
+} = require('../src/common/branch-scope/branch-scope.interceptor');
+const { AuthGuard } = require('../src/common/guard/auth.guard');
+const { PermissionGuard } = require('../src/crm/permission.guard');
+const {
+  AllExceptionsFilter,
+} = require('../src/common/filter/all-exceptions.filter');
+const {
+  SuccessResponseInterceptor,
+} = require('../src/common/interceptors/success-response.interceptor');
+(async () => {
+  const embedded = new PGlite();
+  const socket = new PGLiteSocketServer({
+    db: embedded,
+    port: 0,
+    host: '127.0.0.1',
+    maxConnections: 2,
+  });
+  let db, app;
+  let checks = 0;
+  const oldSecret = process.env.JWT_SECRET;
+  try {
+    Logger.overrideLogger(false);
+    process.env.JWT_SECRET = 'isolated-branch-security-test-secret';
+    await socket.start();
+    const port = Number(socket.getServerConn().split(':').pop());
+    db = new DataSource({
+      type: 'postgres',
+      host: '127.0.0.1',
+      port,
+      username: 'postgres',
+      database: 'postgres',
+      entities: CRM_ENTITIES,
+      synchronize: true,
+      installExtensions: false,
+      uuidExtension: 'pgcrypto',
+      extra: { max: 1 },
+      logging: false,
+    });
+    await db.initialize();
+    const save = (key, values) => db.getRepository(E[key]).save(values);
+    const password = 'IsolatedTestPassword2026!';
+    const passwordHash = await hash(password, 4);
+    const branches = {};
+    for (const suffix of ['A', 'B']) {
+      const branch = await save('branch', {
+        code: suffix,
+        name: 'Branch ' + suffix,
+        status: 'active',
+      });
+      const staff = await save('staff', {
+        code: 'ADMIN-' + suffix,
+        name: 'Admin ' + suffix,
+        type: 'ADMIN',
+        status: 'active',
+        branchId: branch.id,
+        email: 'admin-' + suffix.toLowerCase() + '@test.local',
+      });
+      const user = await save('userAccount', {
+        staffId: staff.id,
+        email: staff.email,
+        passwordHash,
+        status: 'ACTIVE',
+      });
+      const course = await save('course', {
+        code: 'COURSE-' + suffix,
+        name: 'Course ' + suffix,
+        status: 'active',
+      });
+      const cls = await save('class', {
+        code: 'CLASS-' + suffix,
+        name: 'Class ' + suffix,
+        courseId: course.id,
+        maxSize: 20,
+        startDate: '2026-10-31',
+        endDate: '2027-01-31',
+        status: 'active',
+      });
+      const room = await save('room', {
+        code: 'ROOM-' + suffix,
+        name: 'Room ' + suffix,
+        branchId: branch.id,
+        capacity: 20,
+        status: 'active',
+      });
+      await save('classRoom', { classId: cls.id, roomId: room.id });
+      const student = await save('student', {
+        code: 'STUDENT-' + suffix,
+        name: 'Student ' + suffix,
+        branchId: branch.id,
+        status: 'active',
+      });
+      branches[suffix] = { branch, staff, user, course, cls, room, student };
+    }
+    const role = await save('role', { code: 'super_admin', name: 'System' });
+    const delegatedRole = await save('role', {
+      code: 'branch_operator',
+      name: 'Delegated operator',
+    });
+    const delegatedStaff = await save('staff', {
+      code: 'OPERATOR-A',
+      name: 'Operator A',
+      type: 'KINH_DOANH',
+      branchId: branches.A.branch.id,
+      status: 'active',
+      email: 'operator-a@test.local',
+    });
+    const delegatedUser = await save('userAccount', {
+      staffId: delegatedStaff.id,
+      email: delegatedStaff.email,
+      passwordHash,
+      status: 'ACTIVE',
+    });
+    await save('userRole', {
+      userId: delegatedUser.id,
+      roleId: delegatedRole.id,
+    });
+    for (const code of ['student.read', 'student.update']) {
+      const permission = await save('permission', { code, name: code });
+      await save('rolePermission', {
+        roleId: delegatedRole.id,
+        permissionId: permission.id,
+      });
+    }
+    const teacherStaff = await save('staff', {
+      code: 'TEACHER-A',
+      name: 'Teacher A',
+      type: 'TEACHER',
+      branchId: branches.A.branch.id,
+      status: 'active',
+      email: 'teacher-a@test.local',
+    });
+    const teacherUser = await save('userAccount', {
+      staffId: teacherStaff.id,
+      email: teacherStaff.email,
+      passwordHash,
+      status: 'ACTIVE',
+    });
+    await save('classStaff', {
+      classId: branches.A.cls.id,
+      staffId: teacherStaff.id,
+      role: 'teacher',
+    });
+    await save('enrollment', {
+      classId: branches.A.cls.id,
+      studentId: branches.A.student.id,
+      isCurrent: true,
+      status: 'active',
+      enrolledAt: '2026-10-31',
+    });
+    const systemStaff = await save('staff', {
+      code: 'SYSTEM',
+      name: 'System owner',
+      type: 'SUPER_ADMIN',
+      branchId: branches.A.branch.id,
+      status: 'active',
+      email: 'system@test.local',
+    });
+    const system = await save('userAccount', {
+      staffId: systemStaff.id,
+      email: systemStaff.email,
+      passwordHash,
+      status: 'ACTIVE',
+    });
+    await save('userRole', { userId: system.id, roleId: role.id });
+    const migrationRunner = db.createQueryRunner();
+    await migrationRunner.connect();
+    await migrationRunner.startTransaction();
+    try {
+      await installBranchSecurity(
+        migrationRunner,
+        db.entityMetadatas.map((m) => m.tableName),
+      );
+      await migrationRunner.commitTransaction();
+    } catch (e) {
+      await migrationRunner.rollbackTransaction();
+      throw e;
+    } finally {
+      await migrationRunner.release();
+    }
+    await db.query('CREATE ROLE isolated_app NOLOGIN NOSUPERUSER NOBYPASSRLS');
+    await db.query('GRANT USAGE ON SCHEMA public TO isolated_app');
+    await db.query(
+      'GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO isolated_app',
+    );
+    await db.query('SET ROLE isolated_app');
+    assert.equal(
+      (await db.query('SELECT branch_security.ready() AS ready'))[0].ready,
+      true,
+    );
+    checks++;
+    class TestDatabase {}
+    Global()(TestDatabase);
+    Module({
+      providers: [{ provide: DataSource, useValue: db }],
+      exports: [DataSource],
+    })(TestDatabase);
+    const imports = [
+      TestDatabase,
+      ...[
+        'student',
+        'class',
+        'schedule',
+        'workspace',
+        'system-settings',
+        'auth',
+        'dashboard',
+        'portal',
+      ].map((name) => {
+        const mod = require('../src/modules/' + name + '/' + name + '.module');
+        return Object.values(mod)[0];
+      }),
+    ];
+    const module = await Test.createTestingModule({
+      imports,
+      providers: [
+        BranchTransactionService,
+        { provide: APP_GUARD, useClass: AuthGuard },
+        { provide: APP_GUARD, useClass: PermissionGuard },
+        { provide: APP_INTERCEPTOR, useClass: BranchScopeInterceptor },
+        { provide: APP_FILTER, useClass: AllExceptionsFilter },
+      ],
+    }).compile();
+    app = module.createNestApplication({ logger: false });
+    app.useGlobalPipes(
+      new ValidationPipe({
+        transform: true,
+        whitelist: true,
+        forbidNonWhitelisted: true,
+      }),
+    );
+    app.useGlobalInterceptors(new SuccessResponseInterceptor());
+    await app.init();
+    const http = app.getHttpServer();
+    const login = async (email) => {
+      const r = await request(http)
+        .post('/auth/login')
+        .send({ email, password });
+      assert.equal(r.status, 200, r.body.message);
+      return r.body.data;
+    };
+    const a = await login(branches.A.user.email),
+      b = await login(branches.B.user.email),
+      sup = await login(system.email);
+    assert.equal(a.userType, 'ADMIN');
+    assert.equal(a.adminScope, 'branch');
+    assert.equal(sup.userType, 'SUPER_ADMIN');
+    checks += 3;
+    const get = (url, session = a) =>
+      request(http).get(url).auth(session.accessToken, { type: 'bearer' });
+    const students = await get('/student');
+    assert.equal(students.status, 200, JSON.stringify(students.body));
+    assert.equal(students.body.data.total, 1);
+    assert.equal(students.body.data.data[0].id, branches.A.student.id);
+    checks++;
+    const foreign = await get('/student/' + branches.B.student.id);
+    assert.equal(foreign.status, 404);
+    checks++;
+    const patchForeign = await request(http)
+      .patch('/student/' + branches.B.student.id)
+      .auth(a.accessToken, { type: 'bearer' })
+      .send({ name: 'Attack' });
+    assert.ok(
+      [403, 404].includes(patchForeign.status),
+      JSON.stringify(patchForeign.body),
+    );
+    checks++;
+    const deleteForeign = await request(http)
+      .delete('/student/' + branches.B.student.id)
+      .auth(a.accessToken, { type: 'bearer' });
+    assert.ok([403, 404].includes(deleteForeign.status));
+    checks++;
+    const own = await request(http)
+      .patch('/student/' + branches.A.student.id)
+      .auth(a.accessToken, { type: 'bearer' })
+      .send({ name: 'Own edited' });
+    assert.equal(own.status, 200, JSON.stringify(own.body));
+    checks++;
+    const course = await get('/class');
+    assert.equal(course.status, 200);
+    assert.equal(course.body.data.total, 1);
+    assert.equal(course.body.data.data[0].code, 'CLASS-A');
+    checks++;
+    const summary = await get('/class/summary');
+    assert.equal(summary.status, 200, JSON.stringify(summary.body));
+    assert.equal(summary.body.data.statistics.totalClasses, 1);
+    checks++;
+    const snapshot = await get('/workspace/staff');
+    assert.equal(snapshot.status, 200, JSON.stringify(snapshot.body));
+    assert.ok(
+      snapshot.body.data.data.staff.every(
+        (s) => s.branchId === branches.A.branch.id,
+      ),
+    );
+    checks++;
+    const settings = await get('/system-settings');
+    assert.equal(settings.status, 200, JSON.stringify(settings.body));
+    assert.ok(
+      settings.body.data.staff.every(
+        (s) => s.branchId === branches.A.branch.id,
+      ),
+    );
+    assert.ok(settings.body.data.roles.every((r) => r.code !== 'super_admin'));
+    assert.ok(
+      settings.body.data.roles.find((r) => r.code === 'branch_admin').protected,
+    );
+    checks++;
+    const batch = await request(http)
+      .post('/workspace/schedules')
+      .auth(a.accessToken, { type: 'bearer' })
+      .send({
+        schedules: [
+          {
+            classId: branches.A.cls.id,
+            teacherId: branches.B.staff.id,
+            branchId: branches.A.branch.id,
+            startAt: '2027-01-01T10:00:00Z',
+            endAt: '2027-01-01T11:00:00Z',
+            status: 'upcoming',
+          },
+        ],
+      });
+    assert.ok(
+      [400, 403, 404, 409].includes(batch.status),
+      JSON.stringify(batch.body),
+    );
+    assert.equal(await db.getRepository(E.schedule).count(), 0);
+    checks++;
+    const currentB = await get('/student/' + branches.B.student.id, b);
+    assert.equal(currentB.status, 200);
+    assert.equal(currentB.body.data.name, 'Student B');
+    checks++;
+    const all = await get('/student', sup);
+    assert.equal(all.status, 200, JSON.stringify(all.body));
+    assert.equal(all.body.data.total, 2);
+    checks++;
+    const parallel = await Promise.all([get('/student'), get('/student', b)]);
+    assert.equal(parallel[0].body.data.data[0].id, branches.A.student.id);
+    assert.equal(parallel[1].body.data.data[0].id, branches.B.student.id);
+    checks++;
+    const operator = await login(delegatedUser.email);
+    const delegatedRead = await get('/student', operator);
+    assert.equal(delegatedRead.status, 200, JSON.stringify(delegatedRead.body));
+    assert.equal(delegatedRead.body.data.total, 1);
+    checks++;
+    const delegatedAttack = await request(http)
+      .patch('/student/' + branches.B.student.id)
+      .auth(operator.accessToken, { type: 'bearer' })
+      .send({ name: 'Delegated attack' });
+    assert.ok(
+      [403, 404].includes(delegatedAttack.status),
+      JSON.stringify(delegatedAttack.body),
+    );
+    checks++;
+    const teacher = await login(teacherUser.email);
+    const portal = await get('/portal/snapshot', teacher);
+    assert.equal(portal.status, 200, JSON.stringify(portal.body));
+    assert.deepEqual(
+      portal.body.data.classes.map((c) => c.id),
+      [branches.A.cls.id],
+    );
+    assert.deepEqual(
+      portal.body.data.students.map((s) => s.id),
+      [branches.A.student.id],
+    );
+    checks++;
+    assert.equal(
+      (
+        await db.query(
+          "SELECT NULLIF(current_setting('crm.branch_id',true),'') AS scope",
+        )
+      )[0].scope,
+      null,
+    );
+    checks++;
+    console.log(
+      JSON.stringify({
+        passed: checks,
+        engine: 'PostgreSQL/PGlite TCP + TypeORM + Nest HTTP',
+        protectedEntities: db.entityMetadatas.length,
+        productionDatabaseTouched: false,
+      }),
+    );
+  } finally {
+    if (app) await app.close();
+    if (db?.isInitialized) await db.destroy();
+    await socket.stop();
+    await embedded.close();
+    if (oldSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = oldSecret;
+  }
+})().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

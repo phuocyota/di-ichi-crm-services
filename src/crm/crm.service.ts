@@ -1,3 +1,4 @@
+import { isAdministrator } from 'src/common/branch-scope/administrator';
 import {
   BadRequestException,
   ConflictException,
@@ -92,7 +93,7 @@ export class CrmService {
     emailInput: string,
     user: JwtPayload,
   ) {
-    if (user.userType !== UserType.ADMIN)
+    if (!isAdministrator(user.userType))
       throw new ForbiddenException('Chỉ admin được tạo tài khoản học viên');
     const email = this.studentEmail(emailInput);
     const passwordHash = await hash(STUDENT_INITIAL_PASSWORD, 12);

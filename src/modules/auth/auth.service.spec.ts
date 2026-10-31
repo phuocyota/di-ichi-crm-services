@@ -4,6 +4,7 @@ import * as jwt from 'jsonwebtoken';
 import { DataType, newDb } from 'pg-mem';
 import { DataSource } from 'typeorm';
 import { UserType } from 'src/common/enum/user-type.enum';
+import { StudentStatus } from 'src/common/enum/student-status.enum';
 import { CRM_ENTITIES, CRM_ENTITY_MAP } from '../entities';
 import { UserStatus } from '../user-account/user-account.enum';
 import { AuthService } from './auth.service';
@@ -96,7 +97,7 @@ describe('AuthService integration', () => {
         code: 'TEST-STUDENT',
         branchId: branch.id,
         name: 'Học sinh thử nghiệm',
-        status: 'active',
+        status: StudentStatus.ACTIVE,
         birthDateEstimated: false,
       });
     const studentUser = await dataSource
@@ -121,18 +122,53 @@ describe('AuthService integration', () => {
     if (dataSource?.isInitialized) await dataSource.destroy();
   });
 
-  it('trả response ngắn gọn và cập nhật lần đăng nhập cuối', async () => {
+  it('rejects an orphan account even if it holds the legacy super_admin role', async () => {
+    await expect(
+      service.login({
+        email: 'admin@example.com',
+        password: 'StrongPassword123',
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+  });
+  it('returns explicit branch scope and updates the last login for a linked ADMIN', async () => {
+    const branch = await dataSource
+      .getRepository(CRM_ENTITY_MAP.branch)
+      .findOneByOrFail({ code: 'TEST-BRANCH' });
+    const staff = await dataSource.getRepository(CRM_ENTITY_MAP.staff).save({
+      code: 'TEST-ADMIN',
+      branchId: branch.id,
+      name: 'Branch admin',
+      type: UserType.ADMIN,
+      status: 'active',
+    });
+    const admin = await dataSource
+      .getRepository(CRM_ENTITY_MAP.userAccount)
+      .save({
+        staffId: staff.id,
+        email: 'branch.admin@example.com',
+        passwordHash: await hash('StrongPassword123', 4),
+        status: UserStatus.ACTIVE,
+      });
     const result = await service.login({
-      email: 'ADMIN@example.com',
+      email: 'BRANCH.ADMIN@example.com',
       password: 'StrongPassword123',
     });
 
     expect(Object.keys(result).sort()).toEqual(
-      ['accessToken', 'deviceId', 'userId', 'userType'].sort(),
+      [
+        'accessToken',
+        'deviceId',
+        'userId',
+        'userType',
+        'branchId',
+        'adminScope',
+      ].sort(),
     );
     expect(typeof result.accessToken).toBe('string');
     expect(typeof result.deviceId).toBe('string');
-    expect(result.userId).toBe(userId);
+    expect(result.userId).toBe(admin.id);
+    expect(result.adminScope).toBe('branch');
+    expect(result.branchId).toBe(branch.id);
     expect(result.userType).toBe(UserType.ADMIN);
     const payload = jwt.verify(result.accessToken, jwtSecret) as {
       userId: string;
@@ -142,7 +178,7 @@ describe('AuthService integration', () => {
       exp: number;
     };
     expect(payload).toMatchObject({
-      userId,
+      userId: admin.id,
       userType: UserType.ADMIN,
       deviceId: result.deviceId,
     });
@@ -150,7 +186,7 @@ describe('AuthService integration', () => {
 
     const user = await dataSource
       .getRepository(CRM_ENTITY_MAP.userAccount)
-      .findOneByOrFail({ id: userId });
+      .findOneByOrFail({ id: admin.id });
     expect(user.lastLoginAt).toBeInstanceOf(Date);
   });
 

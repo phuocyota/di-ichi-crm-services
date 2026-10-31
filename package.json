@@ -22,7 +22,9 @@
     "typeorm": "node -r ts-node/register -r tsconfig-paths/register ./node_modules/typeorm/cli.js -d src/database/data-source.ts",
     "migration:run": "npm run typeorm -- migration:run",
     "migration:revert": "npm run typeorm -- migration:revert",
-    "generate:crud": "node -r ts-node/register scripts/generate-crud.mjs"
+    "generate:crud": "node -r ts-node/register scripts/generate-crud.mjs",
+    "test:branch-db": "node scripts/verify-branch-security.cjs",
+    "test:branch-http": "node scripts/verify-branch-http.cjs"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.1",
@@ -47,6 +49,8 @@
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.5.13",
+    "@electric-sql/pglite-socket": "^0.2.16",
     "@eslint/eslintrc": "^3.2.0",
     "@eslint/js": "^9.18.0",
     "@nestjs/cli": "^11.0.0",

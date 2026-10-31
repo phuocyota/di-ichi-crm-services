@@ -1,3 +1,4 @@
+import { isAdministrator } from 'src/common/branch-scope/administrator';
 import {
   BadRequestException,
   ConflictException,
@@ -6,7 +7,6 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { DataSource, In } from 'typeorm';
-import { UserType } from 'src/common/enum/user-type.enum';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { CRM_ENTITY_MAP as E } from '../entities';
 import { WorkspaceRecordEntity } from './workspace-record.entity';
@@ -155,7 +155,7 @@ export class WorkspaceService {
     return { recipientCount: accounts.length, channel: 'in-app' };
   }
   private admin(user: JwtPayload) {
-    if (user.userType !== UserType.ADMIN)
+    if (!isAdministrator(user.userType))
       throw new ForbiddenException('Chức năng quản trị dành cho ADMIN');
   }
   async snapshot(user: JwtPayload, area: string) {

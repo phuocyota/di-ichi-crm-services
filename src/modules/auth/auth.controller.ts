@@ -1,4 +1,11 @@
-import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Post,
+} from '@nestjs/common';
 import {
   ApiOkResponse,
   ApiOperation,
@@ -21,6 +28,13 @@ import {
 @Controller('auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
+
+  @Public()
+  @Get('security-capabilities')
+  @ApiOperation({ summary: 'Khả năng bảo vệ tài khoản admin theo chi nhánh' })
+  securityCapabilities() {
+    return this.authService.securityCapabilities();
+  }
 
   @Post('student/change-password')
   @HttpCode(HttpStatus.OK)

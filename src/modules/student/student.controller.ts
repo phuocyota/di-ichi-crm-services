@@ -133,7 +133,7 @@ export class StudentController {
 
   @Get('sale-options')
   @Permission('student.read')
-  @Roles(UserType.ADMIN)
+  @Roles(UserType.ADMIN, UserType.SUPER_ADMIN)
   @UseGuards(RolesGuard)
   @ApiOperation({ summary: 'Danh sách Sale hoạt động theo cơ sở' })
   getSaleOptions(@Query() query: StudentSaleOptionsQueryDto) {
@@ -142,7 +142,7 @@ export class StudentController {
 
   @Patch(':id/sale')
   @Permission('student.update')
-  @Roles(UserType.ADMIN)
+  @Roles(UserType.ADMIN, UserType.SUPER_ADMIN)
   @UseGuards(RolesGuard)
   @ApiOperation({
     summary: 'Gán, chuyển hoặc bỏ Sale phụ trách học viên/ứng viên',
@@ -158,7 +158,7 @@ export class StudentController {
 
   @Get(':id/profile')
   @Permission('student.read')
-  @Roles(UserType.ADMIN)
+  @Roles(UserType.ADMIN, UserType.SUPER_ADMIN)
   @UseGuards(RolesGuard)
   @ApiOperation({ summary: 'Hồ sơ học viên theo section, có phân trang' })
   getProfile(
@@ -171,7 +171,7 @@ export class StudentController {
 
   @Post(':id/account')
   @Permission('student.update')
-  @Roles(UserType.ADMIN)
+  @Roles(UserType.ADMIN, UserType.SUPER_ADMIN)
   @UseGuards(RolesGuard)
   @ApiOperation({
     summary: 'Tạo tài khoản đăng nhập cho học viên cũ chưa có user',
@@ -189,7 +189,7 @@ export class StudentController {
 
   @Post(':id/transfer-class')
   @Permission('student.update')
-  @Roles(UserType.ADMIN)
+  @Roles(UserType.ADMIN, UserType.SUPER_ADMIN)
   @UseGuards(RolesGuard)
   @ApiOperation({ summary: 'Nghiệp vụ học viên: transfer-class' })
   transferClass(
@@ -202,7 +202,7 @@ export class StudentController {
 
   @Post(':id/reserve')
   @Permission('student.update')
-  @Roles(UserType.ADMIN)
+  @Roles(UserType.ADMIN, UserType.SUPER_ADMIN)
   @UseGuards(RolesGuard)
   @ApiOperation({ summary: 'Nghiệp vụ học viên: reserve' })
   reserve(
@@ -215,7 +215,7 @@ export class StudentController {
 
   @Post(':id/stop')
   @Permission('student.update')
-  @Roles(UserType.ADMIN)
+  @Roles(UserType.ADMIN, UserType.SUPER_ADMIN)
   @UseGuards(RolesGuard)
   @ApiOperation({ summary: 'Nghiệp vụ học viên: stop' })
   stop(
@@ -228,7 +228,7 @@ export class StudentController {
 
   @Post(':id/extend-enrollment')
   @Permission('student.update')
-  @Roles(UserType.ADMIN)
+  @Roles(UserType.ADMIN, UserType.SUPER_ADMIN)
   @UseGuards(RolesGuard)
   @ApiOperation({ summary: 'Nghiệp vụ học viên: extend-enrollment' })
   extendEnrollment(

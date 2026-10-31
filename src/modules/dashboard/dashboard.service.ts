@@ -1,10 +1,10 @@
+import { isAdministrator } from 'src/common/branch-scope/administrator';
 import {
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { UserType } from 'src/common/enum/user-type.enum';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { GetOverviewDashboardDto } from './dto/overview-dashboard.dto';
 
@@ -114,7 +114,7 @@ export class DashboardService {
         query.branchId,
         query.timezone,
         query.date,
-        user.userType === UserType.ADMIN ? null : user.userId,
+        isAdministrator(user.userType) ? null : user.userId,
       ],
     );
     const [appointmentSummaryRows, appointments] = await Promise.all([
@@ -225,7 +225,7 @@ export class DashboardService {
   }
 
   private async ensureBranchAccess(branchId: string, user: JwtPayload) {
-    if (user.userType !== UserType.ADMIN) {
+    if (!isAdministrator(user.userType)) {
       const rows = await this.dataSource.query<Array<{ branch_id: string }>>(
         `
           SELECT staff.branch_id

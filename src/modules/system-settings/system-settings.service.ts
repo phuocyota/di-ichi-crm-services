@@ -1,3 +1,4 @@
+import { isAdministrator } from 'src/common/branch-scope/administrator';
 import {
   BadRequestException,
   ConflictException,
@@ -21,12 +22,12 @@ import { UserStatus } from '../user-account/user-account.enum';
 import { SettingsEmployeeDto, SettingsRoleDto } from './system-settings.dto';
 
 const reserved = (code: string) =>
-  ['super_admin', 'student'].includes(code.toLowerCase());
+  ['super_admin', 'branch_admin', 'student'].includes(code.toLowerCase());
 @Injectable()
 export class SystemSettingsService {
   constructor(private readonly db: DataSource) {}
   private admin(user: JwtPayload) {
-    if (user.userType !== UserType.ADMIN)
+    if (!isAdministrator(user.userType))
       throw new ForbiddenException('Cài đặt hệ thống dành cho admin');
   }
   private async write<T>(callback: (manager: EntityManager) => Promise<T>) {
@@ -129,7 +130,12 @@ export class SystemSettingsService {
           students.find((s) => s.id === a.studentId)?.name ||
           a.email,
       })),
-      roles: roles.map((r) => ({ ...r, protected: reserved(r.code) })),
+      roles: roles.map((r) => ({
+        ...r,
+        protected:
+          reserved(r.code) ||
+          (user.userType === UserType.ADMIN && !r.scopeBranchId),
+      })),
       permissions,
       rolePermissions,
       userRoles,

@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { sanitizeData } from '../utils/sanitize-data.util';
+import { QueryFailedError } from 'typeorm';
 
 /**
  * Interface cho response lỗi chuẩn
@@ -38,7 +39,15 @@ export class AllExceptionsFilter implements ExceptionFilter {
     let message = 'Lỗi hệ thống không xác định';
     let error = 'Internal Server Error';
 
-    if (exception instanceof HttpException) {
+    if (
+      exception instanceof QueryFailedError &&
+      (exception.driverError as { code?: string }).code === '42501'
+    ) {
+      statusCode = HttpStatus.FORBIDDEN;
+      message =
+        'Không có quyền thao tác dữ liệu ngoài chi nhánh hoặc cấu hình hệ thống';
+      error = 'Forbidden';
+    } else if (exception instanceof HttpException) {
       statusCode = exception.getStatus();
       const exceptionResponse = exception.getResponse();
 

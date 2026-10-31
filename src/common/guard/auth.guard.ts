@@ -13,6 +13,12 @@ import { Request } from 'express';
 import { DataSource } from 'typeorm';
 import { UserAccountEntity } from 'src/modules/user-account/user-account.entity';
 import { UserStatus } from 'src/modules/user-account/user-account.enum';
+import { UserType } from '../enum/user-type.enum';
+import { StaffEntity } from 'src/modules/staff/staff.entity';
+import { BranchEntity } from 'src/modules/branch/branch.entity';
+import { UserRoleEntity } from 'src/modules/user-role/user-role.entity';
+import { StudentEntity } from 'src/modules/student/student.entity';
+import { StudentStatus } from '../enum/student-status.enum';
 
 type AuthenticatedRequest = Request & { user?: JwtPayload };
 
@@ -71,6 +77,67 @@ export class AuthGuard implements CanActivate {
       version !== Number(account.tokenVersion)
     ) {
       throw new UnauthorizedException('Phiên đăng nhập đã hết hiệu lực');
+    }
+    if (decoded.userType === UserType.STUDENT) {
+      const student = account.studentId
+        ? await this.dataSource
+            .getRepository(StudentEntity)
+            .findOneBy({ id: account.studentId })
+        : null;
+      const branch = student
+        ? await this.dataSource
+            .getRepository(BranchEntity)
+            .findOneBy({ id: student.branchId })
+        : null;
+      if (
+        !student ||
+        student.deletedAt ||
+        student.status !== StudentStatus.ACTIVE ||
+        !branch ||
+        branch.status.toLowerCase() !== 'active' ||
+        (decoded.branchId && decoded.branchId !== branch.id)
+      )
+        throw new UnauthorizedException(
+          'Học viên hoặc chi nhánh không còn hoạt động',
+        );
+      decoded.branchId = branch.id;
+    } else {
+      const staff = account.staffId
+        ? await this.dataSource
+            .getRepository(StaffEntity)
+            .findOneBy({ id: account.staffId })
+        : null;
+      const type = staff?.type
+        .trim()
+        .toUpperCase()
+        .replace(/[\s-]+/g, '_');
+      const branch = staff
+        ? await this.dataSource
+            .getRepository(BranchEntity)
+            .findOneBy({ id: staff.branchId })
+        : null;
+      if (
+        !staff ||
+        staff.deletedAt ||
+        staff.status.toLowerCase() !== 'active' ||
+        !branch ||
+        branch.status.toLowerCase() !== 'active' ||
+        type !== decoded.userType ||
+        (decoded.branchId && decoded.branchId !== branch.id)
+      )
+        throw new UnauthorizedException(
+          'Quyền hoặc chi nhánh tài khoản đã thay đổi. Vui lòng đăng nhập lại.',
+        );
+      if (decoded.userType === UserType.SUPER_ADMIN) {
+        const roles = await this.dataSource
+          .getRepository(UserRoleEntity)
+          .find({ where: { userId: account.id }, relations: { role: true } });
+        if (!roles.some((r) => r.role.code === 'super_admin'))
+          throw new UnauthorizedException(
+            'Tài khoản không có quyền quản trị toàn hệ thống',
+          );
+      }
+      decoded.branchId = branch.id;
     }
     request.user = decoded;
     return true;

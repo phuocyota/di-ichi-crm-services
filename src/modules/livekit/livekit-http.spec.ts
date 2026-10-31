@@ -21,6 +21,8 @@ import { LiveClassroomController } from '../live-classroom/live-classroom.contro
 import { LiveClassroomService } from '../live-classroom/live-classroom.service';
 import { LiveClassroomGateway } from '../live-classroom/live-classroom.gateway';
 import { UserAccountEntity } from '../user-account/user-account.entity';
+import { StaffEntity } from '../staff/staff.entity';
+import { BranchEntity } from '../branch/branch.entity';
 import { DataSource } from 'typeorm';
 import { LiveKitModule } from './livekit.module';
 import { LiveKitWebhookService } from './livekit-webhook.service';
@@ -43,6 +45,8 @@ describe('LiveKit HTTP contract', () => {
   const handle = jest.fn();
   const kickParticipant = jest.fn();
   const secret = 'webhook-test-secret-with-enough-length';
+  const branchId = randomUUID(),
+    staffId = randomUUID();
   const body = JSON.stringify({
     event: 'room_finished',
     room: { name: 'schedule-test', sid: 'RM_test' },
@@ -68,8 +72,25 @@ describe('LiveKit HTTP contract', () => {
         {
           provide: DataSource,
           useValue: {
-            getRepository: () => ({
-              findOneBy: async () => ({ status: 'ACTIVE', tokenVersion: 0 }),
+            getRepository: (entity: unknown) => ({
+              findOneBy: (where: { id: string }) =>
+                Promise.resolve(
+                  entity === StaffEntity
+                    ? {
+                        id: staffId,
+                        branchId,
+                        type: UserType.TEACHER,
+                        status: 'active',
+                      }
+                    : entity === BranchEntity
+                      ? { id: branchId, status: 'active' }
+                      : {
+                          id: where.id,
+                          staffId,
+                          status: 'ACTIVE',
+                          tokenVersion: 0,
+                        },
+                ),
             }),
           },
         },

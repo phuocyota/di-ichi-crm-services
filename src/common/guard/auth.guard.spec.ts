@@ -4,11 +4,24 @@ import { DataSource } from 'typeorm';
 import * as jwt from 'jsonwebtoken';
 import { AuthGuard } from './auth.guard';
 import { UserType } from '../enum/user-type.enum';
+import { StaffEntity } from 'src/modules/staff/staff.entity';
+import { BranchEntity } from 'src/modules/branch/branch.entity';
+import { UserAccountEntity } from 'src/modules/user-account/user-account.entity';
+import { UserRoleEntity } from 'src/modules/user-role/user-role.entity';
+import { StudentEntity } from 'src/modules/student/student.entity';
 
 describe('AuthGuard token lifecycle', () => {
   const previousSecret = process.env.JWT_SECRET;
   const secret = 'guard-lifecycle-tests';
-  const findOneBy = jest.fn();
+  const findOneBy = jest.fn<
+    Promise<{
+      id?: string;
+      status: string;
+      tokenVersion: number;
+      lockedAt?: Date | null;
+    } | null>,
+    unknown[]
+  >();
   const reflector = new Reflector();
   let guard: AuthGuard;
   const token = (version?: number, expiresIn = 600) =>
@@ -40,7 +53,32 @@ describe('AuthGuard token lifecycle', () => {
       lockedAt: null,
     });
     guard = new AuthGuard(reflector, {
-      getRepository: () => ({ findOneBy }),
+      getRepository: (entity) =>
+        entity === StudentEntity
+          ? {
+              findOneBy: () =>
+                Promise.resolve({
+                  id: 'student-1',
+                  branchId: '11111111-1111-4111-8111-111111111111',
+                  status: 'active',
+                }),
+            }
+          : entity === BranchEntity
+            ? {
+                findOneBy: () =>
+                  Promise.resolve({
+                    id: '11111111-1111-4111-8111-111111111111',
+                    status: 'active',
+                  }),
+              }
+            : {
+                findOneBy: async (...args: unknown[]) => {
+                  const row = await findOneBy(...args);
+                  return row
+                    ? { id: 'user-1', studentId: 'student-1', ...row }
+                    : row;
+                },
+              },
     } as unknown as DataSource);
   });
   afterAll(() => {
@@ -88,5 +126,93 @@ describe('AuthGuard token lifecycle', () => {
     await expect(guard.canActivate(context(signed))).rejects.toMatchObject({
       status: 401,
     });
+  });
+});
+
+describe('Administrator branch identity', () => {
+  const secret = 'isolated-admin-identity';
+  const branchId = '11111111-1111-4111-8111-111111111111';
+  const previous = process.env.JWT_SECRET;
+  beforeAll(() => {
+    process.env.JWT_SECRET = secret;
+  });
+  afterAll(() => {
+    if (previous === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = previous;
+  });
+  function setup(type = 'ADMIN', role = 'branch_admin') {
+    const account = {
+      id: 'user-1',
+      staffId: 'staff-1',
+      status: 'ACTIVE',
+      lockedAt: null,
+      tokenVersion: 0,
+    };
+    const staff = {
+      id: 'staff-1',
+      type,
+      branchId,
+      status: 'active',
+      deletedAt: null,
+    };
+    const branches = { id: branchId, status: 'active' };
+    const repos = new Map<unknown, unknown>([
+      [UserAccountEntity, { findOneBy: () => Promise.resolve(account) }],
+      [StaffEntity, { findOneBy: () => Promise.resolve(staff) }],
+      [BranchEntity, { findOneBy: () => Promise.resolve(branches) }],
+      [
+        UserRoleEntity,
+        { find: () => Promise.resolve([{ role: { code: role } }]) },
+      ],
+    ]);
+    const guard = new AuthGuard(new Reflector(), {
+      getRepository: (t) => repos.get(t),
+    } as unknown as DataSource);
+    const request: {
+      headers: { authorization?: string };
+      user?: { branchId?: string };
+    } = { headers: {} };
+    const context = (userType: UserType, claimed?: string) => {
+      request.headers.authorization =
+        'Bearer ' +
+        jwt.sign({ userId: account.id, userType, branchId: claimed }, secret);
+      return {
+        getHandler: () => function route() {},
+        getClass: () => class Controller {},
+        switchToHttp: () => ({ getRequest: () => request }),
+      } as unknown as ExecutionContext;
+    };
+    return { guard, context, request, staff };
+  }
+  it('derives branch from current DB staff even for a legacy token without branchId', async () => {
+    const { guard, context, request } = setup();
+    await guard.canActivate(context(UserType.ADMIN));
+    expect(request.user?.branchId).toBe(branchId);
+  });
+  it('rejects a token retaining an old/foreign branch', async () => {
+    const { guard, context } = setup();
+    await expect(
+      guard.canActivate(
+        context(UserType.ADMIN, '22222222-2222-4222-8222-222222222222'),
+      ),
+    ).rejects.toMatchObject({ status: 401 });
+  });
+  it('does not accept SUPER_ADMIN claims for an ordinary ADMIN even with legacy super_admin role', async () => {
+    const { guard, context } = setup('ADMIN', 'super_admin');
+    await expect(
+      guard.canActivate(context(UserType.SUPER_ADMIN, branchId)),
+    ).rejects.toMatchObject({ status: 401 });
+  });
+  it('requires both explicit system staff type and the protected system role', async () => {
+    const missing = setup('SUPER_ADMIN', 'branch_admin');
+    await expect(
+      missing.guard.canActivate(
+        missing.context(UserType.SUPER_ADMIN, branchId),
+      ),
+    ).rejects.toMatchObject({ status: 401 });
+    const valid = setup('SUPER_ADMIN', 'super_admin');
+    await expect(
+      valid.guard.canActivate(valid.context(UserType.SUPER_ADMIN, branchId)),
+    ).resolves.toBe(true);
   });
 });

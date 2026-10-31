@@ -29,7 +29,7 @@ import {
 @ApiTags('Cài đặt hệ thống')
 @ApiBearerAuth('access-token')
 @Controller('system-settings')
-@Roles(UserType.ADMIN)
+@Roles(UserType.ADMIN, UserType.SUPER_ADMIN)
 @UseGuards(RolesGuard)
 export class SystemSettingsController {
   constructor(private readonly service: SystemSettingsService) {}

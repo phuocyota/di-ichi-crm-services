@@ -1,3 +1,4 @@
+import { isAdministrator } from 'src/common/branch-scope/administrator';
 import {
   BadRequestException,
   ConflictException,
@@ -7,7 +8,6 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Brackets, IsNull, Repository } from 'typeorm';
-import { UserType } from 'src/common/enum/user-type.enum';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { BranchEntity } from '../branch/branch.entity';
 import { StudentEntity } from '../student/student.entity';
@@ -222,7 +222,7 @@ export class CandidateAppointmentService {
         'Chi nhánh không tồn tại hoặc chưa hoạt động',
       );
     }
-    if (user.userType === UserType.ADMIN) return;
+    if (isAdministrator(user.userType)) return;
     const account = await this.appointmentRepo.manager
       .getRepository(UserAccountEntity)
       .findOne({ where: { id: user.userId }, relations: { staff: true } });

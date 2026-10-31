@@ -1,10 +1,10 @@
+import { isAdministrator } from 'src/common/branch-scope/administrator';
 import {
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { DataSource, In, IsNull } from 'typeorm';
-import { UserType } from 'src/common/enum/user-type.enum';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { UserAccountEntity } from '../user-account/user-account.entity';
 import { StudentEntity } from './student.entity';
@@ -32,7 +32,7 @@ export class StudentProfileService {
     user: JwtPayload,
   ) {
     // This aggregate includes financial and academic records. Do not expose it through student.read alone.
-    if (user.userType !== UserType.ADMIN)
+    if (!isAdministrator(user.userType))
       throw new ForbiddenException('Hồ sơ tổng hợp này dành cho admin.');
     const record = await this.dataSource.getRepository(StudentEntity).findOne({
       where: { id, deletedAt: IsNull() },

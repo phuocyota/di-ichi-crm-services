@@ -156,7 +156,7 @@ describe('System Settings real database and HTTP workflow', () => {
         'Authorization',
         `Bearer ${sign({ ...admin, userType: UserType.TEACHER })}`,
       )
-      .expect(403);
+      .expect(401); // Token role no longer matches the authoritative staff record.
     await request(app.getHttpServer())
       .post('/system-settings/employees')
       .set('Authorization', `Bearer ${sign(admin)}`)
