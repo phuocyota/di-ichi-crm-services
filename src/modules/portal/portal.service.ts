@@ -332,7 +332,7 @@ export class PortalService {
     if (!ctx.student) content.published = input.published !== false;
     if (['lesson', 'material'].includes(dto.kind)) {
       if (input.fileId && typeof input.fileId !== 'string')
-        throw new BadRequestException('T?p kh?ng h?p l?');
+        throw new BadRequestException('Tệp không hợp lệ');
       if (typeof input.fileId === 'string')
         await this.ownFiles(jwt, [input.fileId]);
       content.fileId = typeof input.fileId === 'string' ? input.fileId : null;
@@ -375,7 +375,7 @@ export class PortalService {
         throw new BadRequestException('Giờ đóng phải sau giờ mở');
       content.questions = input.questions.map((raw: unknown) => {
         if (!raw || typeof raw !== 'object')
-          throw new BadRequestException('C?u h?i kh?ng h?p l?');
+          throw new BadRequestException('Câu hỏi không hợp lệ');
         const q = raw as Record<string, unknown>;
         if (
           !q ||
