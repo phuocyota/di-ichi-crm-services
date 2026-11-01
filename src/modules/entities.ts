@@ -1,4 +1,5 @@
 import { BranchEntity } from './branch/branch.entity';
+import { LibraryLessonEntity, LibraryAssetEntity } from './lesson-library/lesson-library.entity';
 import { WorkspaceRecordEntity } from './workspace/workspace-record.entity';
 import { PortalRecordEntity } from './portal/portal-record.entity';
 import { RoomEntity } from './room/room.entity';
@@ -56,6 +57,8 @@ import { LiveKitRecordingEntity } from './livekit/livekit-recording.entity';
 import { LiveKitSessionEntity } from './livekit/livekit-session.entity';
 
 export const CRM_ENTITIES = [
+  LibraryLessonEntity,
+  LibraryAssetEntity,
   WorkspaceRecordEntity,
   PortalRecordEntity,
   BranchEntity,

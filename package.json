@@ -24,7 +24,8 @@
     "migration:revert": "npm run typeorm -- migration:revert",
     "generate:crud": "node -r ts-node/register scripts/generate-crud.mjs",
     "test:branch-db": "node scripts/verify-branch-security.cjs",
-    "test:branch-http": "node scripts/verify-branch-http.cjs"
+    "test:branch-http": "node scripts/verify-branch-http.cjs",
+    "test:lesson-library": "node scripts/verify-lesson-library.cjs"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.1",

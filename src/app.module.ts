@@ -22,6 +22,7 @@ import { StudentImportModule } from './modules/student-import/student-import.mod
 import { PortalModule } from './modules/portal/portal.module';
 import { SystemSettingsModule } from './modules/system-settings/system-settings.module';
 import { WorkspaceModule } from './modules/workspace/workspace.module';
+import { LessonLibraryModule } from './modules/lesson-library/lesson-library.module';
 
 @Module({
   imports: [
@@ -37,6 +38,7 @@ import { WorkspaceModule } from './modules/workspace/workspace.module';
     PortalModule,
     SystemSettingsModule,
     WorkspaceModule,
+    LessonLibraryModule,
     ...CRM_MODULES,
   ],
   controllers: [AppController],
