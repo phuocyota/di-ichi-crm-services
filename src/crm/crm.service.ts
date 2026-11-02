@@ -5,6 +5,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { resolveStudentSale } from 'src/modules/student/student-sale.helper';
 import { hash } from 'bcryptjs';
@@ -126,6 +127,7 @@ export class CrmService {
           String(data.email),
           studentPasswordHash!,
           user.userId,
+          user.branchId,
         );
       }
       await this.recalculateFromResource(manager, definition.name, saved);
@@ -162,6 +164,7 @@ export class CrmService {
         email,
         passwordHash,
         user.userId,
+        user.branchId,
       );
       await students.update(studentId, { email, updatedBy: user.userId });
       return {
@@ -179,6 +182,7 @@ export class CrmService {
     email: string,
     passwordHash: string,
     actorId: string,
+    branchId?: string,
   ) {
     const accounts = manager.getRepository(CRM_ENTITY_MAP.userAccount);
     const account = await accounts.save(
@@ -191,8 +195,17 @@ export class CrmService {
       }),
     );
     const roles = manager.getRepository(CRM_ENTITY_MAP.role);
-    await roles.upsert({ code: 'student', name: 'Học sinh' }, ['code']);
-    const role = await roles.findOneByOrFail({ code: 'student' });
+    let role = await roles.findOneBy({ code: 'student' });
+    // Canonical roles are shared, read-only configuration for branch accounts.
+    // An upsert would attempt to update that shared row even when it exists.
+    if (!role) {
+      if (branchId)
+        throw new ServiceUnavailableException(
+          'Chưa cấu hình vai trò Học sinh. Vui lòng liên hệ quản trị hệ thống.',
+        );
+      await roles.upsert({ code: 'student', name: 'Học sinh' }, ['code']);
+      role = await roles.findOneByOrFail({ code: 'student' });
+    }
     await manager
       .getRepository(CRM_ENTITY_MAP.userRole)
       .save({ userId: account.id, roleId: role.id, createdBy: actorId });

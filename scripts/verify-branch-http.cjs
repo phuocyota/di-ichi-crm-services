@@ -393,6 +393,33 @@ const {
       null,
     );
     checks++;
+    const createdStudent = await request(http)
+      .post('/student')
+      .auth(a.accessToken, { type: 'bearer' })
+      .send({
+        code: 'NEW-STUDENT-A',
+        name: 'Student created by branch admin',
+        branchId: branches.A.branch.id,
+        email: 'new-student-a@test.local',
+        status: 'active',
+        enrollmentDate: '2026-11-02',
+      });
+    assert.equal(
+      createdStudent.status,
+      201,
+      JSON.stringify(createdStudent.body),
+    );
+    const studentId = createdStudent.body.data.id;
+    assert.equal((await get('/student/' + studentId, b)).status, 404);
+    const studentLogin = await request(http)
+      .post('/auth/student/login')
+      .send({ email: 'new-student-a@test.local', password: '123456' });
+    assert.equal(studentLogin.status, 200, JSON.stringify(studentLogin.body));
+    const sharedStudentRole = await db
+      .getRepository(E.role)
+      .findOneByOrFail({ code: 'student' });
+    assert.equal(sharedStudentRole.scopeBranchId, null);
+    checks += 4;
     console.log(
       JSON.stringify({
         passed: checks,
