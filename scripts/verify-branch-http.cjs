@@ -678,6 +678,103 @@ const {
       .findOneByOrFail({ code: 'student' });
     assert.equal(sharedStudentRole.scopeBranchId, null);
     checks += 4;
+    const quickClass = await request(http)
+      .post('/class')
+      .auth(a.accessToken, { type: 'bearer' })
+      .send({
+        code: 'QUICK-TEACHER-CLASS-A',
+        name: 'Class awaiting a teacher',
+        courseId: branches.A.course.id,
+        maxSize: 20,
+        startDate: '2026-11-02',
+        endDate: '2026-11-04',
+        status: 'upcoming',
+        repeatUntilEnd: true,
+        weeklySchedule: [{ weekday: 1, startTime: '18:00', endTime: '20:00' }],
+      });
+    assert.equal(quickClass.status, 201, JSON.stringify(quickClass.body));
+    const quickId = quickClass.body.data.id,
+      teacherRequestId = require('node:crypto').randomUUID();
+    const createTeacher = (session, body) =>
+      request(http)
+        .post('/class/' + quickId + '/teachers/quick-create')
+        .auth(session.accessToken, { type: 'bearer' })
+        .send(body);
+    const teacherInput = {
+      requestId: teacherRequestId,
+      name: 'New quick teacher A',
+      email: 'quick-teacher-a@test.local',
+      assignToClass: false,
+    };
+    assert.equal((await createTeacher(b, teacherInput)).status, 404);
+    assert.equal((await createTeacher(teacher, teacherInput)).status, 403);
+    assert.equal(
+      (
+        await createTeacher(a, {
+          ...teacherInput,
+          branchId: branches.B.branch.id,
+        })
+      ).status,
+      400,
+    );
+    const profileOnly = await createTeacher(a, teacherInput);
+    assert.equal(profileOnly.status, 201, JSON.stringify(profileOnly.body));
+    assert.equal(profileOnly.body.data.teacher.id, teacherRequestId);
+    assert.equal(profileOnly.body.data.teacher.branchId, branches.A.branch.id);
+    assert.equal(profileOnly.body.data.teacher.type, 'TEACHER');
+    assert.equal(profileOnly.body.data.assignment, null);
+    assert.ok(
+      (await get('/workspace/schedule-alerts')).body.data.some(
+        (alert) => alert.classId === quickId,
+      ),
+    );
+    const linked = await createTeacher(a, {
+      ...teacherInput,
+      assignToClass: true,
+    });
+    assert.equal(linked.status, 201, JSON.stringify(linked.body));
+    assert.equal(linked.body.data.assignment.staffId, teacherRequestId);
+    const retriedTeacher = await createTeacher(a, {
+      ...teacherInput,
+      assignToClass: true,
+    });
+    assert.equal(
+      retriedTeacher.status,
+      201,
+      JSON.stringify(retriedTeacher.body),
+    );
+    assert.equal(
+      await db.getRepository(E.staff).countBy({ id: teacherRequestId }),
+      1,
+    );
+    assert.equal(
+      await db
+        .getRepository(E.classStaff)
+        .countBy({ classId: quickId, staffId: teacherRequestId }),
+      1,
+    );
+    assert.equal(
+      await db
+        .getRepository(E.userAccount)
+        .countBy({ staffId: teacherRequestId }),
+      0,
+    );
+    assert.ok(
+      !(await get('/workspace/schedule-alerts')).body.data.some(
+        (alert) => alert.classId === quickId,
+      ),
+    );
+    const duplicateId = require('node:crypto').randomUUID();
+    assert.equal(
+      (await createTeacher(a, { ...teacherInput, requestId: duplicateId }))
+        .status,
+      409,
+    );
+    assert.equal(
+      await db.getRepository(E.staff).countBy({ id: duplicateId }),
+      0,
+    );
+    checks += 16;
     console.log(
       JSON.stringify({
         passed: checks,
