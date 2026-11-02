@@ -86,9 +86,11 @@ export class CrmService {
         const scheduleDef = this.getDefinition('classWeeklySchedule');
         const slots: Payload[] = [];
         for (const input of weekly) {
+          if (!input || typeof input !== 'object' || Array.isArray(input))
+            throw new BadRequestException('Buổi học không hợp lệ');
           const slot = await this.preparePayload(
             scheduleDef,
-            { ...input, classId: saved.id },
+            { ...(input as Payload), classId: saved.id },
             false,
           );
           if (
