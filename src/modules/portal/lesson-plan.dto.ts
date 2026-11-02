@@ -19,7 +19,19 @@ export class LessonPlanPairDto {
 }
 export class LessonPlanBlockDto {
   @IsUUID() id!: string;
-  @IsIn(['heading', 'text', 'image', 'video', 'quiz', 'matching', 'ordering'])
+  @IsIn([
+    'heading',
+    'text',
+    'image',
+    'video',
+    'quiz',
+    'matching',
+    'ordering',
+    'wheel',
+    'group-sort',
+    'open-box',
+    'memory',
+  ])
   type!: string;
   @IsString() @MaxLength(200) title!: string;
   @IsInt() @Min(0) @Max(480) minutes!: number;

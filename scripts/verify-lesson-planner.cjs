@@ -361,14 +361,12 @@ const {
       404,
     );
     await call('delete', draftPath, a.TEACHER, null, 404);
-    await db
-      .getRepository(E.classStaff)
-      .save({
-        scopeBranchId: branchA,
-        classId: fixtures.A.cls.id,
-        staffId: unassignedStaff.id,
-        role: 'teacher',
-      });
+    await db.getRepository(E.classStaff).save({
+      scopeBranchId: branchA,
+      classId: fixtures.A.cls.id,
+      staffId: unassignedStaff.id,
+      role: 'teacher',
+    });
     const assigned = await call('put', draftPath, unassigned, {
       ...input,
       revision: 2,
@@ -440,6 +438,108 @@ const {
       400,
     );
     await call('post', '', a.STUDENT, input, 403);
+    const activities = [
+      block('wheel', { sequence: ['Task A', 'Task B', 'Task C'] }),
+      block('group-sort', {
+        pairs: [
+          { left: '2', right: 'Even' },
+          { left: '3', right: 'Odd' },
+        ],
+      }),
+      block('open-box', {
+        pairs: [
+          { left: 'Question A', right: 'Answer A' },
+          { left: 'Question B', right: 'Answer B' },
+        ],
+      }),
+      block('memory', {
+        pairs: [
+          { left: 'Cat', right: 'Meo' },
+          { left: 'Dog', right: 'Cho' },
+        ],
+      }),
+    ];
+    const activityPlan = await call(
+      'post',
+      '',
+      a.TEACHER,
+      { ...input, title: 'Activity templates', blocks: activities },
+      201,
+    );
+    const activityLoaded = await call('get', '/' + activityPlan.id, a.TEACHER);
+    assert.deepEqual(activityLoaded.blocks, activities);
+    checks++;
+    await call('put', '/' + activityPlan.id, a.TEACHER, {
+      ...input,
+      title: 'Edited templates',
+      blocks: activities.map((b) => ({ ...b, body: 'Edited instructions' })),
+      revision: 1,
+    });
+    assert.ok(
+      (await call('get', '/' + activityPlan.id, a.TEACHER)).blocks.every(
+        (b) => b.body === 'Edited instructions',
+      ),
+    );
+    checks++;
+    await call(
+      'post',
+      '',
+      a.TEACHER,
+      { ...input, blocks: [block('wheel', { sequence: ['Only one'] })] },
+      400,
+    );
+    await call(
+      'post',
+      '',
+      a.TEACHER,
+      {
+        ...input,
+        blocks: [
+          block('group-sort', {
+            pairs: [
+              { left: 'A', right: 'Same group' },
+              { left: 'B', right: 'Same group' },
+            ],
+          }),
+        ],
+      },
+      400,
+    );
+    await call(
+      'post',
+      '',
+      a.TEACHER,
+      {
+        ...input,
+        blocks: [
+          block('open-box', {
+            pairs: [
+              { left: 'A', right: '' },
+              { left: 'B', right: 'Answer' },
+            ],
+          }),
+        ],
+      },
+      400,
+    );
+    await call(
+      'post',
+      '',
+      a.TEACHER,
+      {
+        ...input,
+        blocks: [
+          block('memory', {
+            pairs: [
+              { left: 'A', right: '' },
+              { left: 'B', right: 'Answer' },
+            ],
+          }),
+        ],
+      },
+      400,
+    );
+    await call('delete', '/' + activityPlan.id, a.TEACHER);
     const plan = await call('post', '', a.TEACHER, input, 201);
     assert.equal(plan.revision, 1);
     checks++;

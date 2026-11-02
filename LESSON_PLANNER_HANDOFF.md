@@ -4,7 +4,8 @@
 
 Teacher có mục **Soạn giáo án** tại `/soan-giao-an`. Công cụ kết hợp nội dung giáo án với hoạt động tương tác, thao tác bằng kéo thả hoặc nút bấm trên màn hình nhỏ.
 
-- Bảy loại khối: tiêu đề, nội dung văn bản, ảnh từ URL, video YouTube/URL trực tiếp, trắc nghiệm một đáp án, ghép cặp, sắp xếp thứ tự.
+- Mười một loại khối: tiêu đề, nội dung văn bản, ảnh từ URL, video YouTube/URL trực tiếp, trắc nghiệm một đáp án, ghép cặp, sắp xếp thứ tự, vòng quay ngẫu nhiên, phân nhóm, mở hộp và lật thẻ tìm cặp.
+- Sáu mẫu mặc định trong mục **Mẫu hoạt động**: Quiz, Match Up, Random Wheel, Group Sort, Open the Box, Matching Pairs. Bấm hoặc kéo vào trang để thêm nội dung minh họa có thể chỉnh sửa. Mẫu Quiz thêm ba câu hỏi, các mẫu khác thêm một khối. Mỗi lần chèn tạo ID mới và giữ nguyên nội dung đang soạn.
 - Kéo từ hộp công cụ vào trang, kéo đổi thứ tự, di chuyển bằng nút lên/xuống, sao chép và xóa khối.
 - Khung tiết học 45 phút chứa các chỗ trống để giáo viên điền; không tạo nội dung bằng AI.
 - Chơi thử chấm kết quả ngay trên trình duyệt. Ghép cặp có cả kéo thả và chọn bằng nút; sắp xếp có nút lên/xuống.
@@ -26,6 +27,19 @@ Các endpoint dưới `/portal/lesson-plans`, dùng Bearer JWT và response wrap
 | DELETE | `/:id` | Xóa giáo án riêng |
 
 Payload chứa `classId,title,subject,grade,duration,teachingDate,status,blocks,revision`. Mỗi khối có `id,type,title,body,minutes,url,options,answer,pairs,sequence`. `pairs` gồm `{left,right}`; thứ tự đúng của hoạt động sắp xếp chính là thứ tự mảng `sequence`. Xem DTO để biết giới hạn cụ thể.
+
+Các hoạt động mới dùng cùng cấu trúc JSON hiện có, không cần migration riêng:
+
+| type | Nội dung | Điều kiện sẵn sàng |
+| --- | --- | --- |
+| `wheel` | `sequence` là các lựa chọn; tối đa 20 | Ít nhất hai lựa chọn có nội dung |
+| `group-sort` | `pairs.left` là thẻ, `pairs.right` là nhóm đúng | Ít nhất hai thẻ và hai nhóm khác nhau |
+| `open-box` | `pairs.left` là câu hỏi, `pairs.right` là đáp án ẩn | Ít nhất hai câu hỏi có đáp án |
+| `memory` | Mỗi phần tử `pairs` là một cặp thẻ tương ứng | Ít nhất hai cặp hoàn chỉnh |
+
+Vòng quay có nút loại lựa chọn vừa quay và khôi phục tất cả. Phân nhóm hỗ trợ kéo thả hoặc bấm chọn thẻ rồi chọn nhóm, chấm theo dữ liệu giáo viên nhập. Mở hộp chỉ hiện đáp án sau khi bấm riêng. Lật thẻ trộn vị trí mỗi lượt chơi, đếm cặp đúng và số lượt; cặp chưa khớp được úp lại bằng nút. Kết quả chơi thử chỉ tồn tại trong phiên trình duyệt, không ghi sổ điểm.
+
+Cập nhật backend whitelist/validation trước khi dùng frontend có các mẫu mới. Các giáo án cũ giữ nguyên cấu trúc và mở lại được. Nội dung mẫu ở frontend là tài nguyên soạn bài được yêu cầu, không phải dữ liệu lớp/học sinh giả lập.
 
 Lưu bằng `portal_record`, `kind=teacher-plan`, `owner_id=userId`, `content.plan=payload`, `published=false`. Snapshot chung loại trừ `teacher-plan` để không lộ giáo án riêng và đáp án cho đồng nghiệp/học sinh. Các API chỉnh sửa/xóa record chung không chấp nhận loại record này.
 

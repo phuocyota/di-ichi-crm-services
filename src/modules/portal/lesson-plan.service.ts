@@ -118,9 +118,13 @@ export class LessonPlanService {
                   b.options.every((o) => o.trim()) &&
                   b.answer < b.options.length,
                 )
-              : b.type === 'matching'
+              : ['matching', 'memory', 'open-box', 'group-sort'].includes(
+                    b.type,
+                  )
                 ? b.pairs.length >= 2 &&
-                  b.pairs.every((p) => p.left.trim() && p.right.trim())
+                  b.pairs.every((p) => p.left.trim() && p.right.trim()) &&
+                  (b.type !== 'group-sort' ||
+                    new Set(b.pairs.map((p) => p.right.trim())).size >= 2)
                 : b.sequence.length >= 2 && b.sequence.every((s) => s.trim());
         if (!complete)
           throw new BadRequestException(
