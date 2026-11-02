@@ -44,6 +44,7 @@ const {
   });
   const oldSecret = process.env.JWT_SECRET,
     oldDir = process.env.LIBRARY_UPLOAD_DIR;
+  const oldPortalDir = process.env.PORTAL_UPLOAD_DIR;
   let db,
     app,
     dir,
@@ -52,6 +53,7 @@ const {
     process.env.JWT_SECRET = 'isolated-library-tests-only';
     dir = await mkdtemp(join(tmpdir(), 'di-ichi-library-test-'));
     process.env.LIBRARY_UPLOAD_DIR = dir;
+    process.env.PORTAL_UPLOAD_DIR = dir;
     await socket.start();
     db = new DataSource({
       type: 'postgres',
@@ -309,6 +311,114 @@ const {
         block('ordering', { sequence: ['First', 'Second'] }),
       ],
     };
+    const appearance = {
+      background: 'mint',
+      backgroundImage: '',
+      backgroundFileId: null,
+      opacity: 75,
+      animation: 'slide',
+      decorations: true,
+    };
+    const scenePlan = await call(
+      'post',
+      '',
+      a.TEACHER,
+      { ...input, appearance },
+      201,
+    );
+    assert.deepEqual(
+      (await call('get', '/' + scenePlan.id, a.TEACHER)).appearance,
+      appearance,
+    );
+    checks++;
+    await call('put', '/' + scenePlan.id, a.TEACHER, { ...input, revision: 1 });
+    assert.deepEqual(
+      (await call('get', '/' + scenePlan.id, a.TEACHER)).appearance,
+      appearance,
+    );
+    checks++;
+    await call('delete', '/' + scenePlan.id, a.TEACHER);
+    for (const invalid of [
+      { ...appearance, backgroundImage: 'javascript:alert(1)' },
+      {
+        ...appearance,
+        backgroundImage: 'https://name:password@example.org/image.png',
+      },
+      { ...appearance, opacity: 101 },
+      { ...appearance, animation: 'untrusted' },
+      { ...appearance, decorations: 'yes' },
+    ])
+      await call('post', '', a.TEACHER, { ...input, appearance: invalid }, 400);
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6XkAAAAASUVORK5CYII=',
+      'base64',
+    );
+    const upload = async (token, bytes, name, mime) => {
+      const r = await request(http)
+        .post('/portal/files')
+        .auth(token, { type: 'bearer' })
+        .attach('file', bytes, { filename: name, contentType: mime });
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      checks++;
+      return r.body.data.id;
+    };
+    const imageId = await upload(a.TEACHER, png, 'background.png', 'image/png');
+    const imageAppearance = {
+      ...appearance,
+      background: 'image',
+      backgroundFileId: imageId,
+    };
+    const imagePlan = await call(
+      'post',
+      '',
+      a.TEACHER,
+      { ...input, appearance: imageAppearance },
+      201,
+    );
+    assert.equal(
+      (await call('get', '/' + imagePlan.id, a.TEACHER)).appearance
+        .backgroundFileId,
+      imageId,
+    );
+    checks++;
+    await call('get', '/' + imagePlan.id, b.TEACHER, null, 404);
+    await call(
+      'post',
+      '',
+      b.TEACHER,
+      { ...input, classId: fixtures.B.cls.id, appearance: imageAppearance },
+      403,
+    );
+    await call(
+      'post',
+      '',
+      a.TEACHER,
+      {
+        ...input,
+        appearance: {
+          ...imageAppearance,
+          backgroundImage: 'https://example.org/image.png',
+        },
+      },
+      400,
+    );
+    const fakeImageId = await upload(
+      a.TEACHER,
+      Buffer.from('<html>not an image</html>'),
+      'fake.png',
+      'image/png',
+    );
+    await call(
+      'post',
+      '',
+      a.TEACHER,
+      {
+        ...input,
+        appearance: { ...imageAppearance, backgroundFileId: fakeImageId },
+      },
+      400,
+    );
+    await call('delete', '/' + imagePlan.id, a.TEACHER);
     const draftInput = {
       ...input,
       title: '',
@@ -547,7 +657,11 @@ const {
     const loaded = await call('get', path, a.TEACHER);
     assert.deepEqual(loaded.blocks, input.blocks);
     checks++;
-    assert.equal((await call('get', '', a.TEACHER)).items.length, 1);
+    const listed = (await call('get', '', a.TEACHER)).items;
+    assert.equal(listed.length, 1);
+    assert.equal(listed[0].blockCount, input.blocks.length);
+    assert.equal(listed[0].duration, input.duration);
+    assert.equal(listed[0].grade, input.grade);
     checks++;
     for (const token of [second, b.TEACHER]) {
       await call('get', path, token, null, 404);
@@ -618,6 +732,8 @@ const {
     else process.env.JWT_SECRET = oldSecret;
     if (oldDir === undefined) delete process.env.LIBRARY_UPLOAD_DIR;
     else process.env.LIBRARY_UPLOAD_DIR = oldDir;
+    if (oldPortalDir === undefined) delete process.env.PORTAL_UPLOAD_DIR;
+    else process.env.PORTAL_UPLOAD_DIR = oldPortalDir;
   }
 })().catch((e) => {
   console.error(e);

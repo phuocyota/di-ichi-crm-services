@@ -10,6 +10,16 @@ import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { PortalService } from './portal.service';
 import { PortalRecordEntity } from './portal-record.entity';
 import { LessonPlanDto } from './lesson-plan.dto';
+import { FileObjectEntity } from '../file-object/file-object.entity';
+
+const defaultAppearance = () => ({
+  background: 'paper',
+  backgroundImage: '',
+  backgroundFileId: null,
+  opacity: 100,
+  animation: 'none',
+  decorations: false,
+});
 
 @Injectable()
 export class LessonPlanService {
@@ -43,6 +53,9 @@ export class LessonPlanService {
         title: r.content.title,
         status: r.content.status,
         subject: r.content.plan?.subject || '',
+        grade: r.content.plan?.grade || '',
+        duration: r.content.plan?.duration ?? 0,
+        blockCount: r.content.plan?.blocks?.length ?? 0,
         updatedAt: r.updatedAt,
       })),
     };
@@ -60,6 +73,10 @@ export class LessonPlanService {
     return {
       id: record.id,
       ...record.content.plan!,
+      appearance: {
+        ...defaultAppearance(),
+        ...record.content.plan?.appearance,
+      },
       classId: record.classId,
       revision: record.content.plan?.revision || 0,
       updatedAt: record.updatedAt,
@@ -76,6 +93,59 @@ export class LessonPlanService {
       throw new ForbiddenException('Bạn không được phân công lớp này');
     if (dto.status === 'ready' && !dto.title.trim())
       throw new BadRequestException('Nhập tên giáo án');
+    if (dto.appearance) {
+      const { backgroundImage, backgroundFileId } = dto.appearance;
+      if (backgroundImage) {
+        let url: URL;
+        try {
+          url = new URL(backgroundImage);
+        } catch {
+          throw new BadRequestException('Liên kết ảnh nền không hợp lệ');
+        }
+        if (
+          !['http:', 'https:'].includes(url.protocol) ||
+          url.username ||
+          url.password
+        )
+          throw new BadRequestException(
+            'Ảnh nền phải dùng HTTP/HTTPS và không chứa thông tin đăng nhập',
+          );
+      }
+      if (backgroundImage && backgroundFileId)
+        throw new BadRequestException('Chọn ảnh tải lên hoặc liên kết ảnh nền');
+      if (backgroundFileId) {
+        await this.portal.ownFiles(u, [backgroundFileId]);
+        const meta = await this.db
+          .getRepository(FileObjectEntity)
+          .findOneBy({ id: backgroundFileId });
+        if (
+          !meta ||
+          !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(
+            meta.mimeType,
+          ) ||
+          Number(meta.sizeBytes) > 10 * 1024 * 1024
+        )
+          throw new BadRequestException(
+            'Ảnh nền cần là PNG, JPEG, WebP hoặc GIF, tối đa 10 MB',
+          );
+        const file = await this.portal.file(u, backgroundFileId);
+        const b = file.buffer;
+        const valid =
+          b &&
+          (meta.mimeType === 'image/png'
+            ? b.subarray(0, 8).toString('hex') === '89504e470d0a1a0a'
+            : meta.mimeType === 'image/jpeg'
+              ? b.subarray(0, 3).toString('hex') === 'ffd8ff'
+              : meta.mimeType === 'image/webp'
+                ? b.subarray(0, 4).toString() === 'RIFF' &&
+                  b.subarray(8, 12).toString() === 'WEBP'
+                : ['GIF87a', 'GIF89a'].includes(b.subarray(0, 6).toString()));
+        if (!valid)
+          throw new BadRequestException(
+            'Nội dung tệp không phải ảnh nền hợp lệ',
+          );
+      }
+    }
     if (dto.teachingDate) {
       const parsed = new Date(dto.teachingDate + 'T00:00:00Z');
       if (
@@ -170,6 +240,10 @@ export class LessonPlanService {
         );
       const plan = {
         ...dto,
+        appearance: {
+          ...defaultAppearance(),
+          ...(dto.appearance ?? record?.content.plan?.appearance),
+        },
         classId,
         title: dto.title.trim() || 'Giáo án chưa đặt tên',
         revision: dto.revision + 1,

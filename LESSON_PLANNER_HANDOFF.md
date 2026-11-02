@@ -4,6 +4,8 @@
 
 Teacher có mục **Soạn giáo án** tại `/soan-giao-an`. Công cụ kết hợp nội dung giáo án với hoạt động tương tác, thao tác bằng kéo thả hoặc nút bấm trên màn hình nhỏ.
 
+Mục **Giáo án của tôi** tại `/giao-an` là màn danh sách riêng, có số lượng tổng/bản nháp/sẵn sàng, tìm theo tên/môn/khối/lớp, lọc trạng thái và lớp (bao gồm chưa chọn lớp), sắp xếp, làm mới, tạo mới, mở soạn và xóa có xác nhận. Dữ liệu lấy từ API; lỗi xóa giữ nguyên dòng và hiển thị lỗi. Mỗi giáo án mở tại `/soan-giao-an/:planId`, tải lại URL vẫn lấy đúng bài qua API. Trong trình soạn có liên kết quay về danh sách và cảnh báo nếu còn thay đổi chưa lưu.
+
 - Mười một loại khối: tiêu đề, nội dung văn bản, ảnh từ URL, video YouTube/URL trực tiếp, trắc nghiệm một đáp án, ghép cặp, sắp xếp thứ tự, vòng quay ngẫu nhiên, phân nhóm, mở hộp và lật thẻ tìm cặp.
 - Sáu mẫu mặc định trong mục **Mẫu hoạt động**: Quiz, Match Up, Random Wheel, Group Sort, Open the Box, Matching Pairs. Bấm hoặc kéo vào trang để thêm nội dung minh họa có thể chỉnh sửa. Mẫu Quiz thêm ba câu hỏi, các mẫu khác thêm một khối. Mỗi lần chèn tạo ID mới và giữ nguyên nội dung đang soạn.
 - Kéo từ hộp công cụ vào trang, kéo đổi thứ tự, di chuyển bằng nút lên/xuống, sao chép và xóa khối.
@@ -11,6 +13,7 @@ Teacher có mục **Soạn giáo án** tại `/soan-giao-an`. Công cụ kết h
 - Chơi thử chấm kết quả ngay trên trình duyệt. Ghép cặp có cả kéo thả và chọn bằng nút; sắp xếp có nút lên/xuống.
 - Trình chiếu trong ứng dụng và in/lưu PDF qua hộp thoại in của trình duyệt. Video và hoạt động tương tác trở thành nội dung tĩnh khi in.
 - Lưu/mở lại, nhân bản, xóa giáo án riêng; cảnh báo khi rời trang còn thay đổi chưa lưu.
+- Phần **Giao diện bài học**: năm nền có sẵn và ảnh riêng (URL hoặc tải từ máy), điều chỉnh độ rõ nền, hiệu ứng hiện dần/trượt lên/phóng nhẹ cho khối, chuyển động trang trí tùy chọn. Chơi thử/trình chiếu có nút tạm dừng hiệu ứng. CSS tôn trọng `prefers-reduced-motion`; bản in/PDF không áp dụng nền và hiệu ứng.
 
 Giáo án ở trạng thái `ready` vẫn là nội dung riêng của giáo viên. Chưa có bước xuất bản/giao bài cho học sinh hoặc ghi điểm vào sổ điểm. Ảnh và video dùng URL ngoài; việc truy cập phụ thuộc nhà cung cấp. Liên kết mở thư viện bài giảng ở tab riêng để tham khảo, không tự sao chép tệp thư viện vào giáo án.
 
@@ -20,13 +23,30 @@ Các endpoint dưới `/portal/lesson-plans`, dùng Bearer JWT và response wrap
 
 | Method | Path | Kết quả |
 | --- | --- | --- |
-| GET | `/` | `classes`, danh sách metadata `items` của giáo viên |
+| GET | `/` | `classes`, metadata `items` của giáo viên: `id,classId,title,status,subject,grade,duration,blockCount,updatedAt` |
 | GET | `/:id` | Giáo án đủ nội dung |
 | POST | `/` | Tạo mới với `revision: 0` |
 | PUT | `/:id` | Cập nhật với revision hiện tại |
 | DELETE | `/:id` | Xóa giáo án riêng |
 
 Payload chứa `classId,title,subject,grade,duration,teachingDate,status,blocks,revision`. Mỗi khối có `id,type,title,body,minutes,url,options,answer,pairs,sequence`. `pairs` gồm `{left,right}`; thứ tự đúng của hoạt động sắp xếp chính là thứ tự mảng `sequence`. Xem DTO để biết giới hạn cụ thể.
+
+`appearance` là tùy chọn, gồm:
+
+```json
+{
+  "background": "mint",
+  "backgroundImage": "",
+  "backgroundFileId": null,
+  "opacity": 100,
+  "animation": "slide",
+  "decorations": true
+}
+```
+
+`background`: `paper`, `sky`, `mint`, `peach`, `night`, `image`. `animation`: `none`, `fade`, `slide`, `zoom`. `opacity`: 0–100. `backgroundImage` chỉ nhận HTTP/HTTPS không chứa credentials. `backgroundFileId` là ảnh của chính giáo viên tải qua `/portal/files` (PNG/JPEG/WebP/GIF, tối đa 10 MB); API kiểm tra chủ sở hữu, MIME và chữ ký tệp trước khi lưu. Không nhận đồng thời URL và file ID. Frontend tải ảnh riêng qua JWT và Blob URL, không public thư mục uploads. GIF/ảnh động bên ngoài vẫn chịu hành vi phát của trình duyệt; nút tạm dừng điều khiển hiệu ứng CSS của công cụ.
+
+Cấu hình giao diện được lưu trong JSON giáo án, không cần migration mới. Giáo án cũ được trả về nền sáng, không hiệu ứng; client cũ bỏ trường `appearance` khi cập nhật sẽ giữ cấu hình đã có. Cần cập nhật backend trước frontend vì validation whitelist của bản cũ chưa nhận trường này. Sao lưu `PORTAL_UPLOAD_DIR` cùng DB để giữ ảnh tải lên.
 
 Các hoạt động mới dùng cùng cấu trúc JSON hiện có, không cần migration riêng:
 

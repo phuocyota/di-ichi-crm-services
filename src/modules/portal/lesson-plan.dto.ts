@@ -2,6 +2,7 @@ import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsOptional,
@@ -55,7 +56,21 @@ export class LessonPlanBlockDto {
   sequence!: string[];
 }
 
+export class LessonPlanAppearanceDto {
+  @IsIn(['paper', 'sky', 'mint', 'peach', 'night', 'image'])
+  background!: string;
+  @IsString() @MaxLength(4000) backgroundImage!: string;
+  @IsOptional() @IsUUID() backgroundFileId?: string | null;
+  @IsInt() @Min(0) @Max(100) opacity!: number;
+  @IsIn(['none', 'fade', 'slide', 'zoom']) animation!: string;
+  @IsBoolean() decorations!: boolean;
+}
+
 export class LessonPlanDto {
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => LessonPlanAppearanceDto)
+  appearance?: LessonPlanAppearanceDto;
   @Transform(({ value }: { value: unknown }) => (value === '' ? null : value))
   @IsOptional()
   @IsUUID()
