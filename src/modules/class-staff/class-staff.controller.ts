@@ -45,7 +45,7 @@ export class ClassStaffController {
   }
 
   @Get()
-  @Permission('classStaff.read')
+  @Permission('classStaff.read', { teacherSelfRead: true })
   @ApiOperation({ summary: 'Lấy danh sách Phân công nhân sự lớp' })
   @ApiOkResponse({ type: ClassStaffListResponseDto })
   findAll(@Query() query: GetClassStaffDto) {
