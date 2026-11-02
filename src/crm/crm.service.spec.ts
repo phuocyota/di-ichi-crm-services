@@ -251,6 +251,175 @@ describe('CrmService integration', () => {
     ).toBe(200);
   });
 
+  it('requires teacher email and provisions a linked account that can log in', async () => {
+    const branch = await service.create(
+      'branch',
+      {
+        code: 'TEACHER-LOGIN',
+        name: 'Teacher login branch',
+        status: 'active',
+      },
+      user,
+    );
+    const input = {
+      code: 'TEACHER-LOGIN',
+      branchId: branch.id,
+      name: 'Teacher login',
+      type: 'TEACHER',
+      status: 'active',
+    };
+    const staffRepo = dataSource.getRepository(CRM_ENTITY_MAP.staff);
+    const before = await staffRepo.count();
+    for (const email of [undefined, null, '', '   ', 'invalid']) {
+      await expect(
+        service.create('staff', { ...input, email }, user),
+      ).rejects.toThrow('Email');
+    }
+    expect(await staffRepo.count()).toBe(before);
+    const teacher = await service.create(
+      'staff',
+      {
+        ...input,
+        email: '  Teacher.Login@Example.com  ',
+      },
+      user,
+    );
+    const accounts = dataSource.getRepository(CRM_ENTITY_MAP.userAccount);
+    const account = await accounts
+      .createQueryBuilder('account')
+      .addSelect('account.passwordHash')
+      .where('account.staffId = :id', { id: teacher.id })
+      .getOneOrFail();
+    expect(account.email).toBe('teacher.login@example.com');
+    expect(account.scopeBranchId).toBe(branch.id);
+    expect(account.status).toBe('ACTIVE');
+    expect(await compare('123456', account.passwordHash)).toBe(true);
+    expect(teacher).not.toHaveProperty('passwordHash');
+    const role = await dataSource
+      .getRepository(CRM_ENTITY_MAP.role)
+      .findOneByOrFail({ code: 'teacher' });
+    expect(
+      await dataSource
+        .getRepository(CRM_ENTITY_MAP.userRole)
+        .countBy({ userId: account.id, roleId: role.id }),
+    ).toBe(1);
+    await expect(
+      service.create(
+        'staff',
+        {
+          ...input,
+          code: 'TEACHER-DUPLICATE',
+          email: 'TEACHER.LOGIN@EXAMPLE.COM',
+        },
+        user,
+      ),
+    ).rejects.toThrow('Email');
+    expect(await staffRepo.count()).toBe(before + 1);
+    const auth = new AuthService(
+      accounts,
+      dataSource.getRepository(CRM_ENTITY_MAP.userRole),
+    );
+    const secret = process.env.JWT_SECRET;
+    process.env.JWT_SECRET = 'teacher-provisioning-test';
+    try {
+      const login = await auth.staffLogin({
+        email: account.email,
+        password: '123456',
+      });
+      expect(login.userType).toBe(UserType.TEACHER);
+      expect(login.branchId).toBe(branch.id);
+    } finally {
+      if (secret === undefined) delete process.env.JWT_SECRET;
+      else process.env.JWT_SECRET = secret;
+    }
+  });
+
+  it('quick-creates a teacher account with assignment and keeps retries idempotent', async () => {
+    const branch = await service.create(
+      'branch',
+      {
+        code: 'QUICK-TEACHER',
+        name: 'Quick teacher branch',
+        status: 'active',
+      },
+      user,
+    );
+    const course = await service.create(
+      'course',
+      {
+        code: 'QUICK-TEACHER',
+        name: 'Quick teacher course',
+        level: 'A1',
+        defaultTuitionFee: 100,
+        status: 'active',
+      },
+      user,
+    );
+    const cls = await service.create(
+      'class',
+      {
+        code: 'QUICK-TEACHER',
+        name: 'Quick teacher class',
+        courseId: course.id,
+        maxSize: 20,
+        startDate: '2026-11-02',
+        endDate: '2027-03-02',
+        status: 'active',
+      },
+      user,
+    );
+    await dataSource
+      .getRepository(CRM_ENTITY_MAP.class)
+      .update(String(cls.id), { scopeBranchId: String(branch.id) });
+    const input = {
+      requestId: randomUUID(),
+      name: 'Quick teacher',
+      email: ' Quick.Teacher@Example.com ',
+      assignToClass: true,
+    };
+    await expect(
+      service.createClassTeacher(String(cls.id), { ...input, email: '' }, user),
+    ).rejects.toThrow('Email');
+    const result = await service.createClassTeacher(
+      String(cls.id),
+      input,
+      user,
+    );
+    expect(result.teacher.email).toBe('quick.teacher@example.com');
+    expect(result.assignment?.staffId).toBe(input.requestId);
+    const accounts = dataSource.getRepository(CRM_ENTITY_MAP.userAccount);
+    const account = await accounts
+      .createQueryBuilder('account')
+      .addSelect('account.passwordHash')
+      .where('account.staffId = :id', { id: input.requestId })
+      .getOneOrFail();
+    expect(account.scopeBranchId).toBe(branch.id);
+    expect(await compare('123456', account.passwordHash)).toBe(true);
+    await service.createClassTeacher(String(cls.id), input, user);
+    expect(await accounts.countBy({ staffId: input.requestId })).toBe(1);
+    expect(
+      await dataSource
+        .getRepository(CRM_ENTITY_MAP.classStaff)
+        .countBy({ classId: String(cls.id), staffId: input.requestId }),
+    ).toBe(1);
+    const duplicateId = randomUUID();
+    await expect(
+      service.createClassTeacher(
+        String(cls.id),
+        {
+          ...input,
+          requestId: duplicateId,
+        },
+        user,
+      ),
+    ).rejects.toThrow('Email');
+    expect(
+      await dataSource
+        .getRepository(CRM_ENTITY_MAP.staff)
+        .existsBy({ id: duplicateId }),
+    ).toBe(false);
+  });
+
   it('creates an active linked student account, assigns the student role and supports password changes', async () => {
     const branch = await service.create(
       'branch',
@@ -651,6 +820,7 @@ describe('CrmService integration', () => {
       'staff',
       {
         code: 'NV-TC',
+        email: 'finance.teacher@example.test',
         branchId: branch.id,
         name: 'Giáo viên tài chính',
         type: 'teacher',

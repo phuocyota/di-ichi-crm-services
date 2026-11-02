@@ -30,6 +30,7 @@ import {
 
 type Payload = Record<string, unknown>;
 const STUDENT_INITIAL_PASSWORD = '123456';
+const TEACHER_INITIAL_PASSWORD = '123456';
 
 @Injectable()
 export class CrmService {
@@ -41,6 +42,8 @@ export class CrmService {
   ) {
     if (!isAdministrator(user.userType))
       throw new ForbiddenException('Chỉ quản trị được tạo giáo viên tại lớp');
+    const email = this.accountEmail(dto.email);
+    const passwordHash = await hash(TEACHER_INITIAL_PASSWORD, 12);
     return this.execute(async (manager) => {
       const cls = await manager.getRepository(CRM_ENTITY_MAP.class).findOne({
         where: { id: classId, deletedAt: IsNull() },
@@ -58,7 +61,6 @@ export class CrmService {
       const repo = manager.getRepository(CRM_ENTITY_MAP.staff);
       let teacher = await repo.findOneBy({ id: dto.requestId });
       const name = dto.name.trim(),
-        email = dto.email?.trim().toLowerCase() || null,
         code = dto.code?.trim();
       if (!name) throw new BadRequestException('Nhập họ tên giáo viên');
       if (teacher) {
@@ -74,6 +76,7 @@ export class CrmService {
             'Yêu cầu tạo giáo viên đã được sử dụng. Vui lòng tải lại danh sách.',
           );
       } else {
+        await this.assertAccountEmailAvailable(manager, email);
         teacher = await repo.save(
           repo.create({
             id: dto.requestId,
@@ -90,6 +93,20 @@ export class CrmService {
             scopeBranchId: branchId,
             createdBy: user.userId,
           }),
+        );
+      }
+      const account = await manager
+        .getRepository(CRM_ENTITY_MAP.userAccount)
+        .findOneBy({ staffId: teacher.id });
+      if (!account) {
+        await this.assertAccountEmailAvailable(manager, email);
+        await this.createLinkedTeacherAccount(
+          manager,
+          teacher.id,
+          email,
+          passwordHash,
+          user,
+          branchId,
         );
       }
       const links = manager.getRepository(CRM_ENTITY_MAP.classStaff);
@@ -346,14 +363,20 @@ export class CrmService {
       delete body.repeatUntilEnd;
       delete body.plannedSchedule;
     }
-    if (['student', 'userAccount'].includes(definition.name))
-      body = { ...body, email: this.studentEmail(body.email) };
+    const isTeacher =
+      definition.name === 'staff' &&
+      String(body.type).trim().toUpperCase() === 'TEACHER';
+    if (isTeacher || ['student', 'userAccount'].includes(definition.name))
+      body = { ...body, email: this.accountEmail(body.email) };
     const data = await this.preparePayload(definition, body, false);
     const studentPasswordHash =
       definition.name === 'student'
         ? await hash(STUDENT_INITIAL_PASSWORD, 12)
         : null;
 
+    const teacherPasswordHash = isTeacher
+      ? await hash(TEACHER_INITIAL_PASSWORD, 12)
+      : null;
     return this.execute(async (manager) => {
       if (definition.name === 'student') {
         data.assignedSaleUserId = await resolveStudentSale(
@@ -367,7 +390,7 @@ export class CrmService {
       await this.ensureForeignKeys(manager, definition, data);
       this.validateBusinessRules(definition, data);
       await this.ensureScheduleAvailable(manager, definition, data);
-      if (['student', 'userAccount'].includes(definition.name))
+      if (isTeacher || ['student', 'userAccount'].includes(definition.name))
         await this.assertAccountEmailAvailable(manager, String(data.email));
       const repo = this.getRepository(manager, definition.name);
       const record = repo.create({ ...data, createdBy: user.userId });
@@ -432,6 +455,16 @@ export class CrmService {
           user.branchId,
         );
       }
+      if (isTeacher) {
+        await this.createLinkedTeacherAccount(
+          manager,
+          String(saved.id),
+          String(data.email),
+          teacherPasswordHash!,
+          user,
+          String(data.branchId),
+        );
+      }
       await this.recalculateFromResource(manager, definition.name, saved);
       return this.toResponse(definition, saved);
     });
@@ -444,7 +477,7 @@ export class CrmService {
   ) {
     if (!isAdministrator(user.userType))
       throw new ForbiddenException('Chỉ admin được tạo tài khoản học viên');
-    const email = this.studentEmail(emailInput);
+    const email = this.accountEmail(emailInput);
     const passwordHash = await hash(STUDENT_INITIAL_PASSWORD, 12);
     return this.execute(async (manager) => {
       const students = manager.getRepository(CRM_ENTITY_MAP.student);
@@ -476,6 +509,44 @@ export class CrmService {
         userType: UserType.STUDENT,
       };
     });
+  }
+
+  private async createLinkedTeacherAccount(
+    manager: EntityManager,
+    staffId: string,
+    email: string,
+    passwordHash: string,
+    user: JwtPayload,
+    branchId: string,
+  ) {
+    const roles = manager.getRepository(CRM_ENTITY_MAP.role);
+    let role = await roles.findOneBy({ code: 'teacher' });
+    if (!role) {
+      if (user.branchId)
+        throw new ServiceUnavailableException(
+          'Chưa cấu hình vai trò Giáo viên. Vui lòng liên hệ quản trị hệ thống.',
+        );
+      await roles.upsert({ code: 'teacher', name: 'Giáo viên' }, ['code']);
+      role = await roles.findOneByOrFail({ code: 'teacher' });
+    }
+    const accounts = manager.getRepository(CRM_ENTITY_MAP.userAccount);
+    const account = await accounts.save(
+      accounts.create({
+        staffId,
+        email,
+        passwordHash,
+        status: UserStatus.ACTIVE,
+        scopeBranchId: branchId,
+        createdBy: user.userId,
+      }),
+    );
+    await manager.getRepository(CRM_ENTITY_MAP.userRole).save({
+      userId: account.id,
+      roleId: role.id,
+      scopeBranchId: branchId,
+      createdBy: user.userId,
+    });
+    return account;
   }
 
   private async createLinkedStudentAccount(
@@ -611,7 +682,7 @@ export class CrmService {
       ['student', 'userAccount'].includes(definition.name) &&
       body.email !== undefined
     )
-      body = { ...body, email: this.studentEmail(body.email) };
+      body = { ...body, email: this.accountEmail(body.email) };
     const data = await this.preparePayload(definition, body, true);
 
     return this.execute(async (manager) => {
@@ -628,7 +699,7 @@ export class CrmService {
       const previous = { ...record };
       if (definition.name === 'userAccount') {
         if (data.email !== undefined) {
-          const email = this.studentEmail(data.email);
+          const email = this.accountEmail(data.email);
           await this.assertAccountEmailAvailable(manager, email, id);
           if (typeof record.studentId === 'string')
             await manager
@@ -645,7 +716,7 @@ export class CrmService {
         if (record.deletedAt)
           throw new NotFoundException('Học viên không tồn tại');
         if (data.email !== undefined) {
-          const email = this.studentEmail(data.email);
+          const email = this.accountEmail(data.email);
           const account = await manager
             .getRepository(CRM_ENTITY_MAP.userAccount)
             .findOneBy({ studentId: id });
@@ -732,7 +803,7 @@ export class CrmService {
     return definition;
   }
 
-  private studentEmail(value: unknown): string {
+  private accountEmail(value: unknown): string {
     if (typeof value !== 'string' || !isEmail(value.trim()))
       throw new BadRequestException('Email là bắt buộc và phải đúng định dạng');
     return value.trim().toLowerCase();

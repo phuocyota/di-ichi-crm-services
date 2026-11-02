@@ -43,7 +43,11 @@ export class CreateStaffDto {
   @Validator.IsString()
   phone?: string;
 
-  @ApiProperty({ description: 'Trường email', required: false })
+  @ApiProperty({
+    description:
+      'Email bắt buộc khi tạo giáo viên (type=TEACHER). Tự động tạo tài khoản đăng nhập với mật khẩu ban đầu 123456.',
+    required: false,
+  })
   @Validator.IsOptional()
   @Validator.IsString()
   email?: string;

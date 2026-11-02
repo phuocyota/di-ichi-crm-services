@@ -37,11 +37,13 @@ export class QuickClassTeacherDto {
   @Validator.IsString()
   @Validator.MaxLength(30)
   phone?: string;
-  @ApiProperty({ required: false })
-  @Validator.IsOptional()
+  @ApiProperty({ required: true })
+  @Transformer.Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim().toLowerCase() : value,
+  )
   @Validator.IsEmail()
   @Validator.MaxLength(254)
-  email?: string;
+  email!: string;
   @ApiProperty({ default: true })
   @Validator.IsBoolean()
   assignToClass!: boolean;
