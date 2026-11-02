@@ -6,6 +6,9 @@ import {
 } from 'typeorm';
 
 export abstract class BaseEntity {
+  @Column({ name: 'scope_branch_id', type: 'uuid', nullable: true })
+  scopeBranchId?: string | null;
+
   @PrimaryGeneratedColumn('uuid')
   id: string;
 

@@ -1,0 +1,148 @@
+// Isolated PostgreSQL/WASM + TypeORM + real HTTP. Never reads deployment config.
+require('ts-node/register');
+require('tsconfig-paths/register');
+require('reflect-metadata');
+const { PGlite } = require('@electric-sql/pglite');
+const { PGLiteSocketServer } = require('@electric-sql/pglite-socket');
+const { DataSource } = require('typeorm');
+const { Test } = require('@nestjs/testing');
+const { ValidationPipe, Logger, Global, Module } = require('@nestjs/common');
+const { Reflector } = require('@nestjs/core');
+const request = require('supertest');
+const assert = require('node:assert/strict');
+const jwt = require('jsonwebtoken');
+const { mkdtemp, rm } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const { join, resolve } = require('node:path');
+const { CRM_ENTITIES, CRM_ENTITY_MAP: E } = require('../src/modules/entities');
+const { installBranchSecurity } = require('../src/database/branch-security');
+const { CreateLessonLibrary1793404800000 } = require('../src/database/migrations/1793404800000-CreateLessonLibrary');
+const { BranchTransactionService } = require('../src/common/branch-scope/branch-transaction.service');
+const { BranchScopeInterceptor } = require('../src/common/branch-scope/branch-scope.interceptor');
+const { AuthGuard } = require('../src/common/guard/auth.guard');
+const { SuccessResponseInterceptor } = require('../src/common/interceptors/success-response.interceptor');
+const { LessonLibraryModule } = require('../src/modules/lesson-library/lesson-library.module');
+
+(async () => {
+  Logger.overrideLogger(false);
+  const embedded = new PGlite();
+  const socket = new PGLiteSocketServer({ db: embedded, port: 0, host: '127.0.0.1' });
+  const oldSecret = process.env.JWT_SECRET, oldDir = process.env.LIBRARY_UPLOAD_DIR;
+  let db, app, dir, checks = 0;
+  try {
+    process.env.JWT_SECRET = 'isolated-library-tests-only';
+    dir = await mkdtemp(join(tmpdir(), 'di-ichi-library-test-'));
+    process.env.LIBRARY_UPLOAD_DIR = dir;
+    await socket.start();
+    db = new DataSource({ type: 'postgres', host: '127.0.0.1', port: Number(socket.getServerConn().split(':').pop()), username: 'postgres', database: 'postgres', entities: CRM_ENTITIES, synchronize: true, installExtensions: false, uuidExtension: 'pgcrypto', extra: { max: 1 } });
+    await db.initialize();
+    const save = (key, values) => db.getRepository(E[key]).save(values);
+    const fixtures = {};
+    for (const suffix of ['A', 'B']) {
+      const branch = await save('branch', { code: suffix, name: suffix, status: 'active' });
+      const scopeBranchId = branch.id;
+      const course = await save('course', { scopeBranchId, code: suffix, name: suffix, status: 'active' });
+      const cls = await save('class', { scopeBranchId, code: suffix, name: suffix, courseId: course.id, maxSize: 20, startDate: '2026-01-01', endDate: '2027-01-01', status: 'active' });
+      const tokens = {};
+      for (const type of ['ADMIN', 'TEACHER']) {
+        const staff = await save('staff', { scopeBranchId, code: type + suffix, name: type + suffix, branchId: branch.id, type, status: 'active' });
+        const user = await save('userAccount', { scopeBranchId, staffId: staff.id, email: type + suffix + '@test.local', passwordHash: 'test-only', status: 'ACTIVE' });
+        tokens[type] = jwt.sign({ userId: user.id, userType: type, branchId: branch.id, tokenVersion: 0 }, process.env.JWT_SECRET);
+        if (type === 'TEACHER') await save('classStaff', { scopeBranchId, classId: cls.id, staffId: staff.id, role: 'teacher' });
+      }
+      for (const suffix2 of ['', 'OUTSIDER']) {
+        const student = await save('student', { scopeBranchId, code: 'S' + suffix + suffix2, name: suffix, branchId: branch.id, status: 'active' });
+        const user = await save('userAccount', { scopeBranchId, studentId: student.id, email: 'S' + suffix + suffix2 + '@test.local', passwordHash: 'test-only', status: 'ACTIVE' });
+        tokens[suffix2 || 'STUDENT'] = jwt.sign({ userId: user.id, userType: 'STUDENT', branchId: branch.id, tokenVersion: 0 }, process.env.JWT_SECRET);
+        if (!suffix2) await save('enrollment', { scopeBranchId, classId: cls.id, studentId: student.id, status: 'active', isCurrent: true, enrolledAt: '2026-01-01' });
+      }
+      fixtures[suffix] = { branch, cls, tokens };
+    }
+    // Exercise the upgrade path after branch security was already installed.
+    await db.query('DROP TABLE library_asset'); await db.query('DROP TABLE library_lesson');
+    await new CreateLessonLibrary1793404800000().up({ query: (s,p) => db.query(s,p) });
+    checks++;
+    await db.query('DROP TABLE library_asset'); await db.query('DROP TABLE library_lesson');
+    await installBranchSecurity({ query: (s,p) => db.query(s,p) }, db.entityMetadatas.map(m => m.tableName).filter(t => !t.startsWith('library_')));
+    await new CreateLessonLibrary1793404800000().up({ query: (s,p) => db.query(s,p) });
+    await db.query('CREATE ROLE library_app NOSUPERUSER NOBYPASSRLS');
+    await db.query('GRANT USAGE ON SCHEMA public TO library_app');
+    await db.query('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO library_app');
+    await db.query('SET ROLE library_app');
+    class TestDatabaseModule {}
+    Global()(TestDatabaseModule);
+    Module({ providers: [{ provide: DataSource, useValue: db }], exports: [DataSource] })(TestDatabaseModule);
+    const module = await Test.createTestingModule({ imports: [TestDatabaseModule, LessonLibraryModule] }).compile();
+    // Imported feature modules resolve DataSource from the global DB module in production.
+    app = module.createNestApplication();
+    const transactions = new BranchTransactionService(db); transactions.onModuleInit();
+    app.useGlobalGuards(new AuthGuard(new Reflector(), db));
+    app.useGlobalPipes(new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }));
+    app.useGlobalInterceptors(new BranchScopeInterceptor(transactions), new SuccessResponseInterceptor());
+    await app.init();
+    const http = app.getHttpServer();
+    const call = async (method, path, token, body, status = 200) => {
+      let r = request(http)[method]('/lesson-library' + path);
+      if (token) r = r.auth(token, { type: 'bearer' });
+      if (body) r = r.send(body);
+      const result = await r;
+      assert.equal(result.status, status, JSON.stringify(result.body)); checks++;
+      return result.body.data;
+    };
+    const a = fixtures.A.tokens, b = fixtures.B.tokens;
+    await call('get', '', null, null, 401);
+    await call('get', '?page=abc', a.ADMIN, null, 400);
+    await call('get', '/not-uuid', a.ADMIN, null, 400);
+    const input = { title: 'Library algebra', subject: 'Math', grade: '6', topic: 'Algebra', description: 'Durable library', status: 'draft', classIds: [fixtures.A.cls.id], audiences: ['TEACHER','STUDENT'] };
+    await call('post', '', a.TEACHER, input, 403);
+    await call('post', '', a.STUDENT, input, 403);
+    await call('post', '', a.ADMIN, { ...input, classIds: [fixtures.B.cls.id] }, 400);
+    await call('post', '', a.ADMIN, { ...input, title: '   ' }, 400);
+    const lesson = await call('post', '', a.ADMIN, input, 201);
+    assert.equal((await call('get', '', a.ADMIN)).total, 1); checks++;
+    assert.equal((await call('get', '', a.STUDENT)).total, 0); checks++;
+    await call('get', '/' + lesson.id, a.TEACHER, null, 403);
+    await call('get', '/' + lesson.id, b.ADMIN, null, 404);
+    const path = '/' + lesson.id;
+    await call('post', path + '/links', a.ADMIN, { name: 'Bad', url: 'javascript:alert(1)' }, 400);
+    await call('post', path + '/links', a.ADMIN, { name: 'Bad', url: 'https://user:pass@example.org' }, 400);
+    await call('post', path + '/links', a.ADMIN, { name: 'Reference', url: 'https://example.org/lesson' }, 201);
+    let uploaded = await request(http).post('/lesson-library' + path + '/files').auth(a.ADMIN, { type: 'bearer' }).attach('file', Buffer.from('executable'), 'bad.pdf');
+    assert.equal(uploaded.status, 400); checks++;
+    uploaded = await request(http).post('/lesson-library' + path + '/files').auth(a.ADMIN, { type: 'bearer' }).attach('file', Buffer.from('%PDF-1.7\nprivate library bytes'), 'lesson.pdf');
+    assert.equal(uploaded.status, 201, JSON.stringify(uploaded.body)); checks++;
+    const asset = uploaded.body.data;
+    assert.ok(!('storageKey' in asset)); checks++;
+    await call('put', path, a.ADMIN, { ...input, status: 'published', classIds: [] }, 400);
+    await call('put', path, a.ADMIN, { ...input, status: 'published' });
+    for (const token of [a.TEACHER, a.STUDENT]) {
+      const result = await call('get', '?search=algebra&subject=Math&grade=6&page=1&size=1', token);
+      assert.equal(result.total, 1); assert.equal(result.items[0].assets.length, 2); checks++;
+      const file = await request(http).get('/lesson-library' + path + '/assets/' + asset.id + '/file').auth(token, { type: 'bearer' });
+      assert.equal(file.status, 200); assert.equal(file.body.toString(), '%PDF-1.7\nprivate library bytes'); assert.equal(file.headers['cache-control'], 'private, no-store'); checks++;
+    }
+    assert.equal((await call('get', '', a.OUTSIDER)).total, 0); checks++;
+    for (const token of [a.OUTSIDER, b.STUDENT, b.ADMIN]) {
+      const file = await request(http).get('/lesson-library' + path + '/assets/' + asset.id + '/file').auth(token, { type: 'bearer' });
+      assert.ok([403,404].includes(file.status)); checks++;
+    }
+    await call('put', path, a.ADMIN, { ...input, status: 'published', audiences: ['TEACHER'] });
+    await call('get', path, a.STUDENT, null, 403);
+    await call('get', path + '/assets/' + asset.id + '/file', a.STUDENT, null, 403);
+    await call('get', path, a.TEACHER);
+    await call('put', path, a.ADMIN, { ...input, status: 'archived' });
+    await call('get', path + '/assets/' + asset.id + '/file', a.TEACHER, null, 403);
+    await call('delete', path + '/assets/' + asset.id, a.ADMIN);
+    await call('get', path + '/assets/' + asset.id + '/file', a.ADMIN, null, 404);
+    await call('delete', path, a.ADMIN);
+    assert.equal((await call('get', '', a.ADMIN)).total, 0); checks++;
+    console.log(JSON.stringify({ passed: checks, engine: 'PostgreSQL/PGlite + TypeORM + Nest HTTP + RLS', productionDatabaseTouched: false }));
+  } finally {
+    if (app) await app.close();
+    if (db?.isInitialized) await db.destroy();
+    await socket.stop(); await embedded.close();
+    if (dir && resolve(dir).startsWith(resolve(tmpdir()) + require('node:path').sep) && require('node:path').basename(dir).startsWith('di-ichi-library-test-')) await rm(dir, { recursive: true, force: true });
+    if (oldSecret === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = oldSecret;
+    if (oldDir === undefined) delete process.env.LIBRARY_UPLOAD_DIR; else process.env.LIBRARY_UPLOAD_DIR = oldDir;
+  }
+})().catch(e => { console.error(e); process.exitCode = 1; });

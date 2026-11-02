@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, Repository, In } from 'typeorm';
+import { UserAccountEntity } from '../user-account/user-account.entity';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { CrmService } from 'src/crm/crm.service';
 import { StudentEntity } from './student.entity';
@@ -44,12 +45,39 @@ export class StudentService {
     );
   }
 
-  findAll(query: GetStudentDto) {
-    return this.crmService.findAll('student', { ...query });
+  async findAll(query: GetStudentDto) {
+    const page = await this.crmService.findAll('student', { ...query });
+    return { ...page, data: await this.withAccountInfo(page.data) };
   }
 
-  findOne(id: string) {
-    return this.crmService.findOne('student', id);
+  async findOne(id: string) {
+    const student = await this.crmService.findOne('student', id);
+    return (await this.withAccountInfo([student]))[0];
+  }
+
+  createAccount(id: string, email: string, user: JwtPayload) {
+    return this.crmService.createStudentAccount(id, email, user);
+  }
+
+  private async withAccountInfo(students: Record<string, unknown>[]) {
+    const ids = students.flatMap((s) =>
+      typeof s.id === 'string' ? [s.id] : [],
+    );
+    const accounts = ids.length
+      ? await this.dataSource.getRepository(UserAccountEntity).find({
+          where: { studentId: In(ids) },
+          select: { id: true, studentId: true, email: true },
+        })
+      : [];
+    return students.map((student) => {
+      const account = accounts.find((a) => a.studentId === student.id);
+      return {
+        ...student,
+        hasAccount: !!account,
+        accountId: account?.id ?? null,
+        loginEmail: account?.email ?? null,
+      };
+    });
   }
 
   async getSummary() {

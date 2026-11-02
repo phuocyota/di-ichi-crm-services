@@ -1,5 +1,6 @@
 export enum UserType {
   ADMIN = 'ADMIN',
+  SUPER_ADMIN = 'SUPER_ADMIN',
   TEACHER = 'TEACHER',
   STUDENT = 'STUDENT',
   KINH_DOANH = 'KINH_DOANH',

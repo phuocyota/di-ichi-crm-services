@@ -51,7 +51,7 @@ export class DashboardController {
   }
 
   @Get('admin')
-  @Roles(UserType.ADMIN)
+  @Roles(UserType.ADMIN, UserType.SUPER_ADMIN)
   @UseGuards(RolesGuard)
   @ApiOperation({ summary: 'Dashboard tổng quan dành cho admin' })
   @ApiOkResponse({ type: AdminDashboardResponseDto })

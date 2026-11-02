@@ -1,5 +1,7 @@
 const SENSITIVE_FIELDS = new Set([
   'password',
+  'currentPassword',
+  'newPassword',
   'passwordHash',
   'hashPassword',
   'refreshToken',

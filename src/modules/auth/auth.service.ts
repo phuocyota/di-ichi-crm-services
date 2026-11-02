@@ -1,11 +1,13 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Injectable,
   InternalServerErrorException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { compare } from 'bcryptjs';
+import { compare, hash } from 'bcryptjs';
+import { ChangeStudentPasswordDto } from './dto/change-student-password.dto';
 import { randomUUID } from 'crypto';
 import * as jwt from 'jsonwebtoken';
 import { Repository } from 'typeorm';
@@ -27,6 +29,65 @@ export class AuthService {
     @InjectRepository(UserRoleEntity)
     private readonly userRoleRepo: Repository<UserRoleEntity>,
   ) {}
+
+  async securityCapabilities() {
+    try {
+      const rows: { ready: boolean }[] = await this.userRepo.manager.query(
+        'SELECT branch_security.ready() AS ready',
+      );
+      const names = this.userRepo.manager.connection.entityMetadatas.map(
+        (m) => m.tableName,
+      );
+      const covered: { n: number }[] = await this.userRepo.manager.query(
+        'SELECT count(*)::int n FROM branch_security.protected_table WHERE name=ANY($1::text[])',
+        [names],
+      );
+      return {
+        adminBranchScope: 'postgres-rls-v1',
+        ready: rows[0]?.ready === true && covered[0]?.n === new Set(names).size,
+      };
+    } catch {
+      return { adminBranchScope: 'postgres-rls-v1', ready: false };
+    }
+  }
+
+  async changeStudentPassword(
+    payload: JwtPayload,
+    dto: ChangeStudentPasswordDto,
+  ) {
+    if (payload.userType !== UserType.STUDENT)
+      throw new ForbiddenException('Chức năng dành cho học sinh');
+    const user = await this.userRepo
+      .createQueryBuilder('user')
+      .addSelect('user.passwordHash')
+      .leftJoinAndSelect('user.student', 'student')
+      .where('user.id = :id', { id: payload.userId })
+      .getOne();
+    if (
+      !user ||
+      user.status !== UserStatus.ACTIVE ||
+      user.lockedAt ||
+      !user.student ||
+      user.student.deletedAt ||
+      user.student.status !== StudentStatus.ACTIVE
+    )
+      throw new ForbiddenException('Tài khoản học sinh không hoạt động');
+    if (!(await compare(dto.currentPassword, user.passwordHash)))
+      throw new BadRequestException('Mật khẩu hiện tại không đúng');
+    if (dto.currentPassword === dto.newPassword)
+      throw new ForbiddenException('Mật khẩu mới phải khác mật khẩu hiện tại');
+    const result = await this.userRepo.update(
+      { id: user.id, passwordHash: user.passwordHash },
+      {
+        passwordHash: await hash(dto.newPassword, 12),
+        tokenVersion: () => '"token_version" + 1',
+        updatedBy: user.id,
+      },
+    );
+    if (!result.affected)
+      throw new UnauthorizedException('Mật khẩu đã thay đổi; vui lòng thử lại');
+    return { changed: true };
+  }
 
   async login(dto: LoginDto) {
     const user = await this.userRepo
@@ -52,7 +113,10 @@ export class AuthService {
       relations: { role: true },
     });
     const roles = userRoles.map(({ role }) => role.code);
-    if (user.student && user.student.status !== StudentStatus.ACTIVE) {
+    if (
+      user.student &&
+      (user.student.deletedAt || user.student.status !== StudentStatus.ACTIVE)
+    ) {
       throw new ForbiddenException('Học sinh chưa được kích hoạt');
     }
     const userType = this.resolveUserType(
@@ -60,7 +124,12 @@ export class AuthService {
       user.staff?.type,
       Boolean(user.student),
     );
-    return this.createLoginResponse(user.id, userType, user.staff?.branchId);
+    return this.createLoginResponse(
+      user.id,
+      userType,
+      user.staff?.branchId,
+      user.tokenVersion,
+    );
   }
 
   async studentLogin(dto: LoginDto) {
@@ -83,12 +152,20 @@ export class AuthService {
     if (!user.student) {
       throw new ForbiddenException('Tài khoản không phải tài khoản học sinh');
     }
-    if (user.student.status !== StudentStatus.ACTIVE) {
+    if (
+      user.student.deletedAt ||
+      user.student.status !== StudentStatus.ACTIVE
+    ) {
       throw new ForbiddenException('Học sinh chưa được kích hoạt');
     }
 
     return {
-      ...(await this.createLoginResponse(user.id, UserType.STUDENT, null)),
+      ...(await this.createLoginResponse(
+        user.id,
+        UserType.STUDENT,
+        null,
+        user.tokenVersion,
+      )),
       fullName: user.student.name,
     };
   }
@@ -129,11 +206,19 @@ export class AuthService {
       throw new ForbiddenException('Chi nhánh chưa được kích hoạt');
     }
 
-    const userType = this.resolveUserType([], staff.type);
+    const userRoles = await this.userRoleRepo.find({
+      where: { userId: user.id },
+      relations: { role: true },
+    });
+    const userType = this.resolveUserType(
+      userRoles.map((r) => r.role.code),
+      staff.type,
+    );
     const loginResponse = await this.createLoginResponse(
       user.id,
       userType,
       staff.branchId,
+      user.tokenVersion,
     );
 
     return {
@@ -147,6 +232,7 @@ export class AuthService {
     userId: string,
     userType: UserType,
     branchId: string | null = null,
+    tokenVersion = 0,
   ) {
     const secret = process.env.JWT_SECRET;
     if (!secret) {
@@ -160,6 +246,7 @@ export class AuthService {
       userType,
       branchId: branchId ?? undefined,
       deviceId,
+      tokenVersion: Number(tokenVersion),
     };
     const accessToken = jwt.sign(payload, secret, {
       expiresIn: accessTokenExpiresIn as jwt.SignOptions['expiresIn'],
@@ -170,7 +257,19 @@ export class AuthService {
       updatedBy: userId,
     });
 
-    return { accessToken, userId, userType, deviceId };
+    return {
+      accessToken,
+      userId,
+      userType,
+      deviceId,
+      branchId: branchId ?? undefined,
+      adminScope:
+        userType === UserType.ADMIN
+          ? 'branch'
+          : userType === UserType.SUPER_ADMIN
+            ? 'system'
+            : undefined,
+    };
   }
 
   private resolveUserType(
@@ -178,14 +277,16 @@ export class AuthService {
     staffType?: string,
     isStudent = false,
   ): UserType {
-    if (roles.includes('super_admin')) return UserType.ADMIN;
-
     if (isStudent) return UserType.STUDENT;
 
     const normalized = staffType
       ?.trim()
       .toUpperCase()
       .replace(/[\s-]+/g, '_');
+    if (normalized === UserType.SUPER_ADMIN && !roles.includes('super_admin'))
+      throw new ForbiddenException(
+        'Tài khoản chưa được cấp quyền quản trị toàn hệ thống',
+      );
     if (
       normalized &&
       Object.values(UserType).includes(normalized as UserType)

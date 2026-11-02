@@ -18,7 +18,7 @@ BEGIN
   END IF;
 
   INSERT INTO public.staff (code, branch_id, name, type, email, status)
-  VALUES ('ADMIN-DALAT', target_branch, 'Admin ?? L?t', 'ADMIN', 'admin.dalat@di-ichi.edu.vn', 'active')
+  VALUES ('ADMIN-DALAT', target_branch, U&'Admin \0110\00e0 L\1ea1t', 'ADMIN', 'admin.dalat@di-ichi.edu.vn', 'active')
   RETURNING id INTO new_staff;
 
   INSERT INTO public."user" (staff_id, email, password_hash, status)

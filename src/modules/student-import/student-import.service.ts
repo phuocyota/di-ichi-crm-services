@@ -14,6 +14,7 @@ import { ClassEntity } from '../class/class.entity';
 import { CourseEntity } from '../course/course.entity';
 import { StaffEntity } from '../staff/staff.entity';
 import { StudentStatus } from 'src/common/enum/student-status.enum';
+import { isEmail } from 'class-validator';
 import { parseExcel, RawStudentRow } from './excel-parser.util';
 import {
   ImportCreatedDto,
@@ -114,6 +115,17 @@ export class StudentImportService {
       studentCode: raw.studentCode ?? '',
       studentName: raw.studentName ?? undefined,
     };
+    if (!raw.email || !isEmail(raw.email.trim())) {
+      return {
+        kind: 'skipped',
+        payload: {
+          ...baseSkip,
+          reason: 'error',
+          message:
+            'Bắt buộc nhập email học viên hợp lệ để tạo tài khoản đăng nhập',
+        },
+      };
+    }
 
     // 1. Validate tối thiểu
     if (
@@ -194,6 +206,7 @@ export class StudentImportService {
           code: raw.studentCode!,
           branchId,
           name: raw.studentName!,
+          email: raw.email.trim().toLowerCase(),
           birthDate: raw.birthDate ?? null,
           birthDateEstimated: raw.birthDateEstimated ?? false,
           status: StudentStatus.ACTIVE,
@@ -346,7 +359,10 @@ export class StudentImportService {
       .createQueryBuilder('c')
       .select(['c.id', 'c.code', 'c.startDate', 'c.courseId'])
       .getMany();
-    const byCode = new Map<string, { id: string; startDate: string; courseId: string }>();
+    const byCode = new Map<
+      string,
+      { id: string; startDate: string; courseId: string }
+    >();
     for (const c of list) {
       byCode.set(c.code, {
         id: c.id,

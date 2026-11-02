@@ -1,3 +1,4 @@
+import { isAdministrator } from 'src/common/branch-scope/administrator';
 import {
   BadRequestException,
   ConflictException,
@@ -14,7 +15,6 @@ import {
   QueryFailedError,
 } from 'typeorm';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
-import { UserType } from 'src/common/enum/user-type.enum';
 import { StudentGuardianEntity } from 'src/modules/student-guardian/student-guardian.entity';
 import { StudentEntity } from 'src/modules/student/student.entity';
 import { resolveStudentSale } from '../student/student-sale.helper';
@@ -71,7 +71,7 @@ export class PotentialCandidateService {
         stoppedStatus: StudentStatus.STOPPED,
       });
 
-    if (user.userType !== UserType.ADMIN) {
+    if (!isAdministrator(user.userType)) {
       queryBuilder.andWhere('student.assignedSaleUserId = :saleUserId', {
         saleUserId: user.userId,
       });
@@ -93,7 +93,7 @@ export class PotentialCandidateService {
   }
 
   async getOptions(query: GetPotentialCandidateOptionsDto, user: JwtPayload) {
-    if (user.userType !== UserType.ADMIN) {
+    if (!isAdministrator(user.userType)) {
       const account = await this.dataSource
         .getRepository(UserAccountEntity)
         .findOne({ where: { id: user.userId }, relations: { staff: true } });
@@ -120,7 +120,7 @@ export class PotentialCandidateService {
       .andWhere('candidate.status = :status', { status: 'trial' })
       .andWhere('candidate.deletedAt IS NULL');
 
-    if (user.userType !== UserType.ADMIN) {
+    if (!isAdministrator(user.userType)) {
       qb.andWhere('candidate.assignedSaleUserId = :saleUserId', {
         saleUserId: user.userId,
       });
@@ -185,7 +185,7 @@ export class PotentialCandidateService {
       .where('candidate.status = :status', { status: 'trial' })
       .andWhere('candidate.deletedAt IS NULL');
 
-    if (user.userType !== UserType.ADMIN) {
+    if (!isAdministrator(user.userType)) {
       queryBuilder.andWhere('candidate.assignedSaleUserId = :saleUserId', {
         saleUserId: user.userId,
       });
@@ -280,7 +280,7 @@ export class PotentialCandidateService {
       });
       if (!student) this.throwCandidateNotFound();
       if (
-        user.userType !== UserType.ADMIN &&
+        !isAdministrator(user.userType) &&
         student.assignedSaleUserId !== user.userId
       ) {
         throw new ForbiddenException(
@@ -361,7 +361,7 @@ export class PotentialCandidateService {
       });
       if (!student) this.throwCandidateNotFound();
       if (
-        user.userType !== UserType.ADMIN &&
+        !isAdministrator(user.userType) &&
         student.assignedSaleUserId !== user.userId
       ) {
         throw new ForbiddenException(

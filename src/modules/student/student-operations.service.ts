@@ -1,3 +1,4 @@
+import { isAdministrator } from 'src/common/branch-scope/administrator';
 import {
   BadRequestException,
   ConflictException,
@@ -6,7 +7,6 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { DataSource, EntityManager, IsNull } from 'typeorm';
-import { UserType } from 'src/common/enum/user-type.enum';
 import { StudentStatus } from 'src/common/enum/student-status.enum';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { StudentEntity } from './student.entity';
@@ -25,7 +25,7 @@ export class StudentOperationsService {
   constructor(private readonly dataSource: DataSource) {}
 
   private requireAdmin(user: JwtPayload) {
-    if (user.userType !== UserType.ADMIN)
+    if (!isAdministrator(user.userType))
       throw new ForbiddenException(
         'Chỉ admin được thực hiện nghiệp vụ học viên.',
       );

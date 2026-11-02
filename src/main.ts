@@ -10,12 +10,15 @@ async function bootstrap() {
   const studentLmsOrigins = [
     'https://di-ichi-student-lms.vercel.app',
     'https://fe.student.di-ichi.edu.vn',
+    'http://localhost:5172',
+    'http://localhost:5171'
   ];
   const configuredOrigins =
     process.env.CORS_ORIGIN?.split(',')
       .map((origin) => origin.trim())
       .filter(Boolean) ?? [];
   app.enableCors({
+    exposedHeaders: ['Content-Disposition'],
     origin: configuredOrigins.length
       ? [...new Set([...configuredOrigins, ...studentLmsOrigins])]
       : true,

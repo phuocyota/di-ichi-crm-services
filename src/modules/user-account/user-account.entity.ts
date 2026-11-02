@@ -1,10 +1,11 @@
-import { Column, Entity, Unique, JoinColumn, ManyToOne } from 'typeorm';
+import { Column, Entity, Unique, JoinColumn, ManyToOne, Index } from 'typeorm';
 import { BaseEntity } from 'src/common/sql/base.entity';
 import { StaffEntity } from '../staff/staff.entity';
 import { StudentEntity } from '../student/student.entity';
 import { UserStatus } from './user-account.enum';
 
 @Entity('user')
+@Index('uq_user_email_normalized', { synchronize: false })
 @Unique('uq_user_0', ['staffId'])
 @Unique('uq_user_student', ['studentId'])
 export class UserAccountEntity extends BaseEntity {
@@ -27,6 +28,9 @@ export class UserAccountEntity extends BaseEntity {
 
   @Column({ name: 'password_hash', type: 'varchar', select: false })
   passwordHash!: string;
+
+  @Column({ name: 'token_version', type: 'integer', default: 0 })
+  tokenVersion!: number;
 
   @Column({
     name: 'status',

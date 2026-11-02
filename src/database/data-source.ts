@@ -11,9 +11,9 @@ export const dataSourceOptions = {
   database: process.env.DB_DATABASE ?? 'di_ichi_crm',
   entities: CRM_ENTITIES,
   migrations: [`${__dirname}/migrations/*{.ts,.js}`],
-  synchronize: true,
+  synchronize: false,
 };
 
 // Migration CLI must not synchronize before pending data migrations run.
-// AppModule still uses dataSourceOptions with synchronize enabled.
+// Application startup must not drop migration-owned security columns/policies.
 export default new DataSource({ ...dataSourceOptions, synchronize: false });

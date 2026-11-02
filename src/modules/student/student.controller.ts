@@ -48,6 +48,10 @@ import { StudentListResponseDto, StudentResponseDto } from './dto/student.dto';
 import { StudentSummaryResponseDto } from './dto/student-summary.dto';
 import { StudentImportService } from '../student-import/student-import.service';
 import { ImportStudentResponseDto } from '../student-import/dto/import-student.dto';
+import {
+  CreateStudentAccountDto,
+  StudentAccountResponseDto,
+} from './dto/create-student-account.dto';
 
 @ApiTags('Học viên')
 @ApiBearerAuth('access-token')
@@ -62,7 +66,11 @@ export class StudentController {
 
   @Post()
   @Permission('student.create')
-  @ApiOperation({ summary: 'Tạo Học viên' })
+  @ApiOperation({
+    summary: 'Tạo Học viên',
+    description:
+      'Bắt buộc nhập email để tạo đồng thời học viên và tài khoản đăng nhập có role học sinh. Mật khẩu ban đầu là 123456.',
+  })
   @ApiCreatedResponse({ type: StudentResponseDto })
   create(@Body() dto: CreateStudentDto, @User() user: JwtPayload) {
     return this.studentService.create(dto, user);
@@ -125,7 +133,7 @@ export class StudentController {
 
   @Get('sale-options')
   @Permission('student.read')
-  @Roles(UserType.ADMIN)
+  @Roles(UserType.ADMIN, UserType.SUPER_ADMIN)
   @UseGuards(RolesGuard)
   @ApiOperation({ summary: 'Danh sách Sale hoạt động theo cơ sở' })
   getSaleOptions(@Query() query: StudentSaleOptionsQueryDto) {
@@ -134,7 +142,7 @@ export class StudentController {
 
   @Patch(':id/sale')
   @Permission('student.update')
-  @Roles(UserType.ADMIN)
+  @Roles(UserType.ADMIN, UserType.SUPER_ADMIN)
   @UseGuards(RolesGuard)
   @ApiOperation({
     summary: 'Gán, chuyển hoặc bỏ Sale phụ trách học viên/ứng viên',
@@ -150,7 +158,7 @@ export class StudentController {
 
   @Get(':id/profile')
   @Permission('student.read')
-  @Roles(UserType.ADMIN)
+  @Roles(UserType.ADMIN, UserType.SUPER_ADMIN)
   @UseGuards(RolesGuard)
   @ApiOperation({ summary: 'Hồ sơ học viên theo section, có phân trang' })
   getProfile(
@@ -161,9 +169,27 @@ export class StudentController {
     return this.studentProfile.getProfile(id, query, user);
   }
 
+  @Post(':id/account')
+  @Permission('student.update')
+  @Roles(UserType.ADMIN, UserType.SUPER_ADMIN)
+  @UseGuards(RolesGuard)
+  @ApiOperation({
+    summary: 'Tạo tài khoản đăng nhập cho học viên cũ chưa có user',
+    description:
+      'Nhập email để tạo user role học sinh, mật khẩu ban đầu 123456. Không đổi mật khẩu hay tạo lại nếu học viên đã có user.',
+  })
+  @ApiCreatedResponse({ type: StudentAccountResponseDto })
+  createAccount(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CreateStudentAccountDto,
+    @User() user: JwtPayload,
+  ) {
+    return this.studentService.createAccount(id, dto.email, user);
+  }
+
   @Post(':id/transfer-class')
   @Permission('student.update')
-  @Roles(UserType.ADMIN)
+  @Roles(UserType.ADMIN, UserType.SUPER_ADMIN)
   @UseGuards(RolesGuard)
   @ApiOperation({ summary: 'Nghiệp vụ học viên: transfer-class' })
   transferClass(
@@ -176,7 +202,7 @@ export class StudentController {
 
   @Post(':id/reserve')
   @Permission('student.update')
-  @Roles(UserType.ADMIN)
+  @Roles(UserType.ADMIN, UserType.SUPER_ADMIN)
   @UseGuards(RolesGuard)
   @ApiOperation({ summary: 'Nghiệp vụ học viên: reserve' })
   reserve(
@@ -189,7 +215,7 @@ export class StudentController {
 
   @Post(':id/stop')
   @Permission('student.update')
-  @Roles(UserType.ADMIN)
+  @Roles(UserType.ADMIN, UserType.SUPER_ADMIN)
   @UseGuards(RolesGuard)
   @ApiOperation({ summary: 'Nghiệp vụ học viên: stop' })
   stop(
@@ -202,7 +228,7 @@ export class StudentController {
 
   @Post(':id/extend-enrollment')
   @Permission('student.update')
-  @Roles(UserType.ADMIN)
+  @Roles(UserType.ADMIN, UserType.SUPER_ADMIN)
   @UseGuards(RolesGuard)
   @ApiOperation({ summary: 'Nghiệp vụ học viên: extend-enrollment' })
   extendEnrollment(

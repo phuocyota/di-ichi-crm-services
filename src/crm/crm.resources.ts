@@ -191,6 +191,7 @@ export const CRM_RESOURCES: CrmResourceDefinition[] = [
     'class',
     'Lớp học',
     [
+      c('plannedSchedule', 'jsonb', { nullable: true }),
       c('code', 'varchar', { unique: true, search: true }),
       fk('courseId', 'course'),
       c('name', 'varchar', { search: true }),

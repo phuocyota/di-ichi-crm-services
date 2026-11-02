@@ -4,6 +4,7 @@ import { UserType } from 'src/common/enum/user-type.enum';
 import { StudentEntity } from 'src/modules/student/student.entity';
 import { UserRoleEntity } from 'src/modules/user-role/user-role.entity';
 import { UserAccountEntity } from 'src/modules/user-account/user-account.entity';
+import { RoleEntity } from 'src/modules/role/role.entity';
 import { CrmService } from './crm.service';
 
 const adminId = '11111111-1111-4111-8111-111111111111';
@@ -28,6 +29,13 @@ function setup() {
     exists: jest.fn().mockResolvedValue(true),
   };
   const userRepo = {
+    create: (data: Row) => data,
+    save: jest.fn((data: Row) =>
+      Promise.resolve({ ...data, id: '55555555-5555-4555-8555-555555555555' }),
+    ),
+    createQueryBuilder: () => ({
+      where: () => ({ getExists: () => Promise.resolve(false) }),
+    }),
     findOne: jest.fn().mockResolvedValue({
       status: 'ACTIVE',
       staff: { branchId, status: 'active', type: 'KINH_DOANH' },
@@ -40,7 +48,18 @@ function setup() {
         ? studentRepo
         : entity === UserAccountEntity
           ? userRepo
-          : { exists: jest.fn().mockResolvedValue(entity !== UserRoleEntity) },
+          : entity === RoleEntity
+            ? {
+                upsert: jest.fn(),
+                findOneByOrFail: () =>
+                  Promise.resolve({
+                    id: '66666666-6666-4666-8666-666666666666',
+                  }),
+              }
+            : {
+                exists: jest.fn().mockResolvedValue(entity !== UserRoleEntity),
+                save: jest.fn(),
+              },
   } as unknown as EntityManager;
   const transaction = jest.fn(
     (callback: (value: EntityManager) => Promise<unknown>) => callback(manager),
@@ -57,7 +76,13 @@ describe('Student Sale persistence through CRM write path', () => {
     const { service, studentRepo } = setup();
     const saved = await service.create(
       'student',
-      { code: 'HV1', name: 'Candidate', branchId, status: 'trial' },
+      {
+        code: 'HV1',
+        name: 'Candidate',
+        branchId,
+        status: 'trial',
+        email: 'candidate@example.test',
+      },
       admin,
     );
     expect(saved.assignedSaleUserId).toBeNull();
@@ -70,6 +95,7 @@ describe('Student Sale persistence through CRM write path', () => {
       'student',
       {
         code: 'HV1',
+        email: 'candidate@example.test',
         name: 'Candidate',
         branchId,
         status: 'trial',

@@ -1,6 +1,8 @@
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { BranchTransactionService } from './common/branch-scope/branch-transaction.service';
+import { BranchScopeInterceptor } from './common/branch-scope/branch-scope.interceptor';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
@@ -17,6 +19,10 @@ import { PotentialCandidateModule } from './modules/potential-candidate/potentia
 import { ZoomTokenModule } from './modules/zoom-token/zoom-token.module';
 import { LiveClassroomModule } from './modules/live-classroom/live-classroom.module';
 import { StudentImportModule } from './modules/student-import/student-import.module';
+import { PortalModule } from './modules/portal/portal.module';
+import { SystemSettingsModule } from './modules/system-settings/system-settings.module';
+import { WorkspaceModule } from './modules/workspace/workspace.module';
+import { LessonLibraryModule } from './modules/lesson-library/lesson-library.module';
 
 @Module({
   imports: [
@@ -29,11 +35,17 @@ import { StudentImportModule } from './modules/student-import/student-import.mod
     ZoomTokenModule,
     LiveClassroomModule,
     StudentImportModule,
+    PortalModule,
+    SystemSettingsModule,
+    WorkspaceModule,
+    LessonLibraryModule,
     ...CRM_MODULES,
   ],
   controllers: [AppController],
   providers: [
     AppService,
+    BranchTransactionService,
+    { provide: APP_INTERCEPTOR, useClass: BranchScopeInterceptor },
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_GUARD, useClass: PermissionGuard },
     { provide: APP_FILTER, useClass: AllExceptionsFilter },

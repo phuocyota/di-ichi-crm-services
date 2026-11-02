@@ -1,3 +1,4 @@
+import { isAdministrator } from 'src/common/branch-scope/administrator';
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { EntityManager } from 'typeorm';
 import { UserType } from 'src/common/enum/user-type.enum';
@@ -14,13 +15,13 @@ export async function resolveStudentSale(
   requested: string | null | undefined,
   creating: boolean,
 ): Promise<string | null> {
-  if (!creating && user.userType !== UserType.ADMIN) {
+  if (!creating && !isAdministrator(user.userType)) {
     throw new ForbiddenException(
       'Chỉ admin được gán hoặc chuyển Sale phụ trách.',
     );
   }
   let saleUserId = requested;
-  if (creating && user.userType !== UserType.ADMIN) {
+  if (creating && !isAdministrator(user.userType)) {
     const ownSaleId =
       user.userType === UserType.KINH_DOANH ? user.userId : null;
     if (requested !== undefined && requested !== ownSaleId) {

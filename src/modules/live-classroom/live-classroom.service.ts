@@ -421,6 +421,8 @@ export class LiveClassroomService {
       relations: { staff: true, student: true },
     });
     if (!account) throw new ForbiddenException('Tài khoản không tồn tại');
+    if ((user.tokenVersion ?? 0) !== Number(account.tokenVersion ?? 0))
+      throw new ForbiddenException('Phiên đăng nhập đã hết hiệu lực');
 
     if (user.userType === UserType.STUDENT && account.student) {
       return {

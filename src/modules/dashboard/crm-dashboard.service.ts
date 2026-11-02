@@ -1,6 +1,6 @@
+import { isAdministrator } from 'src/common/branch-scope/administrator';
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { UserType } from 'src/common/enum/user-type.enum';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { GetCrmDashboardDto } from './dto/crm-dashboard.dto';
 
@@ -21,7 +21,7 @@ export class CrmDashboardService {
   constructor(private readonly dataSource: DataSource) {}
 
   async getDashboard(query: GetCrmDashboardDto, user: JwtPayload) {
-    const admin = user.userType === UserType.ADMIN;
+    const admin = isAdministrator(user.userType);
     if (!admin && query.saleUserId && query.saleUserId !== user.userId) {
       throw new ForbiddenException('Không được xem ứng viên của Sale khác.');
     }

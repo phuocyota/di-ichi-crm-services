@@ -1,5 +1,6 @@
 import * as Validator from 'class-validator';
 import { ApiProperty, PartialType } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import { StudentStatus } from 'src/common/enum/student-status.enum';
 
 export class CreateStudentDto {
@@ -50,10 +51,17 @@ export class CreateStudentDto {
   @Validator.IsString()
   phone?: string;
 
-  @ApiProperty({ description: 'Trường email', required: false })
-  @Validator.IsOptional()
-  @Validator.IsString()
-  email?: string;
+  @ApiProperty({
+    description:
+      'Bắt buộc nhập email để tạo tài khoản đăng nhập cho học viên. Email này được dùng làm tên đăng nhập.',
+    required: true,
+  })
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim().toLowerCase() : value,
+  )
+  @Validator.IsEmail()
+  @Validator.IsNotEmpty()
+  email!: string;
 
   @ApiProperty({ description: 'Trường avatarUrl', required: false })
   @Validator.IsOptional()

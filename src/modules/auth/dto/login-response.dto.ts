@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { UserType } from 'src/common/enum/user-type.enum';
 
 export class LoginResponseDto {
@@ -13,11 +13,17 @@ export class LoginResponseDto {
 
   @ApiProperty()
   deviceId!: string;
+
+  @ApiPropertyOptional({ description: 'Chi nhánh gắn với tài khoản hiện tại' })
+  branchId?: string;
+
+  @ApiPropertyOptional({ enum: ['branch', 'system'] })
+  adminScope?: 'branch' | 'system';
 }
 
 export class StaffLoginResponseDto extends LoginResponseDto {
   @ApiProperty()
-  branchId!: string;
+  declare branchId: string;
 
   @ApiProperty()
   fullName!: string;

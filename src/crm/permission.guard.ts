@@ -1,3 +1,4 @@
+import { isAdministrator } from 'src/common/branch-scope/administrator';
 import {
   CanActivate,
   ExecutionContext,
@@ -6,7 +7,6 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { DataSource } from 'typeorm';
-import { UserType } from 'src/common/enum/user-type.enum';
 import { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { PERMISSION_KEY } from './permission.decorator';
 import { CRM_ENTITY_MAP } from 'src/modules/entities';
@@ -27,7 +27,7 @@ export class PermissionGuard implements CanActivate {
 
     const request = context.switchToHttp().getRequest<{ user?: JwtPayload }>();
     const user = request.user;
-    if (user?.userType === UserType.ADMIN) return true;
+    if (isAdministrator(user?.userType)) return true;
     if (!user) throw new ForbiddenException('Bạn không có quyền truy cập');
 
     const match = await this.dataSource
