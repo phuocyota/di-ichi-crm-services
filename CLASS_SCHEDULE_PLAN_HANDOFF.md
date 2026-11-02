@@ -6,6 +6,12 @@
 
 CRM truyền lựa chọn lặp, hiển thị số buổi ở danh sách và chi tiết lớp. Màn Tạo lịch học lấy lịch dự kiến khi chọn lớp; người dùng chọn giáo viên rồi tạo các buổi chính thức qua API batch hiện có (tối đa 104 buổi/lần). Kế hoạch chưa tạo record `schedule`, chưa gửi nhắc dạy hay chấm công. Đổi kế hoạch không tự thay các buổi chính thức đã tạo.
 
+## Chuyển lịch dự kiến sang thực tế
+
+Trong chi tiết lớp, nút **Chuyển sang lịch học thực tế** mở xem trước từ `GET /class/:id/planned-schedules/preview`. Chọn giáo viên đang hoạt động cùng cơ sở, phòng không bắt buộc; xác nhận qua `POST /class/:id/planned-schedules/convert` với `{teacherId,roomId,planKey}`. Chỉ admin được chuyển, theo phạm vi chi nhánh. `planKey` là hash bản kế hoạch đọc từ server; kế hoạch đổi trong lúc xác nhận trả 409 để tải lại.
+
+Backend khóa tài nguyên theo thứ tự giáo viên/phòng/lớp (cùng thứ tự với các lần ghi lịch thông thường), kiểm tra trùng lớp/giáo viên/phòng và lưu toàn bộ buổi mới trong một transaction. Buổi cùng lớp, cùng thời gian đã có record được giữ nguyên, kể cả đã hủy; gọi lại hoặc hai lần chuyển đồng thời không nhân bản. Khi có buổi mới, backend đồng thời tạo liên kết giáo viên và phòng với lớp, để giáo viên thấy lịch qua portal. Một buổi bị trùng thì rollback mọi buổi mới của lần chuyển. Trả `{classId,total,created,alreadyExisting}`. Không tự đổi lịch đã có sang giáo viên vừa chọn. Không cần migration bổ sung ngoài `planned_schedule` bên dưới.
+
 ## Triển khai
 
 1. Chạy migration `1793664000000-AddClassPlannedSchedule` bằng tài khoản migration: `npm.cmd run migration:run`.

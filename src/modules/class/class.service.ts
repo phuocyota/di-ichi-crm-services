@@ -4,7 +4,11 @@ import { DataSource, Repository } from 'typeorm';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { CrmService } from 'src/crm/crm.service';
 import { ClassEntity } from './class.entity';
-import { CreateClassDto, UpdateClassDto } from './dto/create-class.dto';
+import {
+  CreateClassDto,
+  UpdateClassDto,
+  ConvertClassPlanDto,
+} from './dto/create-class.dto';
 import { GetClassDto } from './dto/get-class.dto';
 
 @Injectable()
@@ -18,6 +22,12 @@ export class ClassService {
 
   create(dto: CreateClassDto, user: JwtPayload) {
     return this.crmService.create('class', { ...dto }, user);
+  }
+  previewPlan(id: string, user: JwtPayload) {
+    return this.crmService.previewClassPlan(id, user);
+  }
+  convertPlan(id: string, dto: ConvertClassPlanDto, user: JwtPayload) {
+    return this.crmService.convertClassPlan(id, dto, user);
   }
 
   findAll(query: GetClassDto) {

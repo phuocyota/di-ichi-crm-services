@@ -428,6 +428,14 @@ const {
       await db.getRepository(E.classStaff).countBy({ classId: plannedId }),
       0,
     );
+    const oldPlanPreview = await get(
+      '/class/' + plannedId + '/planned-schedules/preview',
+    );
+    assert.equal(
+      oldPlanPreview.status,
+      200,
+      JSON.stringify(oldPlanPreview.body),
+    );
     const shortened = await request(http)
       .patch('/class/' + plannedId)
       .auth(a.accessToken, { type: 'bearer' })
@@ -459,6 +467,163 @@ const {
       .send({ plannedSchedule: { sessions: [] } });
     assert.equal(tampered.status, 400);
     checks += 12;
+    const conversionPreview = await get(
+      '/class/' + plannedId + '/planned-schedules/preview',
+    );
+    assert.equal(
+      conversionPreview.status,
+      200,
+      JSON.stringify(conversionPreview.body),
+    );
+    assert.equal(conversionPreview.body.data.pending, 2);
+    const convert = async (
+      classId,
+      session,
+      key,
+      teacherId = teacherStaff.id,
+    ) =>
+      request(http)
+        .post('/class/' + classId + '/planned-schedules/convert')
+        .auth(session.accessToken, { type: 'bearer' })
+        .send({ teacherId, planKey: key });
+    assert.equal(
+      (await convert(plannedId, a, oldPlanPreview.body.data.planKey)).status,
+      409,
+    );
+    assert.equal(
+      (
+        await convert(
+          plannedId,
+          b,
+          conversionPreview.body.data.planKey,
+          branches.B.staff.id,
+        )
+      ).status,
+      404,
+    );
+    assert.equal(
+      (
+        await convert(
+          plannedId,
+          a,
+          conversionPreview.body.data.planKey,
+          branches.B.staff.id,
+        )
+      ).status,
+      400,
+    );
+    assert.equal(
+      (await convert(plannedId, teacher, conversionPreview.body.data.planKey))
+        .status,
+      403,
+    );
+    const converted = await convert(
+      plannedId,
+      a,
+      conversionPreview.body.data.planKey,
+    );
+    assert.equal(converted.status, 201, JSON.stringify(converted.body));
+    assert.equal(converted.body.data.created, 2);
+    assert.equal(
+      await db
+        .getRepository(E.schedule)
+        .countBy({
+          classId: plannedId,
+          teacherId: teacherStaff.id,
+          branchId: branches.A.branch.id,
+        }),
+      2,
+    );
+    assert.equal(
+      await db
+        .getRepository(E.classStaff)
+        .countBy({
+          classId: plannedId,
+          staffId: teacherStaff.id,
+          role: 'teacher',
+        }),
+      1,
+    );
+    const repeated = await Promise.all([
+      convert(plannedId, a, conversionPreview.body.data.planKey),
+      convert(plannedId, a, conversionPreview.body.data.planKey),
+    ]);
+    assert.ok(
+      repeated.every(
+        (r) =>
+          r.status === 201 &&
+          r.body.data.created === 0 &&
+          r.body.data.alreadyExisting === 2,
+      ),
+    );
+    assert.equal(
+      await db.getRepository(E.schedule).countBy({ classId: plannedId }),
+      2,
+    );
+    const teacherAfter = await get('/portal/snapshot', teacher);
+    assert.equal(teacherAfter.status, 200, JSON.stringify(teacherAfter.body));
+    assert.equal(
+      teacherAfter.body.data.schedules.filter((s) => s.classId === plannedId)
+        .length,
+      2,
+    );
+    const rollbackPlan = await request(http)
+      .post('/class')
+      .auth(a.accessToken, { type: 'bearer' })
+      .send({
+        code: 'PLAN-ROLLBACK-A',
+        name: 'Rollback conversion',
+        courseId: branches.A.course.id,
+        maxSize: 20,
+        startDate: '2026-11-09',
+        endDate: '2026-11-11',
+        status: 'upcoming',
+        repeatUntilEnd: true,
+        weeklySchedule: [
+          { weekday: 1, startTime: '14:00', endTime: '16:00' },
+          { weekday: 3, startTime: '14:00', endTime: '16:00' },
+        ],
+      });
+    assert.equal(rollbackPlan.status, 201, JSON.stringify(rollbackPlan.body));
+    const rollbackId = rollbackPlan.body.data.id;
+    const conflict = await db
+      .getRepository(E.schedule)
+      .save({
+        classId: branches.A.cls.id,
+        teacherId: teacherStaff.id,
+        branchId: branches.A.branch.id,
+        startAt: new Date('2026-11-11T07:00:00Z'),
+        endAt: new Date('2026-11-11T09:00:00Z'),
+        status: 'upcoming',
+      });
+    const rollbackPreview = await get(
+      '/class/' + rollbackId + '/planned-schedules/preview',
+    );
+    const refused = await convert(
+      rollbackId,
+      a,
+      rollbackPreview.body.data.planKey,
+    );
+    assert.equal(refused.status, 409, JSON.stringify(refused.body));
+    assert.equal(
+      await db.getRepository(E.schedule).countBy({ classId: rollbackId }),
+      0,
+    );
+    assert.equal(
+      await db.getRepository(E.classStaff).countBy({ classId: rollbackId }),
+      0,
+    );
+    await db
+      .getRepository(E.schedule)
+      .update(conflict.id, { status: 'cancelled' });
+    const resumed = await convert(
+      rollbackId,
+      a,
+      rollbackPreview.body.data.planKey,
+    );
+    assert.equal(resumed.status, 201, JSON.stringify(resumed.body));
+    assert.equal(resumed.body.data.created, 2);
+    checks += 20;
     const createdStudent = await request(http)
       .post('/student')
       .auth(a.accessToken, { type: 'bearer' })

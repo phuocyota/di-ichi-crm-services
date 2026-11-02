@@ -7,6 +7,16 @@ export class ClassWeeklyInputDto {
   @Validator.Matches(/^([01]\d|2[0-3]):[0-5]\d$/) startTime!: string;
   @Validator.Matches(/^([01]\d|2[0-3]):[0-5]\d$/) endTime!: string;
 }
+export class ConvertClassPlanDto {
+  @ApiProperty() @Validator.IsUUID() teacherId!: string;
+  @ApiProperty({ required: false, nullable: true })
+  @Validator.IsOptional()
+  @Validator.IsUUID()
+  roomId?: string | null;
+  @ApiProperty({ description: 'Mã phiên bản trả về từ màn xem trước' })
+  @Validator.Matches(/^[a-f0-9]{64}$/)
+  planKey!: string;
+}
 
 export class CreateClassDto {
   @ApiProperty({ required: false, default: false })

@@ -20,7 +20,11 @@ import { User } from 'src/common/decorator/user.decorator';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { Permission } from 'src/crm/permission.decorator';
 import { ClassService } from './class.service';
-import { CreateClassDto, UpdateClassDto } from './dto/create-class.dto';
+import {
+  CreateClassDto,
+  UpdateClassDto,
+  ConvertClassPlanDto,
+} from './dto/create-class.dto';
 import { GetClassDto } from './dto/get-class.dto';
 import { ClassListResponseDto, ClassResponseDto } from './dto/class.dto';
 import { ClassSummaryResponseDto } from './dto/class-summary.dto';
@@ -61,6 +65,23 @@ export class ClassController {
   @ApiOkResponse({ type: ClassResponseDto })
   findOne(@Param('id', ParseUUIDPipe) id: string) {
     return this.classService.findOne(id);
+  }
+  @Get(':id/planned-schedules/preview')
+  @Permission('class.read')
+  previewPlan(
+    @Param('id', ParseUUIDPipe) id: string,
+    @User() user: JwtPayload,
+  ) {
+    return this.classService.previewPlan(id, user);
+  }
+  @Post(':id/planned-schedules/convert')
+  @Permission('schedule.create')
+  convertPlan(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ConvertClassPlanDto,
+    @User() user: JwtPayload,
+  ) {
+    return this.classService.convertPlan(id, dto, user);
   }
 
   @Patch(':id')

@@ -1,4 +1,6 @@
 import { isAdministrator } from 'src/common/branch-scope/administrator';
+import { createHash } from 'node:crypto';
+import type { ConvertClassPlanDto } from 'src/modules/class/dto/create-class.dto';
 import {
   BadRequestException,
   ConflictException,
@@ -29,6 +31,183 @@ const STUDENT_INITIAL_PASSWORD = '123456';
 @Injectable()
 export class CrmService {
   constructor(private readonly dataSource: DataSource) {}
+  private async classPlanPreview(manager: EntityManager, id: string) {
+    const cls = await manager
+      .getRepository(CRM_ENTITY_MAP.class)
+      .findOneBy({ id, deletedAt: IsNull() });
+    if (!cls) throw new NotFoundException('Không tìm thấy lớp học');
+    const plan = cls.plannedSchedule;
+    if (!plan?.sessions?.length)
+      throw new BadRequestException(
+        'Lớp chưa có các buổi học dự kiến được lưu',
+      );
+    const actual = await manager
+      .getRepository(CRM_ENTITY_MAP.schedule)
+      .findBy({ classId: id });
+    const byTime = new Map(
+      actual.map((s) => [
+        s.startAt.toISOString() + '|' + s.endAt.toISOString(),
+        s,
+      ]),
+    );
+    const sessions = plan.sessions.map((s) => {
+      const existing = byTime.get(s.startAt + '|' + s.endAt);
+      return {
+        ...s,
+        existingScheduleId: existing?.id || null,
+        existingStatus: existing?.status || null,
+      };
+    });
+    return {
+      classId: id,
+      className: cls.name,
+      branchId: cls.scopeBranchId,
+      planKey: createHash('sha256').update(JSON.stringify(plan)).digest('hex'),
+      sessions,
+      total: sessions.length,
+      existing: sessions.filter((s) => s.existingScheduleId).length,
+      pending: sessions.filter((s) => !s.existingScheduleId).length,
+    };
+  }
+  previewClassPlan(id: string, user: JwtPayload) {
+    if (!isAdministrator(user.userType))
+      throw new ForbiddenException('Chỉ quản trị được chuyển lịch dự kiến');
+    return this.classPlanPreview(this.dataSource.manager, id);
+  }
+  async convertClassPlan(
+    id: string,
+    dto: ConvertClassPlanDto,
+    user: JwtPayload,
+  ) {
+    if (!isAdministrator(user.userType))
+      throw new ForbiddenException('Chỉ quản trị được chuyển lịch dự kiến');
+    return this.execute(async (manager) => {
+      await this.lockScheduleResources(manager, {
+        classId: id,
+        teacherId: dto.teacherId,
+        roomId: dto.roomId,
+      });
+      const preview = await this.classPlanPreview(manager, id);
+      if (preview.planKey !== dto.planKey)
+        throw new ConflictException(
+          'Lịch dự kiến đã thay đổi. Tải lại bản xem trước rồi xác nhận.',
+        );
+      const branchId = preview.branchId;
+      if (!branchId)
+        throw new BadRequestException('Lớp chưa có cơ sở quản lý hợp lệ');
+      const teacher = await manager
+        .getRepository(CRM_ENTITY_MAP.staff)
+        .findOneBy({ id: dto.teacherId, deletedAt: IsNull() });
+      if (
+        !teacher ||
+        teacher.branchId !== branchId ||
+        teacher.type.trim().toUpperCase() !== 'TEACHER' ||
+        teacher.status.toLowerCase() !== 'active'
+      )
+        throw new BadRequestException(
+          'Chọn giáo viên đang hoạt động tại cơ sở của lớp',
+        );
+      if (dto.roomId) {
+        const room = await manager
+          .getRepository(CRM_ENTITY_MAP.room)
+          .findOneBy({ id: dto.roomId });
+        if (
+          !room ||
+          room.branchId !== branchId ||
+          room.status.toLowerCase() !== 'active'
+        )
+          throw new BadRequestException(
+            'Chọn phòng đang hoạt động tại cơ sở của lớp',
+          );
+      }
+      const definition = this.getDefinition('schedule');
+      const schedules = manager.getRepository(CRM_ENTITY_MAP.schedule);
+      let created = 0;
+      for (const slot of preview.sessions) {
+        if (slot.existingScheduleId) continue;
+        const payload = {
+          classId: id,
+          teacherId: dto.teacherId,
+          roomId: dto.roomId || null,
+          branchId,
+          startAt: slot.startAt,
+          endAt: slot.endAt,
+          status: 'upcoming',
+        };
+        await this.ensureScheduleAvailable(manager, definition, payload);
+        const entity = schedules.create({
+          ...payload,
+          scopeBranchId: branchId,
+          startAt: new Date(slot.startAt),
+          endAt: new Date(slot.endAt),
+          status:
+            'upcoming' as import('src/modules/schedule/schedule.enum').ScheduleStatus,
+          createdBy: user.userId,
+        });
+        await schedules.save(entity);
+        created++;
+      }
+      if (created) {
+        const links = manager.getRepository(CRM_ENTITY_MAP.classStaff);
+        const link = await links.findOneBy({
+          classId: id,
+          staffId: dto.teacherId,
+        });
+        if (!link)
+          await links.save(
+            links.create({
+              classId: id,
+              staffId: dto.teacherId,
+              role: 'teacher',
+              scopeBranchId: branchId,
+              createdBy: user.userId,
+            }),
+          );
+        else if (link.role !== 'teacher')
+          await links.update(link.id, {
+            role: 'teacher',
+            updatedBy: user.userId,
+          });
+        if (dto.roomId) {
+          const rooms = manager.getRepository(CRM_ENTITY_MAP.classRoom);
+          if (!(await rooms.existsBy({ classId: id, roomId: dto.roomId })))
+            await rooms.save(
+              rooms.create({
+                classId: id,
+                roomId: dto.roomId,
+                scopeBranchId: branchId,
+                createdBy: user.userId,
+              }),
+            );
+        }
+      }
+      return {
+        classId: id,
+        total: preview.total,
+        created,
+        alreadyExisting: preview.existing,
+      };
+    });
+  }
+
+  private async lockScheduleResources(manager: EntityManager, data: Payload) {
+    // Same lock order for conversion and every normal schedule write.
+    if (typeof data.teacherId === 'string')
+      await manager.getRepository(CRM_ENTITY_MAP.staff).findOne({
+        where: { id: data.teacherId },
+        lock: { mode: 'pessimistic_write' },
+      });
+    if (typeof data.roomId === 'string')
+      await manager.getRepository(CRM_ENTITY_MAP.room).findOne({
+        where: { id: data.roomId },
+        lock: { mode: 'pessimistic_write' },
+      });
+    if (typeof data.classId === 'string')
+      await manager.getRepository(CRM_ENTITY_MAP.class).findOne({
+        where: { id: data.classId },
+        lock: { mode: 'pessimistic_write' },
+      });
+  }
 
   async createSchedules(inputs: Payload[], user: JwtPayload) {
     const definition = this.getDefinition('schedule');
@@ -621,6 +800,7 @@ export class CrmService {
     existing: Payload = {},
   ) {
     if (definition.name !== 'schedule') return;
+    await this.lockScheduleResources(manager, { ...existing, ...data });
     const teacherId = data.teacherId ?? existing.teacherId;
     const roomId = data.roomId ?? existing.roomId;
     const startAt = data.startAt ?? existing.startAt;
@@ -636,16 +816,19 @@ export class CrmService {
         endAt,
       })
       .andWhere(
-        '(schedule.teacherId = :teacherId OR schedule.roomId = :roomId)',
+        '(schedule.teacherId = :teacherId OR schedule.roomId = :roomId OR schedule.classId = :classId)',
         {
           teacherId,
+          classId: data.classId ?? existing.classId,
           roomId: roomId ?? null,
         },
       )
       .andWhere('schedule.status != :cancelled', { cancelled: 'cancelled' });
     if (ignoredId) qb.andWhere('schedule.id != :ignoredId', { ignoredId });
     if (await qb.getExists()) {
-      throw new ConflictException('Giáo viên hoặc phòng học bị trùng lịch');
+      throw new ConflictException(
+        'Lớp học, giáo viên hoặc phòng học bị trùng lịch',
+      );
     }
   }
 
