@@ -226,6 +226,21 @@ const {
       },
       process.env.JWT_SECRET,
     );
+    const otherClass = await save('class', {
+      ...fixtures.A.cls,
+      id: undefined,
+      code: 'A-OTHER',
+      name: 'Other class',
+    });
+    const teacherA = await db.getRepository(E.userAccount).findOneByOrFail({
+      email: 'TEACHERA@test.local',
+    });
+    await save('classStaff', {
+      scopeBranchId: branchA,
+      classId: otherClass.id,
+      staffId: teacherA.staffId,
+      role: 'teacher',
+    });
     await installBranchSecurity(
       { query: (s, p) => db.query(s, p) },
       db.entityMetadatas.map((m) => m.tableName),
@@ -1000,6 +1015,77 @@ const {
     const plan = await call('post', '', a.TEACHER, input, 201);
     assert.equal(plan.revision, 1);
     checks++;
+    const shared = async (path, token, status = 200) => {
+      let req = request(http).get('/portal/class-lesson-plans' + path);
+      if (token) req = req.auth(token, { type: 'bearer' });
+      const res = await req;
+      assert.equal(res.status, status, JSON.stringify(res.body));
+      checks++;
+      return res.body.data;
+    };
+    await shared('', null, 401);
+    await shared('', a.TEACHER, 403);
+    assert.ok(
+      (await shared('', a.STUDENT)).items.some((r) => r.id === plan.id),
+    );
+    assert.deepEqual(
+      (await shared('/' + plan.id, a.STUDENT)).blocks,
+      input.blocks,
+    );
+    await shared('/' + plan.id, a.OUTSIDER, 404);
+    await shared('/' + plan.id, b.STUDENT, 404);
+    assert.equal((await shared('', a.OUTSIDER)).items.length, 0);
+    assert.equal((await shared('', b.STUDENT)).items.length, 0);
+    // Bản nháp và e-learning chưa giao không xuất hiện trong giáo án của lớp.
+    assert.ok(
+      !(await shared('', a.STUDENT)).items.some((r) => r.id === ePlan.id),
+    );
+    const sharedImage = await call(
+      'post',
+      '',
+      a.TEACHER,
+      {
+        ...input,
+        appearance: {
+          ...appearance,
+          background: 'image',
+          backgroundFileId: imageId,
+        },
+      },
+      201,
+    );
+    await imageGet(a.STUDENT, 200);
+    await call('put', '/' + sharedImage.id, a.TEACHER, {
+      ...input,
+      status: 'draft',
+      revision: 1,
+      appearance: {
+        ...appearance,
+        background: 'image',
+        backgroundFileId: imageId,
+      },
+    });
+    await shared('/' + sharedImage.id, a.STUDENT, 404);
+    await imageGet(a.STUDENT, 403);
+    await call('put', '/' + sharedImage.id, a.TEACHER, {
+      ...input,
+      revision: 2,
+      appearance: {
+        ...appearance,
+        background: 'image',
+        backgroundFileId: imageId,
+      },
+    });
+    await shared('/' + sharedImage.id, a.STUDENT);
+    // Chuyển lớp thu hồi quyền của học viên lớp cũ ngay lập tức.
+    await call('put', '/' + sharedImage.id, a.TEACHER, {
+      ...input,
+      classId: otherClass.id,
+      revision: 3,
+    });
+    await shared('/' + sharedImage.id, a.STUDENT, 404);
+    await call('delete', '/' + sharedImage.id, a.TEACHER);
+    await shared('/' + sharedImage.id, a.STUDENT, 404);
     const path = '/' + plan.id;
     const loaded = await call('get', path, a.TEACHER);
     assert.deepEqual(loaded.blocks, input.blocks);

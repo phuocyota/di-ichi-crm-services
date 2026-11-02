@@ -1,5 +1,11 @@
 # Công cụ soạn giáo án dạng khối
 
+## Học viên xem giáo án của lớp
+
+Giáo viên chọn lớp được phân công, đặt trạng thái **Sẵn sàng** rồi lưu giáo án. Học viên có enrollment `isCurrent: true` trong lớp đó xem được ở **Học bài → Giáo án của lớp**, mở `/lessons/plans/:planId`. Bản nháp, bản chưa chọn lớp và bản `editorMode: elearning` không xuất hiện ở đây; e-learning giữ luồng giao bài riêng. Giáo án chia sẻ dùng nội dung đã lưu mới nhất. Lưu lại về nháp, chuyển sang lớp khác hoặc xóa giáo án sẽ ngừng quyền đọc cũ; ảnh nền tải qua API cũng kiểm tra quyền hiện tại. Nội dung đã tải trong trình duyệt không bị xóa từ xa.
+
+API JWT/RLS: `GET /portal/class-lesson-plans` trả `{items:[{id,classId,className,title,subject,duration,updatedAt}]}`; `GET /portal/class-lesson-plans/:id` trả nội dung giáo án. Hai endpoint chỉ dành cho học viên; không cấp quyền sửa/xóa bản soạn. API `/portal/lesson-plans` vẫn riêng cho giáo viên. Renderer học viên tại `Di-Ichi-Student-LMS/src/lesson-plans` dùng bản sao các thành phần trình chiếu/game của teacher; khi thêm loại khối phải cập nhật đồng bộ. Đây là nội dung luyện tập, chưa ghi điểm.
+
 ## Soạn và học e-learning trên hệ thống
 
 ### Trình chiếu dạng slide

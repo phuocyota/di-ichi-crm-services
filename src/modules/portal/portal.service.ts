@@ -889,7 +889,27 @@ export class PortalService {
           c.content.published &&
           c.content.plan?.appearance?.backgroundFileId === id,
       );
+      const sharedPlanImage =
+        ctx.student && ctx.classIds.length
+          ? await this.repo(PortalRecordEntity)
+              .createQueryBuilder('r')
+              .where('r.kind = :kind', { kind: 'teacher-plan' })
+              .andWhere('r.classId IN (:...classIds)', {
+                classIds: ctx.classIds,
+              })
+              .andWhere("r.content->>'status' = :status", { status: 'ready' })
+              .andWhere(
+                "COALESCE(r.content->'plan'->>'editorMode', 'lesson') <> :mode",
+                { mode: 'elearning' },
+              )
+              .andWhere(
+                "r.content->'plan'->'appearance'->>'backgroundFileId' = :id",
+                { id },
+              )
+              .getExists()
+          : false;
       if (
+        !sharedPlanImage &&
         !courseImage &&
         !data.documents.some((d) => d.fileId === id) &&
         !data.certificates.some((c) => c.fileId === id) &&

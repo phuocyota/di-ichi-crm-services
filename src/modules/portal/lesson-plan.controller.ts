@@ -45,3 +45,19 @@ export class LessonPlanController {
     return this.service.remove(u, id);
   }
 }
+
+@ApiTags('Giáo án của lớp')
+@ApiBearerAuth('access-token')
+@Controller('portal/class-lesson-plans')
+export class ClassLessonPlanController {
+  constructor(private readonly service: LessonPlanService) {}
+  @Get() list(@User() u: JwtPayload) {
+    return this.service.classList(u);
+  }
+  @Get(':id') get(
+    @User() u: JwtPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.classGet(u, id);
+  }
+}

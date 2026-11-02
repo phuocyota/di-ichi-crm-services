@@ -38,6 +38,59 @@ export class LessonPlanService {
       );
     return ctx;
   }
+  private sharedPlans(classIds: string[]) {
+    return this.db
+      .getRepository(PortalRecordEntity)
+      .createQueryBuilder('r')
+      .where('r.kind = :kind', { kind: 'teacher-plan' })
+      .andWhere('r.classId IN (:...classIds)', { classIds })
+      .andWhere("r.content->>'status' = :status", { status: 'ready' })
+      .andWhere(
+        "COALESCE(r.content->'plan'->>'editorMode', 'lesson') <> :mode",
+        {
+          mode: 'elearning',
+        },
+      );
+  }
+  async classList(u: JwtPayload) {
+    const ctx = await this.portal.context(u);
+    if (!ctx.student) throw new ForbiddenException();
+    if (!ctx.classIds.length) return { items: [] };
+    const records = await this.sharedPlans(ctx.classIds)
+      .orderBy('r.updatedAt', 'DESC')
+      .addOrderBy('r.id', 'DESC')
+      .getMany();
+    return {
+      items: records.map((r) => ({
+        id: r.id,
+        classId: r.classId,
+        className: ctx.classes.find((c) => c.id === r.classId)?.name,
+        title: r.content.title,
+        subject: r.content.plan?.subject || '',
+        duration: r.content.plan?.duration || 0,
+        updatedAt: r.updatedAt,
+      })),
+    };
+  }
+  async classGet(u: JwtPayload, id: string) {
+    const ctx = await this.portal.context(u);
+    if (!ctx.student) throw new ForbiddenException();
+    const record = ctx.classIds.length
+      ? await this.sharedPlans(ctx.classIds)
+          .andWhere('r.id = :id', { id })
+          .getOne()
+      : null;
+    if (!record)
+      throw new NotFoundException(
+        'Giáo án không còn được chia sẻ cho lớp của bạn',
+      );
+    return {
+      ...record.content.plan,
+      id: record.id,
+      classId: record.classId,
+      updatedAt: record.updatedAt,
+    };
+  }
   async list(u: JwtPayload) {
     const ctx = await this.context(u);
     const records = await this.db.getRepository(PortalRecordEntity).find({
