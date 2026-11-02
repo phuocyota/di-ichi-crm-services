@@ -35,6 +35,8 @@ const c = new Client({
     await c.connect();
     connected = true;
     await c.query(apply ? 'BEGIN' : 'BEGIN READ ONLY');
+    if (apply)
+      await c.query("SELECT pg_advisory_xact_lock(hashtext('create-demo-branch-admin'))");
     const ready = (await c.query('SELECT branch_security.ready() AS ready'))
       .rows[0];
     assert.equal(ready.ready, true, 'DB role/policies are not safe');
@@ -81,6 +83,7 @@ const c = new Client({
       await c.query('ROLLBACK');
       return;
     }
+    await c.query("SELECT set_config('crm.branch_id',$1,true)", [branch[0].id]);
     const password = 'DemoBranch!' + randomBytes(9).toString('base64url');
     const staff = (
       await c.query(

@@ -2,6 +2,10 @@
 
 ## Soạn và học e-learning trên hệ thống
 
+### Trình chiếu dạng slide
+
+Nút **Trình chiếu** ở cả Soạn giáo án và Soạn e-learning mở khung trình chiếu phủ cửa sổ, hỗ trợ bật toàn màn hình bằng Fullscreen API. Giáo án: một khối/game là một slide. E-learning: một trang đã thiết kế là một slide, giữ nguyên vị trí/kích thước các đối tượng. Có Trước/Sau, số slide, phím mũi tên/PageUp/PageDown ngoài vùng tương tác, Escape/Đóng trình chiếu, bật/tạm dừng hiệu ứng. Game vẫn tương tác và giữ lượt chơi khi chuyển qua lại; video ở slide ẩn được tháo để dừng phát. Nếu trình duyệt không hỗ trợ/không cho phép fullscreen thì tiếp tục trình chiếu trong cửa sổ. Không tự lưu, xuất file hay ghi điểm từ chế độ trình chiếu; đóng lại giữ bản soạn hiện tại. Lật sai hai thẻ tự úp sau 1 giây; cặp đúng giữ mở.
+
 Mục **Soạn e-learning** tại `/soan-elearning` mở studio nhiều trang: danh sách trang và hộp mẫu bên trái, trang soạn trực quan ở giữa, thuộc tính đối tượng/trang và giao diện bên phải. Thêm, nhân bản, sắp xếp, xóa trang có xác nhận; giữ ít nhất một trang. Kéo mẫu/chữ/ảnh/video vào trang, di chuyển bằng thanh đầu, kéo góc đổi kích thước. Hỗ trợ nền, nhân vật, hiệu ứng, xem trước với Trước/Sau và tạm dừng chuyển động. Thu phóng vừa khung/100%/75%/50%; phím mũi tên di chuyển/đổi kích thước 10 đơn vị, Shift+mũi tên 1 đơn vị.
 
 Lưu qua API giáo án với `editorMode: "elearning"`, `pages: [{id,title}]`, `blocks[].pageId` và `blocks[].layout: {x,y,width,height}` theo tọa độ 1000×700. Tối đa 20 trang, 30 đối tượng/trang, 100 đối tượng/bài; rộng tối thiểu 160, cao tối thiểu 100. Mã trang/khối không trùng và mọi khối thuộc trang hợp lệ. URL lưu `/soan-elearning/:planId` phục hồi toàn bộ nội dung/bố cục. Các URL `/tao-hoat-dong` cũ tiếp tục mở được; bài cũ một trang được chuyển sang cấu trúc nhiều trang khi lưu trong studio.
