@@ -1,4 +1,4 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
@@ -44,7 +44,10 @@ export class LessonPlanBlockDto {
 }
 
 export class LessonPlanDto {
-  @IsUUID() classId!: string;
+  @Transform(({ value }: { value: unknown }) => (value === '' ? null : value))
+  @IsOptional()
+  @IsUUID()
+  classId?: string | null;
   @IsString() @MaxLength(300) title!: string;
   @IsString() @MaxLength(200) subject!: string;
   @IsString() @MaxLength(100) grade!: string;

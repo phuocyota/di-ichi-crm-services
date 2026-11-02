@@ -488,8 +488,8 @@ export class PortalService {
   }
   async record(id: string) {
     const r = await this.repo(PortalRecordEntity).findOneBy({ id });
-    if (!r) throw new NotFoundException();
-    return r;
+    if (!r || !r.classId) throw new NotFoundException();
+    return { ...r, classId: r.classId };
   }
   async homework(jwt: JwtPayload, dto: PortalHomeworkDto, id?: string) {
     await this.scope(jwt, dto.classId, true);

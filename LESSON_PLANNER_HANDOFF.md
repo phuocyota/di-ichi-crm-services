@@ -27,11 +27,17 @@ Các endpoint dưới `/portal/lesson-plans`, dùng Bearer JWT và response wrap
 
 Payload chứa `classId,title,subject,grade,duration,teachingDate,status,blocks,revision`. Mỗi khối có `id,type,title,body,minutes,url,options,answer,pairs,sequence`. `pairs` gồm `{left,right}`; thứ tự đúng của hoạt động sắp xếp chính là thứ tự mảng `sequence`. Xem DTO để biết giới hạn cụ thể.
 
-Lưu bằng `portal_record`, `kind=teacher-plan`, `owner_id=userId`, `content.plan=payload`, `published=false`. Tận dụng schema/RLS hiện có, không thêm bảng hoặc migration. Snapshot chung loại trừ `teacher-plan` để không lộ giáo án riêng và đáp án cho đồng nghiệp/học sinh. Các API chỉnh sửa/xóa record chung không chấp nhận loại record này.
+Lưu bằng `portal_record`, `kind=teacher-plan`, `owner_id=userId`, `content.plan=payload`, `published=false`. Snapshot chung loại trừ `teacher-plan` để không lộ giáo án riêng và đáp án cho đồng nghiệp/học sinh. Các API chỉnh sửa/xóa record chung không chấp nhận loại record này.
 
-Giáo viên chỉ lưu trong lớp đang được phân công. Giáo viên khác, kể cả dạy cùng lớp, không đọc/sửa/xóa giáo án riêng. Cập nhật khóa bản ghi trong transaction và trả HTTP 409 nếu revision cũ để tránh ghi đè thay đổi ở tab khác.
+Giáo viên có thể lưu bản nháp chưa chọn lớp, kể cả khi chưa được phân công lớp nào. API nhận `classId: null`, chuỗi rỗng hoặc bỏ trường này khi lưu nháp. Nếu đã chọn lớp thì lớp đó phải đang được phân công. Bản nháp không có tên được lưu với tên “Giáo án chưa đặt tên”. Danh sách và chi tiết trả lại các bản nháp riêng chưa chọn lớp để mở lại, sửa, nhân bản và xóa. Giáo viên khác không đọc/sửa/xóa được. Cập nhật khóa bản ghi trong transaction và trả HTTP 409 nếu revision cũ để tránh ghi đè thay đổi ở tab khác.
 
-`draft` cho phép nội dung khối chưa hoàn chỉnh. `ready` yêu cầu khối hợp lệ, đủ lựa chọn/cặp/bước. Tổng số phút các khối không vượt quá thời lượng giáo án. URL chỉ HTTP/HTTPS, không chứa credentials; không nhận HTML tùy ý.
+`draft` cho phép nội dung khối chưa hoàn chỉnh và tổng thời lượng còn vượt kế hoạch. `ready` yêu cầu tên giáo án, lớp được phân công, khối hợp lệ, đủ lựa chọn/cặp/bước và tổng số phút không vượt thời lượng giáo án. URL chỉ HTTP/HTTPS, không chứa credentials; không nhận HTML tùy ý.
+
+## Migration cho lưu nháp không có lớp
+
+Chạy `npm.cmd run migration:run` bằng tài khoản migration trước khi dùng backend mới. Migration `1793577600000-AllowUnassignedLessonDraft` cho phép `portal_record.class_id` rỗng, kèm CHECK constraint chỉ chấp nhận trường hợp này cho `teacher-plan` có chủ sở hữu và trạng thái `draft`. Các record bài giảng, điểm danh, bài tập và trạng thái sẵn sàng vẫn cần lớp; quyền chi nhánh/RLS giữ nguyên.
+
+Deploy backend cùng thay đổi frontend. Không tạo lớp giả hoặc tự gán giáo viên vào lớp để lưu nháp. Kiểm tra local không đồng nghĩa migration đã chạy trên production.
 
 ## Kiểm tra
 

@@ -6,8 +6,9 @@ import type { PortalContent } from './portal.types';
 @Entity('portal_record')
 @Index('idx_portal_record_class_kind', ['classId', 'kind'])
 export class PortalRecordEntity extends BaseEntity {
-  @Column({ name: 'class_id', type: 'uuid' }) classId!: string;
-  @ManyToOne(() => ClassEntity, { onDelete: 'CASCADE' })
+  @Column({ name: 'class_id', type: 'uuid', nullable: true }) classId!:
+    string | null;
+  @ManyToOne(() => ClassEntity, { onDelete: 'CASCADE', nullable: true })
   @JoinColumn({ name: 'class_id' })
   class!: ClassEntity;
   @Column({ type: 'varchar' }) kind!: string;

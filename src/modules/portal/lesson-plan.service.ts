@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { DataSource, In } from 'typeorm';
+import { DataSource, In, IsNull } from 'typeorm';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { PortalService } from './portal.service';
 import { PortalRecordEntity } from './portal-record.entity';
@@ -27,17 +27,14 @@ export class LessonPlanService {
   }
   async list(u: JwtPayload) {
     const ctx = await this.context(u);
-    const records = ctx.classIds.length
-      ? await this.db.getRepository(PortalRecordEntity).find({
-          where: {
-            kind: 'teacher-plan',
-            ownerId: u.userId,
-            classId: In(ctx.classIds),
-          },
-          order: { updatedAt: 'DESC', id: 'DESC' },
-          select: { id: true, classId: true, content: true, updatedAt: true },
-        })
-      : [];
+    const records = await this.db.getRepository(PortalRecordEntity).find({
+      where: [
+        { kind: 'teacher-plan', ownerId: u.userId, classId: IsNull() },
+        { kind: 'teacher-plan', ownerId: u.userId, classId: In(ctx.classIds) },
+      ],
+      order: { updatedAt: 'DESC', id: 'DESC' },
+      select: { id: true, classId: true, content: true, updatedAt: true },
+    });
     return {
       classes: ctx.classes.map((c) => ({ id: c.id, name: c.name })),
       items: records.map((r) => ({
@@ -55,7 +52,10 @@ export class LessonPlanService {
     const record = await this.db
       .getRepository(PortalRecordEntity)
       .findOneBy({ id, kind: 'teacher-plan', ownerId: u.userId });
-    if (!record || !ctx.classIds.includes(record.classId))
+    if (
+      !record ||
+      (record.classId !== null && !ctx.classIds.includes(record.classId))
+    )
       throw new NotFoundException('Không tìm thấy giáo án của bạn');
     return {
       id: record.id,
@@ -67,9 +67,15 @@ export class LessonPlanService {
   }
   async save(u: JwtPayload, dto: LessonPlanDto, id?: string) {
     const ctx = await this.context(u);
-    if (!ctx.classIds.includes(dto.classId))
+    const classId = dto.classId || null;
+    if (dto.status === 'ready' && !classId)
+      throw new BadRequestException(
+        'Chọn lớp trước khi đánh dấu giáo án sẵn sàng',
+      );
+    if (classId && !ctx.classIds.includes(classId))
       throw new ForbiddenException('Bạn không được phân công lớp này');
-    if (!dto.title.trim()) throw new BadRequestException('Nhập tên giáo án');
+    if (dto.status === 'ready' && !dto.title.trim())
+      throw new BadRequestException('Nhập tên giáo án');
     if (dto.teachingDate) {
       const parsed = new Date(dto.teachingDate + 'T00:00:00Z');
       if (
@@ -124,7 +130,10 @@ export class LessonPlanService {
     }
     if (dto.status === 'ready' && !dto.blocks.length)
       throw new BadRequestException('Thêm ít nhất một khối nội dung');
-    if (dto.blocks.reduce((sum, b) => sum + b.minutes, 0) > dto.duration)
+    if (
+      dto.status === 'ready' &&
+      dto.blocks.reduce((sum, b) => sum + b.minutes, 0) > dto.duration
+    )
       throw new BadRequestException(
         'Tổng thời lượng các khối vượt thời lượng giáo án',
       );
@@ -132,12 +141,20 @@ export class LessonPlanService {
       const repo = manager.getRepository(PortalRecordEntity);
       const record = id
         ? await repo.findOne({
-            where: {
-              id,
-              kind: 'teacher-plan',
-              ownerId: u.userId,
-              classId: In(ctx.classIds),
-            },
+            where: [
+              {
+                id,
+                kind: 'teacher-plan',
+                ownerId: u.userId,
+                classId: In(ctx.classIds),
+              },
+              {
+                id,
+                kind: 'teacher-plan',
+                ownerId: u.userId,
+                classId: IsNull(),
+              },
+            ],
             lock: { mode: 'pessimistic_write' },
           })
         : null;
@@ -149,14 +166,15 @@ export class LessonPlanService {
         );
       const plan = {
         ...dto,
-        title: dto.title.trim(),
+        classId,
+        title: dto.title.trim() || 'Giáo án chưa đặt tên',
         revision: dto.revision + 1,
       };
       const saved = await repo.save(
         repo.create({
           ...(record ? { id: record.id } : {}),
           scopeBranchId: u.branchId || record?.scopeBranchId,
-          classId: dto.classId,
+          classId,
           kind: 'teacher-plan',
           ownerId: u.userId,
           parentId: null,

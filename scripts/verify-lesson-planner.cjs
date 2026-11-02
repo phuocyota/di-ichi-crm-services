@@ -30,6 +30,9 @@ const {
   SuccessResponseInterceptor,
 } = require('../src/common/interceptors/success-response.interceptor');
 const { PortalModule } = require('../src/modules/portal/portal.module');
+const {
+  AllowUnassignedLessonDraft1793577600000,
+} = require('../src/database/migrations/1793577600000-AllowUnassignedLessonDraft');
 
 (async () => {
   Logger.overrideLogger(false);
@@ -63,6 +66,13 @@ const { PortalModule } = require('../src/modules/portal/portal.module');
       extra: { max: 1 },
     });
     await db.initialize();
+    // Reproduce an existing database, then exercise the actual upgrade.
+    await db.query(
+      'ALTER TABLE portal_record ALTER COLUMN class_id SET NOT NULL',
+    );
+    await new AllowUnassignedLessonDraft1793577600000().up({
+      query: (s, p) => db.query(s, p),
+    });
     const save = (key, values) => db.getRepository(E[key]).save(values);
     const fixtures = {};
     for (const suffix of ['A', 'B']) {
@@ -190,6 +200,30 @@ const { PortalModule } = require('../src/modules/portal/portal.module');
       },
       process.env.JWT_SECRET,
     );
+    const unassignedStaff = await save('staff', {
+      scopeBranchId: branchA,
+      code: 'UNASSIGNED',
+      name: 'Unassigned teacher',
+      branchId: branchA,
+      type: 'TEACHER',
+      status: 'active',
+    });
+    const unassignedUser = await save('userAccount', {
+      scopeBranchId: branchA,
+      staffId: unassignedStaff.id,
+      email: 'unassigned@test.local',
+      passwordHash: 'test-only',
+      status: 'ACTIVE',
+    });
+    const unassigned = jwt.sign(
+      {
+        userId: unassignedUser.id,
+        userType: 'TEACHER',
+        branchId: branchA,
+        tokenVersion: 0,
+      },
+      process.env.JWT_SECRET,
+    );
     await installBranchSecurity(
       { query: (s, p) => db.query(s, p) },
       db.entityMetadatas.map((m) => m.tableName),
@@ -275,6 +309,83 @@ const { PortalModule } = require('../src/modules/portal/portal.module');
         block('ordering', { sequence: ['First', 'Second'] }),
       ],
     };
+    const draftInput = {
+      ...input,
+      title: '',
+      classId: null,
+      status: 'draft',
+      blocks: [
+        block('matching', {
+          minutes: 60,
+          pairs: [
+            { left: '', right: '' },
+            { left: '', right: '' },
+          ],
+        }),
+      ],
+    };
+    const draft = await call('post', '', unassigned, draftInput, 201);
+    assert.equal(draft.classId, null);
+    assert.equal(draft.title, 'Giáo án chưa đặt tên');
+    checks++;
+    const draftPath = '/' + draft.id;
+    assert.equal((await call('get', '', unassigned)).items[0].id, draft.id);
+    checks++;
+    assert.deepEqual(
+      (await call('get', draftPath, unassigned)).blocks,
+      draftInput.blocks,
+    );
+    checks++;
+    await call('get', draftPath, a.TEACHER, null, 404);
+    await call('get', draftPath, b.TEACHER, null, 404);
+    await call('get', draftPath, a.STUDENT, null, 403);
+    await call(
+      'put',
+      draftPath,
+      unassigned,
+      { ...input, classId: null, revision: 1 },
+      400,
+    );
+    await call('put', draftPath, unassigned, { ...input, revision: 1 }, 403);
+    await call('put', draftPath, unassigned, {
+      ...draftInput,
+      classId: '',
+      title: 'Draft updated',
+      revision: 1,
+    });
+    await call(
+      'put',
+      draftPath,
+      a.TEACHER,
+      { ...draftInput, revision: 2 },
+      404,
+    );
+    await call('delete', draftPath, a.TEACHER, null, 404);
+    await db
+      .getRepository(E.classStaff)
+      .save({
+        scopeBranchId: branchA,
+        classId: fixtures.A.cls.id,
+        staffId: unassignedStaff.id,
+        role: 'teacher',
+      });
+    const assigned = await call('put', draftPath, unassigned, {
+      ...input,
+      revision: 2,
+    });
+    assert.equal(assigned.classId, fixtures.A.cls.id);
+    assert.equal(assigned.status, 'ready');
+    checks++;
+    await call('delete', draftPath, unassigned);
+    await call('get', draftPath, unassigned, null, 404);
+    await assert.rejects(
+      db.query(
+        `INSERT INTO portal_record(scope_branch_id,class_id,kind,content) VALUES($1,NULL,'lesson','{}')`,
+        [branchA],
+      ),
+      (e) => e.code === '23514',
+    );
+    checks++;
     await call('get', '', a.STUDENT, null, 403);
     await call('get', '', a.ADMIN, null, 403);
     await call('post', '', a.TEACHER, { ...input, ownerId: user2.id }, 400);
