@@ -24,6 +24,7 @@ import {
   CreateClassDto,
   UpdateClassDto,
   ConvertClassPlanDto,
+  QuickClassTeacherDto,
 } from './dto/create-class.dto';
 import { GetClassDto } from './dto/get-class.dto';
 import { ClassListResponseDto, ClassResponseDto } from './dto/class.dto';
@@ -82,6 +83,15 @@ export class ClassController {
     @User() user: JwtPayload,
   ) {
     return this.classService.convertPlan(id, dto, user);
+  }
+  @Post(':id/teachers/quick-create')
+  @Permission('staff.create')
+  createTeacher(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: QuickClassTeacherDto,
+    @User() user: JwtPayload,
+  ) {
+    return this.classService.createTeacher(id, dto, user);
   }
 
   @Patch(':id')

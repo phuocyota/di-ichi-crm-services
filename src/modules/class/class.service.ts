@@ -8,6 +8,7 @@ import {
   CreateClassDto,
   UpdateClassDto,
   ConvertClassPlanDto,
+  QuickClassTeacherDto,
 } from './dto/create-class.dto';
 import { GetClassDto } from './dto/get-class.dto';
 
@@ -25,6 +26,9 @@ export class ClassService {
   }
   previewPlan(id: string, user: JwtPayload) {
     return this.crmService.previewClassPlan(id, user);
+  }
+  createTeacher(id: string, dto: QuickClassTeacherDto, user: JwtPayload) {
+    return this.crmService.createClassTeacher(id, dto, user);
   }
   convertPlan(id: string, dto: ConvertClassPlanDto, user: JwtPayload) {
     return this.crmService.convertClassPlan(id, dto, user);

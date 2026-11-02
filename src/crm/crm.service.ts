@@ -1,6 +1,9 @@
 import { isAdministrator } from 'src/common/branch-scope/administrator';
 import { createHash } from 'node:crypto';
-import type { ConvertClassPlanDto } from 'src/modules/class/dto/create-class.dto';
+import type {
+  ConvertClassPlanDto,
+  QuickClassTeacherDto,
+} from 'src/modules/class/dto/create-class.dto';
 import {
   BadRequestException,
   ConflictException,
@@ -31,6 +34,97 @@ const STUDENT_INITIAL_PASSWORD = '123456';
 @Injectable()
 export class CrmService {
   constructor(private readonly dataSource: DataSource) {}
+  async createClassTeacher(
+    classId: string,
+    dto: QuickClassTeacherDto,
+    user: JwtPayload,
+  ) {
+    if (!isAdministrator(user.userType))
+      throw new ForbiddenException('Chỉ quản trị được tạo giáo viên tại lớp');
+    return this.execute(async (manager) => {
+      const cls = await manager.getRepository(CRM_ENTITY_MAP.class).findOne({
+        where: { id: classId, deletedAt: IsNull() },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!cls) throw new NotFoundException('Không tìm thấy lớp học');
+      const branchId = cls.scopeBranchId;
+      if (!branchId)
+        throw new BadRequestException('Lớp chưa có cơ sở quản lý hợp lệ');
+      const branch = await manager
+        .getRepository(CRM_ENTITY_MAP.branch)
+        .findOneBy({ id: branchId });
+      if (branch?.status.toLowerCase() !== 'active')
+        throw new BadRequestException('Cơ sở của lớp không hoạt động');
+      const repo = manager.getRepository(CRM_ENTITY_MAP.staff);
+      let teacher = await repo.findOneBy({ id: dto.requestId });
+      const name = dto.name.trim(),
+        email = dto.email?.trim().toLowerCase() || null,
+        code = dto.code?.trim();
+      if (!name) throw new BadRequestException('Nhập họ tên giáo viên');
+      if (teacher) {
+        if (
+          teacher.createdBy !== user.userId ||
+          teacher.branchId !== branchId ||
+          teacher.type !== 'TEACHER' ||
+          teacher.name !== name ||
+          teacher.email !== email ||
+          (code && teacher.code !== code)
+        )
+          throw new ConflictException(
+            'Yêu cầu tạo giáo viên đã được sử dụng. Vui lòng tải lại danh sách.',
+          );
+      } else {
+        teacher = await repo.save(
+          repo.create({
+            id: dto.requestId,
+            code:
+              code ||
+              'GV-' +
+                dto.requestId.replace(/-/g, '').slice(0, 12).toUpperCase(),
+            name,
+            branchId,
+            type: 'TEACHER',
+            status: 'active',
+            phone: dto.phone?.trim() || null,
+            email,
+            scopeBranchId: branchId,
+            createdBy: user.userId,
+          }),
+        );
+      }
+      const links = manager.getRepository(CRM_ENTITY_MAP.classStaff);
+      let assignment = await links.findOneBy({
+        classId,
+        staffId: teacher.id,
+        role: 'teacher',
+      });
+      if (dto.assignToClass && !assignment)
+        assignment = await links.save(
+          links.create({
+            classId,
+            staffId: teacher.id,
+            role: 'teacher',
+            scopeBranchId: branchId,
+            createdBy: user.userId,
+          }),
+        );
+      return {
+        teacher: this.toResponse(
+          this.getDefinition('staff'),
+          teacher as unknown as Payload,
+        ),
+        assignment: assignment
+          ? {
+              id: assignment.id,
+              classId,
+              staffId: teacher.id,
+              role: assignment.role,
+            }
+          : null,
+        classId,
+      };
+    });
+  }
   private async classPlanPreview(manager: EntityManager, id: string) {
     const cls = await manager
       .getRepository(CRM_ENTITY_MAP.class)

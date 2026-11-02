@@ -17,6 +17,35 @@ export class ConvertClassPlanDto {
   @Validator.Matches(/^[a-f0-9]{64}$/)
   planKey!: string;
 }
+export class QuickClassTeacherDto {
+  @ApiProperty() @Validator.IsUUID() requestId!: string;
+  @ApiProperty()
+  @Transformer.Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
+  @Validator.IsString()
+  @Validator.IsNotEmpty()
+  @Validator.MaxLength(200)
+  name!: string;
+  @ApiProperty({ required: false })
+  @Validator.IsOptional()
+  @Validator.IsString()
+  @Validator.MaxLength(50)
+  code?: string;
+  @ApiProperty({ required: false })
+  @Validator.IsOptional()
+  @Validator.IsString()
+  @Validator.MaxLength(30)
+  phone?: string;
+  @ApiProperty({ required: false })
+  @Validator.IsOptional()
+  @Validator.IsEmail()
+  @Validator.MaxLength(254)
+  email?: string;
+  @ApiProperty({ default: true })
+  @Validator.IsBoolean()
+  assignToClass!: boolean;
+}
 
 export class CreateClassDto {
   @ApiProperty({ required: false, default: false })
