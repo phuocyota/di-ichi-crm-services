@@ -10,6 +10,7 @@ async function bootstrap() {
   const studentLmsOrigins = [
     'https://di-ichi-student-lms.vercel.app',
     'https://fe.student.di-ichi.edu.vn',
+    'https://fe.teacher.di-ichi.edu.vn/',
     'http://localhost:5172',
     'http://localhost:5171'
   ];
