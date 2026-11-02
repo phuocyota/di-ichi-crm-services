@@ -6,7 +6,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { DataSource, In } from 'typeorm';
+import { DataSource, In, IsNull } from 'typeorm';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { CRM_ENTITY_MAP as E } from '../entities';
 import { WorkspaceRecordEntity } from './workspace-record.entity';
@@ -16,6 +16,7 @@ import { PortalRecordEntity } from '../portal/portal-record.entity';
 import { PortalAttendanceDto } from '../portal/portal.dto';
 import { metrics, Row, Snapshot } from './workspace.metrics';
 import { isUUID } from 'class-validator';
+import { ScheduleStatus } from '../schedule/schedule.enum';
 
 const resources = {
   finance: [
@@ -360,6 +361,73 @@ export class WorkspaceService {
       where: { userId: user.userId },
       order: { createdAt: 'DESC' },
       take: 100,
+    });
+  }
+  async scheduleAlerts(user: JwtPayload) {
+    this.admin(user);
+    const classes = (
+      await this.db
+        .getRepository(E.class)
+        .find({ where: { deletedAt: IsNull() }, order: { startDate: 'ASC' } })
+    ).filter((c) =>
+      ['active', 'upcoming', 'full'].includes(c.status.toLowerCase()),
+    );
+    if (!classes.length) return [];
+    const ids = classes.map((c) => c.id);
+    const [weekly, links, schedules, staff, branches] = await Promise.all([
+      this.db.getRepository(E.classWeeklySchedule).findBy({ classId: In(ids) }),
+      this.db
+        .getRepository(E.classStaff)
+        .findBy({ classId: In(ids), role: 'teacher' }),
+      this.db.getRepository(E.schedule).findBy({ classId: In(ids) }),
+      this.db.getRepository(E.staff).findBy({ deletedAt: IsNull() }),
+      this.db.getRepository(E.branch).find(),
+    ]);
+    const available = new Map(
+      staff
+        .filter(
+          (t) =>
+            t.type.trim().toUpperCase() === 'TEACHER' &&
+            t.status.toLowerCase() === 'active',
+        )
+        .map((t) => [t.id, t]),
+    );
+    return classes.flatMap((c) => {
+      const hasPlan = Boolean(
+        c.plannedSchedule?.weeklySchedule?.length ||
+        c.plannedSchedule?.sessions?.length ||
+        weekly.some((w) => w.classId === c.id),
+      );
+      if (!hasPlan) return [];
+      const assigned =
+        links.some(
+          (l) =>
+            l.classId === c.id &&
+            available.get(l.staffId)?.branchId === c.scopeBranchId,
+        ) ||
+        schedules.some(
+          (s) =>
+            s.classId === c.id &&
+            s.status !== ScheduleStatus.CANCELLED &&
+            !s.cancelledAt &&
+            available.get(s.teacherId)?.branchId === c.scopeBranchId,
+        );
+      if (assigned) return [];
+      const branch = branches.find((b) => b.id === c.scopeBranchId);
+      return [
+        {
+          id: 'missing-teacher:' + c.id,
+          classId: c.id,
+          title: 'Lịch học chưa có giáo viên',
+          content: `${c.name} đã có lịch học dự kiến nhưng chưa được phân công giáo viên đang hoạt động.`,
+          className: c.name,
+          branchName: branch?.name || '',
+          plannedSessions: c.plannedSchedule?.sessions?.length || 0,
+          startDate: c.startDate,
+          endDate: c.endDate,
+          targetPath: '/courses?classId=' + encodeURIComponent(c.id),
+        },
+      ];
     });
   }
   async readNotifications(user: JwtPayload, id?: string) {

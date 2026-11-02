@@ -470,6 +470,24 @@ const {
     const conversionPreview = await get(
       '/class/' + plannedId + '/planned-schedules/preview',
     );
+    const alertsBefore = await get('/workspace/schedule-alerts');
+    assert.equal(alertsBefore.status, 200, JSON.stringify(alertsBefore.body));
+    assert.ok(
+      alertsBefore.body.data.some(
+        (alert) =>
+          alert.classId === plannedId &&
+          alert.title === 'Lịch học chưa có giáo viên',
+      ),
+    );
+    const alertsOther = await get('/workspace/schedule-alerts', b);
+    assert.equal(alertsOther.status, 200, JSON.stringify(alertsOther.body));
+    assert.ok(
+      !alertsOther.body.data.some((alert) => alert.classId === plannedId),
+    );
+    assert.equal(
+      (await get('/workspace/schedule-alerts', teacher)).status,
+      403,
+    );
     assert.equal(
       conversionPreview.status,
       200,
@@ -525,23 +543,19 @@ const {
     assert.equal(converted.status, 201, JSON.stringify(converted.body));
     assert.equal(converted.body.data.created, 2);
     assert.equal(
-      await db
-        .getRepository(E.schedule)
-        .countBy({
-          classId: plannedId,
-          teacherId: teacherStaff.id,
-          branchId: branches.A.branch.id,
-        }),
+      await db.getRepository(E.schedule).countBy({
+        classId: plannedId,
+        teacherId: teacherStaff.id,
+        branchId: branches.A.branch.id,
+      }),
       2,
     );
     assert.equal(
-      await db
-        .getRepository(E.classStaff)
-        .countBy({
-          classId: plannedId,
-          staffId: teacherStaff.id,
-          role: 'teacher',
-        }),
+      await db.getRepository(E.classStaff).countBy({
+        classId: plannedId,
+        staffId: teacherStaff.id,
+        role: 'teacher',
+      }),
       1,
     );
     const repeated = await Promise.all([
@@ -567,6 +581,21 @@ const {
         .length,
       2,
     );
+    const alertsAfter = await get('/workspace/schedule-alerts');
+    assert.ok(
+      !alertsAfter.body.data.some((alert) => alert.classId === plannedId),
+    );
+    await db
+      .getRepository(E.staff)
+      .update(teacherStaff.id, { status: 'inactive' });
+    const alertsInactive = await get('/workspace/schedule-alerts');
+    assert.ok(
+      alertsInactive.body.data.some((alert) => alert.classId === plannedId),
+    );
+    await db
+      .getRepository(E.staff)
+      .update(teacherStaff.id, { status: 'active' });
+    checks += 7;
     const rollbackPlan = await request(http)
       .post('/class')
       .auth(a.accessToken, { type: 'bearer' })
@@ -586,16 +615,14 @@ const {
       });
     assert.equal(rollbackPlan.status, 201, JSON.stringify(rollbackPlan.body));
     const rollbackId = rollbackPlan.body.data.id;
-    const conflict = await db
-      .getRepository(E.schedule)
-      .save({
-        classId: branches.A.cls.id,
-        teacherId: teacherStaff.id,
-        branchId: branches.A.branch.id,
-        startAt: new Date('2026-11-11T07:00:00Z'),
-        endAt: new Date('2026-11-11T09:00:00Z'),
-        status: 'upcoming',
-      });
+    const conflict = await db.getRepository(E.schedule).save({
+      classId: branches.A.cls.id,
+      teacherId: teacherStaff.id,
+      branchId: branches.A.branch.id,
+      startAt: new Date('2026-11-11T07:00:00Z'),
+      endAt: new Date('2026-11-11T09:00:00Z'),
+      status: 'upcoming',
+    });
     const rollbackPreview = await get(
       '/class/' + rollbackId + '/planned-schedules/preview',
     );

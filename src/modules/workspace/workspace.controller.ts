@@ -49,6 +49,9 @@ export class WorkspaceController {
   @Get('notifications') notifications(@User() user: JwtPayload) {
     return this.service.notifications(user);
   }
+  @Get('schedule-alerts') scheduleAlerts(@User() user: JwtPayload) {
+    return this.service.scheduleAlerts(user);
+  }
   @Patch('notifications/read-all') readAll(@User() user: JwtPayload) {
     return this.service.readNotifications(user);
   }
