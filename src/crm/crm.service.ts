@@ -18,6 +18,10 @@ import { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { CRM_RESOURCE_MAP } from './crm.resources';
 import { CrmColumnDefinition, CrmResourceDefinition } from './crm.types';
 import { CRM_ENTITY_MAP } from 'src/modules/entities';
+import {
+  buildClassSchedulePlan,
+  ClassSchedulePlan,
+} from 'src/modules/class/class-schedule-plan';
 
 type Payload = Record<string, unknown>;
 const STUDENT_INITIAL_PASSWORD = '123456';
@@ -51,11 +55,23 @@ export class CrmService {
     const definition = this.getDefinition(resourceName);
     const weekly =
       definition.name === 'class' ? body.weeklySchedule : undefined;
+    const repeatUntilEnd =
+      definition.name === 'class' && body.repeatUntilEnd === true;
+    if (
+      definition.name === 'class' &&
+      body.repeatUntilEnd != null &&
+      typeof body.repeatUntilEnd !== 'boolean'
+    )
+      throw new BadRequestException('Tùy chọn lặp lịch không hợp lệ');
+    if (repeatUntilEnd && (!Array.isArray(weekly) || !weekly.length))
+      throw new BadRequestException('Nhập lịch tuần để lặp toàn khóa');
     if (weekly != null && (!Array.isArray(weekly) || weekly.length > 21))
       throw new BadRequestException('Lịch tuần không hợp lệ');
     if (definition.name === 'class') {
       body = { ...body };
       delete body.weeklySchedule;
+      delete body.repeatUntilEnd;
+      delete body.plannedSchedule;
     }
     if (['student', 'userAccount'].includes(definition.name))
       body = { ...body, email: this.studentEmail(body.email) };
@@ -119,6 +135,19 @@ export class CrmService {
             schedules.create({ ...slot, createdBy: user.userId }),
           );
         }
+        saved.plannedSchedule = buildClassSchedulePlan(
+          slots.map((slot) => ({
+            weekday: Number(slot.weekday),
+            startTime: String(slot.startTime),
+            endTime: String(slot.endTime),
+          })),
+          String(data.startDate),
+          String(data.endDate),
+          repeatUntilEnd,
+        );
+        await repo.update(String(saved.id), {
+          plannedSchedule: saved.plannedSchedule,
+        });
       }
       if (definition.name === 'student') {
         await this.createLinkedStudentAccount(
@@ -301,6 +330,10 @@ export class CrmService {
     user: JwtPayload,
   ) {
     const definition = this.getDefinition(resourceName);
+    if (definition.name === 'class' && body.plannedSchedule !== undefined)
+      throw new BadRequestException(
+        'Lịch dự kiến được quản lý theo lịch tuần và ngày của lớp',
+      );
     if (
       ['student', 'userAccount'].includes(definition.name) &&
       body.email !== undefined
@@ -312,7 +345,7 @@ export class CrmService {
       const repo = this.getRepository(manager, definition.name);
       const record = await repo.findOne({
         where: { id },
-        ...(definition.name === 'userAccount'
+        ...(['userAccount', 'class'].includes(definition.name)
           ? { lock: { mode: 'pessimistic_write' as const } }
           : {}),
       });
@@ -377,6 +410,19 @@ export class CrmService {
       }
       await this.ensureForeignKeys(manager, definition, data);
       this.validateBusinessRules(definition, data, record);
+      if (
+        definition.name === 'class' &&
+        record.plannedSchedule &&
+        (data.startDate !== undefined || data.endDate !== undefined)
+      ) {
+        const previousPlan = record.plannedSchedule as ClassSchedulePlan;
+        data.plannedSchedule = buildClassSchedulePlan(
+          previousPlan.weeklySchedule,
+          String(data.startDate ?? record.startDate),
+          String(data.endDate ?? record.endDate),
+          previousPlan.repeatUntilEnd,
+        );
+      }
       await this.ensureScheduleAvailable(manager, definition, data, id, record);
       Object.assign(record, data, { updatedBy: user.userId });
       const saved = await repo.save(record);

@@ -9,6 +9,10 @@ export class ClassWeeklyInputDto {
 }
 
 export class CreateClassDto {
+  @ApiProperty({ required: false, default: false })
+  @Validator.IsOptional()
+  @Validator.IsBoolean()
+  repeatUntilEnd?: boolean;
   @ApiProperty({ required: false, type: [ClassWeeklyInputDto] })
   @Validator.IsOptional()
   @Validator.IsArray()
@@ -65,5 +69,5 @@ export class CreateClassDto {
 }
 
 export class UpdateClassDto extends PartialType(
-  OmitType(CreateClassDto, ['weeklySchedule'] as const),
+  OmitType(CreateClassDto, ['weeklySchedule', 'repeatUntilEnd'] as const),
 ) {}

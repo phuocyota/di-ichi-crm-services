@@ -3,6 +3,13 @@ import { BaseDto } from 'src/common/dto/base.dto';
 import { PaginationResponseDto } from 'src/common/dto/pagination.dto';
 
 export class ClassResponseDto extends BaseDto {
+  @ApiProperty({
+    required: false,
+    nullable: true,
+    type: Object,
+    description: 'Lịch dự kiến, chưa phân công giáo viên',
+  })
+  plannedSchedule?: import('../class-schedule-plan').ClassSchedulePlan | null;
   @ApiProperty({ description: 'Trường code', required: true })
   code!: string;
 

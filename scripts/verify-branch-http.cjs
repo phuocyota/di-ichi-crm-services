@@ -393,6 +393,72 @@ const {
       null,
     );
     checks++;
+    const plannedClass = await request(http)
+      .post('/class')
+      .auth(a.accessToken, { type: 'bearer' })
+      .send({
+        code: 'PLANNED-A',
+        name: 'Class with provisional lessons',
+        courseId: branches.A.course.id,
+        maxSize: 20,
+        startDate: '2026-11-02',
+        endDate: '2026-11-11',
+        status: 'upcoming',
+        repeatUntilEnd: true,
+        weeklySchedule: [
+          { weekday: 1, startTime: '14:00', endTime: '16:00' },
+          { weekday: 3, startTime: '14:00', endTime: '16:00' },
+        ],
+      });
+    assert.equal(plannedClass.status, 201, JSON.stringify(plannedClass.body));
+    const plannedId = plannedClass.body.data.id;
+    const plannedReload = await get('/class/' + plannedId);
+    assert.equal(plannedReload.status, 200);
+    assert.equal(plannedReload.body.data.plannedSchedule.sessions.length, 4);
+    assert.equal(
+      plannedReload.body.data.plannedSchedule.sessions[0].startAt,
+      '2026-11-02T07:00:00.000Z',
+    );
+    assert.equal((await get('/class/' + plannedId, b)).status, 404);
+    assert.equal(
+      await db.getRepository(E.schedule).countBy({ classId: plannedId }),
+      0,
+    );
+    assert.equal(
+      await db.getRepository(E.classStaff).countBy({ classId: plannedId }),
+      0,
+    );
+    const shortened = await request(http)
+      .patch('/class/' + plannedId)
+      .auth(a.accessToken, { type: 'bearer' })
+      .send({ endDate: '2026-11-04' });
+    assert.equal(shortened.status, 200, JSON.stringify(shortened.body));
+    assert.equal(shortened.body.data.plannedSchedule.sessions.length, 2);
+    const rejectedClass = await request(http)
+      .post('/class')
+      .auth(a.accessToken, { type: 'bearer' })
+      .send({
+        code: 'PLANNED-INVALID-A',
+        name: 'Invalid plan',
+        courseId: branches.A.course.id,
+        maxSize: 20,
+        startDate: '2026-11-02',
+        endDate: '2026-11-03',
+        status: 'upcoming',
+        repeatUntilEnd: true,
+        weeklySchedule: [{ weekday: 3, startTime: '14:00', endTime: '16:00' }],
+      });
+    assert.equal(rejectedClass.status, 400, JSON.stringify(rejectedClass.body));
+    assert.equal(
+      await db.getRepository(E.class).countBy({ code: 'PLANNED-INVALID-A' }),
+      0,
+    );
+    const tampered = await request(http)
+      .patch('/class/' + plannedId)
+      .auth(a.accessToken, { type: 'bearer' })
+      .send({ plannedSchedule: { sessions: [] } });
+    assert.equal(tampered.status, 400);
+    checks += 12;
     const createdStudent = await request(http)
       .post('/student')
       .auth(a.accessToken, { type: 'bearer' })
