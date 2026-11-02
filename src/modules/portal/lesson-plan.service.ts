@@ -19,6 +19,9 @@ const defaultAppearance = () => ({
   opacity: 100,
   animation: 'none',
   decorations: false,
+  mascot: 'none',
+  mascotSide: 'right',
+  mascotMotion: 'float',
 });
 
 @Injectable()
@@ -56,6 +59,8 @@ export class LessonPlanService {
         grade: r.content.plan?.grade || '',
         duration: r.content.plan?.duration ?? 0,
         blockCount: r.content.plan?.blocks?.length ?? 0,
+        editorMode: r.content.plan?.editorMode || 'lesson',
+        pageCount: r.content.plan?.pages?.length || 1,
         updatedAt: r.updatedAt,
       })),
     };
@@ -158,6 +163,14 @@ export class LessonPlanService {
     if (new Set(dto.blocks.map((b) => b.id)).size !== dto.blocks.length)
       throw new BadRequestException('Mã khối bị trùng');
     for (const b of dto.blocks) {
+      if (
+        b.layout &&
+        (b.layout.x + b.layout.width > 1000 ||
+          b.layout.y + b.layout.height > 700)
+      )
+        throw new BadRequestException(
+          'Khối phải nằm trong trang hoạt động 1000 × 700',
+        );
       if (b.url) {
         let url: URL;
         try {
@@ -234,15 +247,64 @@ export class LessonPlanService {
         : null;
       if (id && !record)
         throw new NotFoundException('Không tìm thấy giáo án của bạn');
+      const pages = dto.pages ?? record?.content.plan?.pages;
+      if (
+        (dto.editorMode ?? record?.content.plan?.editorMode) === 'elearning' &&
+        !pages?.length
+      )
+        throw new BadRequestException('Bài e-learning cần ít nhất một trang');
+      if (pages) {
+        const ids = new Set(pages.map((p) => p.id));
+        if (
+          !pages.length ||
+          ids.size !== pages.length ||
+          dto.blocks.some((b) => !b.pageId || !ids.has(b.pageId))
+        )
+          throw new BadRequestException(
+            'Mã trang không được trùng và mọi đối tượng phải thuộc một trang',
+          );
+        if (
+          pages.some(
+            (p) => dto.blocks.filter((b) => b.pageId === p.id).length > 30,
+          )
+        )
+          throw new BadRequestException('Mỗi trang hỗ trợ tối đa 30 đối tượng');
+        if (
+          dto.status === 'ready' &&
+          pages.some(
+            (p) =>
+              !p.title.trim() || !dto.blocks.some((b) => b.pageId === p.id),
+          )
+        )
+          throw new BadRequestException(
+            'Hoàn thiện tiêu đề và nội dung từng trang',
+          );
+      }
+      if (
+        !dto.pages &&
+        (dto.editorMode ?? record?.content.plan?.editorMode) === 'activity' &&
+        dto.blocks.length > 30
+      )
+        throw new BadRequestException(
+          'Mỗi trang hoạt động hỗ trợ tối đa 30 đối tượng',
+        );
       if (dto.revision !== (record?.content.plan?.revision || 0))
         throw new ConflictException(
           'Giáo án đã được cập nhật ở nơi khác. Mở lại bản mới nhất trước khi lưu.',
         );
       const plan = {
         ...dto,
+        pages,
+        editorMode:
+          dto.editorMode ?? record?.content.plan?.editorMode ?? 'lesson',
         appearance: {
           ...defaultAppearance(),
-          ...(dto.appearance ?? record?.content.plan?.appearance),
+          ...record?.content.plan?.appearance,
+          ...Object.fromEntries(
+            Object.entries(dto.appearance ?? {}).filter(
+              ([, value]) => value !== undefined,
+            ),
+          ),
         },
         classId,
         title: dto.title.trim() || 'Giáo án chưa đặt tên',
@@ -271,9 +333,22 @@ export class LessonPlanService {
   }
   async remove(u: JwtPayload, id: string) {
     await this.get(u, id);
-    await this.db
-      .getRepository(PortalRecordEntity)
-      .delete({ id, kind: 'teacher-plan', ownerId: u.userId });
+    await this.db.transaction(async (manager) => {
+      const repo = manager.getRepository(PortalRecordEntity);
+      await repo.findOne({
+        where: { id, kind: 'teacher-plan', ownerId: u.userId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      const courses = await repo.find({
+        where: { parentId: id, kind: 'elearning-course', ownerId: u.userId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      for (const course of courses) {
+        course.content = { ...course.content, published: false };
+        await repo.save(course);
+      }
+      await repo.delete({ id, kind: 'teacher-plan', ownerId: u.userId });
+    });
     return { deleted: true };
   }
 }

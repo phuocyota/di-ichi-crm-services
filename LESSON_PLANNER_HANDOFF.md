@@ -1,5 +1,19 @@
 # Công cụ soạn giáo án dạng khối
 
+## Soạn và học e-learning trên hệ thống
+
+Mục **Soạn e-learning** tại `/soan-elearning` mở studio nhiều trang: danh sách trang và hộp mẫu bên trái, trang soạn trực quan ở giữa, thuộc tính đối tượng/trang và giao diện bên phải. Thêm, nhân bản, sắp xếp, xóa trang có xác nhận; giữ ít nhất một trang. Kéo mẫu/chữ/ảnh/video vào trang, di chuyển bằng thanh đầu, kéo góc đổi kích thước. Hỗ trợ nền, nhân vật, hiệu ứng, xem trước với Trước/Sau và tạm dừng chuyển động. Thu phóng vừa khung/100%/75%/50%; phím mũi tên di chuyển/đổi kích thước 10 đơn vị, Shift+mũi tên 1 đơn vị.
+
+Lưu qua API giáo án với `editorMode: "elearning"`, `pages: [{id,title}]`, `blocks[].pageId` và `blocks[].layout: {x,y,width,height}` theo tọa độ 1000×700. Tối đa 20 trang, 30 đối tượng/trang, 100 đối tượng/bài; rộng tối thiểu 160, cao tối thiểu 100. Mã trang/khối không trùng và mọi khối thuộc trang hợp lệ. URL lưu `/soan-elearning/:planId` phục hồi toàn bộ nội dung/bố cục. Các URL `/tao-hoat-dong` cũ tiếp tục mở được; bài cũ một trang được chuyển sang cấu trúc nhiều trang khi lưu trong studio.
+
+Lưu nháp cho phép chưa chọn lớp/chưa hoàn thiện. **Giao cho lớp** yêu cầu lưu trước, lớp được phân công và nội dung từng trang hoàn thiện. Xác nhận trước giao/giao lại; snapshot riêng `elearning-course` giữ nguyên bài học sinh đang học trong khi giáo viên sửa nháp. Giao lại tăng phiên bản và đặt lại tiến độ xem trang. Thu hồi hoặc xóa bản soạn ngừng quyền mở bài và tải ảnh nền từ bài đó. Không có dữ liệu mẫu thay thế khi API lỗi.
+
+Student: mục **Bài học** hiển thị bài được giao; `/elearning/:courseId` có nội dung và bài tập tương tác theo bố cục đã soạn, nút Trước, Lưu và sang trang tiếp, Đã xem trang cuối. API xác nhận mới cập nhật tiến độ `elearning-progress` theo tài khoản/phiên bản; mở lại tiếp tục từ trang chưa xem. Đây là tiến độ xem trang, không phải điểm đánh giá hay xác nhận hoàn thành bài tập. Câu trả lời luyện tập giữ trong phiên mở bài, chưa lưu sổ điểm. Video trang ẩn được tháo khỏi player để không tiếp tục phát.
+
+API JWT/RLS: `GET /portal/elearning` (metadata), `POST /portal/elearning/publish/:planId` (`{revision}`), `GET /portal/elearning/:courseId`, `POST /portal/elearning/:courseId/visit` (`{version,pageId}`), `DELETE /portal/elearning/:courseId` (thu hồi). Chỉ chủ bản soạn được giao/thu hồi, chỉ học sinh đang học trong lớp nhận được bài đã giao. Snapshot portal chung loại các record soạn/bài giao/tiến độ này; generic record API không được sửa/xóa chúng. Ảnh nền riêng chỉ được tải qua API có xác thực và kiểm tra lớp còn được giao bài.
+
+Renderer học sinh nằm trong `Di-Ichi-Student-LMS/src/elearning`, dùng cùng định dạng và thành phần trình diễn với teacher (`BlockPlayer`, trò chơi, nền/nhân vật). Khi thêm loại đối tượng cần đồng bộ renderer cả hai ứng dụng. Không dùng SCORM. Các cấu hình mới là JSON, không cần migration riêng; migration lưu nháp không lớp bên dưới vẫn phải có. Cập nhật backend trước rồi Teacher và Student. Đã kiểm thử local; chưa triển khai production hay xác minh giao diện trên trình duyệt thật trong lượt này.
+
 ## Phạm vi
 
 Teacher có mục **Soạn giáo án** tại `/soan-giao-an`. Công cụ kết hợp nội dung giáo án với hoạt động tương tác, thao tác bằng kéo thả hoặc nút bấm trên màn hình nhỏ.
@@ -7,7 +21,7 @@ Teacher có mục **Soạn giáo án** tại `/soan-giao-an`. Công cụ kết h
 Mục **Giáo án của tôi** tại `/giao-an` là màn danh sách riêng, có số lượng tổng/bản nháp/sẵn sàng, tìm theo tên/môn/khối/lớp, lọc trạng thái và lớp (bao gồm chưa chọn lớp), sắp xếp, làm mới, tạo mới, mở soạn và xóa có xác nhận. Dữ liệu lấy từ API; lỗi xóa giữ nguyên dòng và hiển thị lỗi. Mỗi giáo án mở tại `/soan-giao-an/:planId`, tải lại URL vẫn lấy đúng bài qua API. Trong trình soạn có liên kết quay về danh sách và cảnh báo nếu còn thay đổi chưa lưu.
 
 - Mười một loại khối: tiêu đề, nội dung văn bản, ảnh từ URL, video YouTube/URL trực tiếp, trắc nghiệm một đáp án, ghép cặp, sắp xếp thứ tự, vòng quay ngẫu nhiên, phân nhóm, mở hộp và lật thẻ tìm cặp.
-- Sáu mẫu mặc định trong mục **Mẫu hoạt động**: Quiz, Match Up, Random Wheel, Group Sort, Open the Box, Matching Pairs. Bấm hoặc kéo vào trang để thêm nội dung minh họa có thể chỉnh sửa. Mẫu Quiz thêm ba câu hỏi, các mẫu khác thêm một khối. Mỗi lần chèn tạo ID mới và giữ nguyên nội dung đang soạn.
+- Bảy mẫu mặc định trong mục **Mẫu hoạt động**: Quiz, Match Up, Random Wheel, Lucky Wheel (Chiếc nón kỳ diệu), Group Sort, Open the Box, Matching Pairs. Bấm hoặc kéo vào trang để thêm nội dung minh họa có thể chỉnh sửa. Mẫu Quiz thêm ba câu hỏi, các mẫu khác thêm một khối. Mỗi lần chèn tạo ID mới và giữ nguyên nội dung đang soạn.
 - Kéo từ hộp công cụ vào trang, kéo đổi thứ tự, di chuyển bằng nút lên/xuống, sao chép và xóa khối.
 - Khung tiết học 45 phút chứa các chỗ trống để giáo viên điền; không tạo nội dung bằng AI.
 - Chơi thử chấm kết quả ngay trên trình duyệt. Ghép cặp có cả kéo thả và chọn bằng nút; sắp xếp có nút lên/xuống.
@@ -45,6 +59,10 @@ Payload chứa `classId,title,subject,grade,duration,teachingDate,status,blocks,
 ```
 
 `background`: `paper`, `sky`, `mint`, `peach`, `night`, `image`. `animation`: `none`, `fade`, `slide`, `zoom`. `opacity`: 0–100. `backgroundImage` chỉ nhận HTTP/HTTPS không chứa credentials. `backgroundFileId` là ảnh của chính giáo viên tải qua `/portal/files` (PNG/JPEG/WebP/GIF, tối đa 10 MB); API kiểm tra chủ sở hữu, MIME và chữ ký tệp trước khi lưu. Không nhận đồng thời URL và file ID. Frontend tải ảnh riêng qua JWT và Blob URL, không public thư mục uploads. GIF/ảnh động bên ngoài vẫn chịu hành vi phát của trình duyệt; nút tạm dừng điều khiển hiệu ứng CSS của công cụ.
+
+Nhân vật trang trí được lưu trong `appearance.mascot` (`none`, `robot`, `cat`, `astronaut`), `mascotSide` (`left`, `right`) và `mascotMotion` (`none`, `float`, `wave`). Đây là minh họa SVG có sẵn trong mã nguồn, không gọi dịch vụ ngoài. Nhân vật nằm cạnh phần mở đầu, chừa khoảng cho chữ và không nhận sự kiện chuột. Nút tạm dừng và thiết lập giảm chuyển động cũng áp dụng cho nhân vật.
+
+Khối `wheel` có thêm trường tùy chọn `wheelTheme`: `classic` hoặc `show`. Mẫu Lucky Wheel chọn `show`, có khung sân khấu, đèn trang trí bật/tắt được và ô điểm/phần thưởng. Các giá trị nằm trong `sequence` như vòng quay thường; giáo viên có thể sửa và quay thử. Kim chỉ, góc dừng và kết quả dùng chung một lựa chọn ngẫu nhiên; không tự cộng điểm vào sổ điểm. Khi có hơn 12 ô, mặt vòng dùng số thứ tự để tránh chữ chồng lên nhau; danh sách bên cạnh luôn hiển thị đủ nội dung.
 
 Cấu hình giao diện được lưu trong JSON giáo án, không cần migration mới. Giáo án cũ được trả về nền sáng, không hiệu ứng; client cũ bỏ trường `appearance` khi cập nhật sẽ giữ cấu hình đã có. Cần cập nhật backend trước frontend vì validation whitelist của bản cũ chưa nhận trường này. Sao lưu `PORTAL_UPLOAD_DIR` cùng DB để giữ ảnh tải lên.
 

@@ -311,6 +311,254 @@ const {
         block('ordering', { sequence: ['First', 'Second'] }),
       ],
     };
+    const ec = async (method, path, token, body, status = 200) => {
+      let req = request(http)[method]('/portal/elearning' + path);
+      if (token) req = req.auth(token, { type: 'bearer' });
+      if (body) req = req.send(body);
+      const res = await req;
+      assert.equal(res.status, status, JSON.stringify(res.body));
+      checks++;
+      return res.body.data;
+    };
+    const pages = [
+      { id: require('node:crypto').randomUUID(), title: 'Introduction' },
+      { id: require('node:crypto').randomUUID(), title: 'Practice' },
+    ];
+    const eInput = {
+      ...input,
+      status: 'draft',
+      editorMode: 'elearning',
+      pages,
+      blocks: [
+        block('text', {
+          pageId: pages[0].id,
+          layout: { x: 10, y: 20, width: 400, height: 300 },
+        }),
+        block('quiz', {
+          pageId: pages[1].id,
+          title: '1+1?',
+          options: ['1', '2'],
+          answer: 1,
+          layout: { x: 20, y: 20, width: 500, height: 400 },
+        }),
+      ],
+    };
+    const ePlan = await call('post', '', a.TEACHER, eInput, 201);
+    await call(
+      'post',
+      '',
+      a.TEACHER,
+      { ...eInput, pages: [pages[0], pages[0]] },
+      400,
+    );
+    await call('post', '', a.TEACHER, { ...eInput, pages: [] }, 400);
+    await call(
+      'post',
+      '',
+      a.TEACHER,
+      {
+        ...eInput,
+        blocks: [
+          block('text', { pageId: require('node:crypto').randomUUID() }),
+        ],
+      },
+      400,
+    );
+    assert.equal(
+      (await call('get', '', a.TEACHER)).items.find((p) => p.id === ePlan.id)
+        .pageCount,
+      2,
+    );
+    checks++;
+    await ec('get', '', null, null, 401);
+    await ec('post', '/publish/' + ePlan.id, a.STUDENT, { revision: 1 }, 403);
+    await ec('post', '/publish/' + ePlan.id, b.TEACHER, { revision: 1 }, 403);
+    await ec('post', '/publish/' + ePlan.id, a.TEACHER, { revision: 9 }, 409);
+    const course = await ec(
+      'post',
+      '/publish/' + ePlan.id,
+      a.TEACHER,
+      { revision: 1 },
+      201,
+    );
+    assert.equal((await ec('get', '', a.STUDENT)).items.length, 1);
+    checks++;
+    assert.equal((await ec('get', '', b.STUDENT)).items.length, 0);
+    checks++;
+    await ec('get', '/' + course.id, b.STUDENT, null, 404);
+    await ec('get', '/' + course.id, a.STUDENT);
+    await ec(
+      'post',
+      '/' + course.id + '/visit',
+      a.TEACHER,
+      { version: 1, pageId: pages[0].id },
+      403,
+    );
+    await ec(
+      'post',
+      '/' + course.id + '/visit',
+      a.STUDENT,
+      { version: 1, pageId: require('node:crypto').randomUUID() },
+      400,
+    );
+    await ec(
+      'post',
+      '/' + course.id + '/visit',
+      a.STUDENT,
+      { version: 2, pageId: pages[0].id },
+      409,
+    );
+    await ec(
+      'post',
+      '/' + course.id + '/visit',
+      a.STUDENT,
+      { version: 1, pageId: pages[0].id },
+      201,
+    );
+    await ec(
+      'post',
+      '/' + course.id + '/visit',
+      a.STUDENT,
+      { version: 1, pageId: pages[1].id },
+      201,
+    );
+    assert.equal(
+      (await ec('get', '/' + course.id, a.STUDENT)).visitedPageIds.length,
+      2,
+    );
+    checks++;
+    const updatedE = await call('put', '/' + ePlan.id, a.TEACHER, {
+      ...eInput,
+      pages: undefined,
+      title: 'Edited draft',
+      revision: 1,
+    });
+    assert.deepEqual(updatedE.pages, pages);
+    checks++;
+    assert.notEqual(
+      (await ec('get', '/' + course.id, a.STUDENT)).title,
+      'Edited draft',
+    );
+    checks++;
+    const republished = await ec(
+      'post',
+      '/publish/' + ePlan.id,
+      a.TEACHER,
+      { revision: 2 },
+      201,
+    );
+    assert.equal(republished.id, course.id);
+    checks++;
+    assert.equal(
+      (await ec('get', '/' + course.id, a.STUDENT)).visitedPageIds.length,
+      0,
+    );
+    checks++;
+    await ec(
+      'post',
+      '/' + course.id + '/visit',
+      a.STUDENT,
+      { version: 1, pageId: pages[0].id },
+      409,
+    );
+    await ec('delete', '/' + course.id, b.TEACHER, null, 404);
+    await ec('delete', '/' + course.id, a.TEACHER);
+    await ec('get', '/' + course.id, a.STUDENT, null, 404);
+    await ec(
+      'post',
+      '/' + course.id + '/visit',
+      a.STUDENT,
+      { version: 2, pageId: pages[0].id },
+      404,
+    );
+    assert.equal((await ec('get', '', a.STUDENT)).items.length, 0);
+    checks++;
+    await call('delete', '/' + ePlan.id, a.TEACHER);
+    const canvasInput = {
+      ...input,
+      editorMode: 'activity',
+      blocks: [
+        block('matching', {
+          pairs: [
+            { left: 'A', right: 'One' },
+            { left: 'B', right: 'Two' },
+          ],
+          layout: { x: 120, y: 60, width: 500, height: 500 },
+        }),
+      ],
+    };
+    const canvas = await call('post', '', a.TEACHER, canvasInput, 201);
+    const canvasLoaded = await call('get', '/' + canvas.id, a.TEACHER);
+    assert.equal(canvasLoaded.editorMode, 'activity');
+    assert.deepEqual(
+      canvasLoaded.blocks[0].layout,
+      canvasInput.blocks[0].layout,
+    );
+    checks++;
+    assert.equal(
+      (await call('get', '', a.TEACHER)).items.find((p) => p.id === canvas.id)
+        .editorMode,
+      'activity',
+    );
+    checks++;
+    await call('put', '/' + canvas.id, a.TEACHER, {
+      ...canvasInput,
+      revision: 1,
+      blocks: canvasInput.blocks.map((b) => ({
+        ...b,
+        layout: { x: 400, y: 100, width: 500, height: 500 },
+      })),
+    });
+    assert.equal(
+      (await call('get', '/' + canvas.id, a.TEACHER)).blocks[0].layout.x,
+      400,
+    );
+    checks++;
+    await call('get', '/' + canvas.id, b.TEACHER, null, 404);
+    await call(
+      'post',
+      '',
+      a.TEACHER,
+      {
+        ...canvasInput,
+        blocks: canvasInput.blocks.map((b) => ({
+          ...b,
+          layout: { x: 999, y: 0, width: 500, height: 500 },
+        })),
+      },
+      400,
+    );
+    await call(
+      'post',
+      '',
+      a.TEACHER,
+      {
+        ...canvasInput,
+        blocks: canvasInput.blocks.map((b) => ({
+          ...b,
+          layout: { x: 0, y: 0, width: 50, height: 500 },
+        })),
+      },
+      400,
+    );
+    await call(
+      'post',
+      '',
+      a.TEACHER,
+      { ...canvasInput, editorMode: 'untrusted' },
+      400,
+    );
+    await call(
+      'post',
+      '',
+      a.TEACHER,
+      {
+        ...canvasInput,
+        blocks: Array.from({ length: 31 }, () => block('text')),
+      },
+      400,
+    );
+    await call('delete', '/' + canvas.id, a.TEACHER);
     const appearance = {
       background: 'mint',
       backgroundImage: '',
@@ -318,6 +566,9 @@ const {
       opacity: 75,
       animation: 'slide',
       decorations: true,
+      mascot: 'astronaut',
+      mascotSide: 'left',
+      mascotMotion: 'wave',
     };
     const scenePlan = await call(
       'post',
@@ -368,6 +619,66 @@ const {
       background: 'image',
       backgroundFileId: imageId,
     };
+    const imageCoursePlan = await call(
+      'post',
+      '',
+      a.TEACHER,
+      { ...eInput, appearance: imageAppearance },
+      201,
+    );
+    await ec(
+      'post',
+      '/publish/' + imageCoursePlan.id,
+      second,
+      { revision: 1 },
+      403,
+    );
+    const imageCourse = await ec(
+      'post',
+      '/publish/' + imageCoursePlan.id,
+      a.TEACHER,
+      { revision: 1 },
+      201,
+    );
+    const imageGet = async (token, status) => {
+      const res = await request(http)
+        .get('/portal/files/' + imageId)
+        .auth(token, { type: 'bearer' });
+      assert.equal(res.status, status);
+      checks++;
+    };
+    await imageGet(a.STUDENT, 200);
+    await imageGet(b.STUDENT, 404);
+    const privateSnapshot = await request(http)
+      .get('/portal/snapshot')
+      .auth(a.TEACHER, { type: 'bearer' });
+    assert.ok(
+      !privateSnapshot.body.data.records.some((r) =>
+        ['teacher-plan', 'elearning-course', 'elearning-progress'].includes(
+          r.kind,
+        ),
+      ),
+    );
+    checks++;
+    await ec('get', '/' + imageCourse.id, second, null, 404);
+    await call('delete', '/' + imageCoursePlan.id, a.TEACHER);
+    await ec('get', '/' + imageCourse.id, a.STUDENT, null, 404);
+    await imageGet(a.STUDENT, 403);
+    const incomplete = await call(
+      'post',
+      '',
+      a.TEACHER,
+      { ...eInput, blocks: [eInput.blocks[0]] },
+      201,
+    );
+    await ec(
+      'post',
+      '/publish/' + incomplete.id,
+      a.TEACHER,
+      { revision: 1 },
+      400,
+    );
+    await call('delete', '/' + incomplete.id, a.TEACHER);
     const imagePlan = await call(
       'post',
       '',
@@ -548,8 +859,44 @@ const {
       400,
     );
     await call('post', '', a.STUDENT, input, 403);
+    await call(
+      'post',
+      '',
+      a.TEACHER,
+      { ...input, appearance: { ...appearance, mascot: 'untrusted' } },
+      400,
+    );
+    await call(
+      'post',
+      '',
+      a.TEACHER,
+      { ...input, appearance: { ...appearance, mascotSide: 'middle' } },
+      400,
+    );
+    await call(
+      'post',
+      '',
+      a.TEACHER,
+      { ...input, appearance: { ...appearance, mascotMotion: 'run' } },
+      400,
+    );
+    await call(
+      'post',
+      '',
+      a.TEACHER,
+      {
+        ...input,
+        blocks: [
+          block('wheel', { wheelTheme: 'untrusted', sequence: ['A', 'B'] }),
+        ],
+      },
+      400,
+    );
     const activities = [
-      block('wheel', { sequence: ['Task A', 'Task B', 'Task C'] }),
+      block('wheel', {
+        wheelTheme: 'show',
+        sequence: ['Task A', 'Task B', 'Task C'],
+      }),
       block('group-sort', {
         pairs: [
           { left: '2', right: 'Even' },

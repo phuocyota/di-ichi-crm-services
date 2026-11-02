@@ -153,7 +153,12 @@ export class PortalService {
         : ([] as StudentCertificateEntity[]),
       ids.length
         ? this.repo(PortalRecordEntity).find({
-            where: { classId: In(ids), kind: Not('teacher-plan') },
+            where: {
+              classId: In(ids),
+              kind: Not(
+                In(['teacher-plan', 'elearning-course', 'elearning-progress']),
+              ),
+            },
             order: { createdAt: 'DESC' },
           })
         : ([] as PortalRecordEntity[]),
@@ -868,12 +873,24 @@ export class PortalService {
     );
   }
   async file(jwt: JwtPayload, id: string) {
-    await this.context(jwt);
+    const ctx = await this.context(jwt);
     const file = await this.repo(FileObjectEntity).findOneBy({ id });
     if (!file) throw new NotFoundException();
     if (file.uploadedBy !== jwt.userId) {
       const data = await this.snapshot(jwt);
+      const courses = ctx.classIds.length
+        ? await this.repo(PortalRecordEntity).findBy({
+            kind: 'elearning-course',
+            classId: In(ctx.classIds),
+          })
+        : [];
+      const courseImage = courses.some(
+        (c) =>
+          c.content.published &&
+          c.content.plan?.appearance?.backgroundFileId === id,
+      );
       if (
+        !courseImage &&
         !data.documents.some((d) => d.fileId === id) &&
         !data.certificates.some((c) => c.fileId === id) &&
         !data.records.some(

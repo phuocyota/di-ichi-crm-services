@@ -4,6 +4,8 @@ export interface PortalQuestion {
   answer?: number;
 }
 export interface PortalContent {
+  courseVersion?: number;
+  pageIds?: string[];
   plan?: import('./lesson-plan.dto').LessonPlanDto;
   title?: string;
   body?: string;

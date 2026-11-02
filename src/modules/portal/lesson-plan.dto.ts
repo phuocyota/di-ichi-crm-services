@@ -18,7 +18,19 @@ export class LessonPlanPairDto {
   @IsString() @MaxLength(1000) left!: string;
   @IsString() @MaxLength(1000) right!: string;
 }
+export class ActivityLayoutDto {
+  @IsInt() @Min(0) @Max(1000) x!: number;
+  @IsInt() @Min(0) @Max(700) y!: number;
+  @IsInt() @Min(160) @Max(1000) width!: number;
+  @IsInt() @Min(100) @Max(700) height!: number;
+}
 export class LessonPlanBlockDto {
+  @IsOptional() @IsUUID() pageId?: string;
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ActivityLayoutDto)
+  layout?: ActivityLayoutDto;
+  @IsOptional() @IsIn(['classic', 'show']) wheelTheme?: string;
   @IsUUID() id!: string;
   @IsIn([
     'heading',
@@ -64,9 +76,30 @@ export class LessonPlanAppearanceDto {
   @IsInt() @Min(0) @Max(100) opacity!: number;
   @IsIn(['none', 'fade', 'slide', 'zoom']) animation!: string;
   @IsBoolean() decorations!: boolean;
+  @IsOptional() @IsIn(['none', 'robot', 'cat', 'astronaut']) mascot?: string;
+  @IsOptional() @IsIn(['left', 'right']) mascotSide?: string;
+  @IsOptional() @IsIn(['none', 'float', 'wave']) mascotMotion?: string;
 }
 
+export class ElearningPageDto {
+  @IsUUID() id!: string;
+  @IsString() @MaxLength(200) title!: string;
+}
+export class ElearningPublishDto {
+  @IsInt() @Min(1) revision!: number;
+}
+export class ElearningVisitDto {
+  @IsInt() @Min(1) version!: number;
+  @IsUUID() pageId!: string;
+}
 export class LessonPlanDto {
+  @IsOptional() @IsIn(['lesson', 'activity', 'elearning']) editorMode?: string;
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @ValidateNested({ each: true })
+  @Type(() => ElearningPageDto)
+  pages?: ElearningPageDto[];
   @IsOptional()
   @ValidateNested()
   @Type(() => LessonPlanAppearanceDto)
