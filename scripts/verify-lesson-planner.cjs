@@ -1,0 +1,414 @@
+// Isolated PostgreSQL/WASM + TypeORM + real HTTP. Never reads deployment config.
+require('ts-node/register');
+require('tsconfig-paths/register');
+require('reflect-metadata');
+const { PGlite } = require('@electric-sql/pglite');
+const { PGLiteSocketServer } = require('@electric-sql/pglite-socket');
+const { DataSource } = require('typeorm');
+const { Test } = require('@nestjs/testing');
+const { ValidationPipe, Logger, Global, Module } = require('@nestjs/common');
+const { Reflector } = require('@nestjs/core');
+const request = require('supertest');
+const assert = require('node:assert/strict');
+const jwt = require('jsonwebtoken');
+const { mkdtemp, rm } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const { join, resolve } = require('node:path');
+const { CRM_ENTITIES, CRM_ENTITY_MAP: E } = require('../src/modules/entities');
+const { installBranchSecurity } = require('../src/database/branch-security');
+const {
+  CreateLessonLibrary1793404800000,
+} = require('../src/database/migrations/1793404800000-CreateLessonLibrary');
+const {
+  BranchTransactionService,
+} = require('../src/common/branch-scope/branch-transaction.service');
+const {
+  BranchScopeInterceptor,
+} = require('../src/common/branch-scope/branch-scope.interceptor');
+const { AuthGuard } = require('../src/common/guard/auth.guard');
+const {
+  SuccessResponseInterceptor,
+} = require('../src/common/interceptors/success-response.interceptor');
+const { PortalModule } = require('../src/modules/portal/portal.module');
+
+(async () => {
+  Logger.overrideLogger(false);
+  const embedded = new PGlite();
+  const socket = new PGLiteSocketServer({
+    db: embedded,
+    port: 0,
+    host: '127.0.0.1',
+  });
+  const oldSecret = process.env.JWT_SECRET,
+    oldDir = process.env.LIBRARY_UPLOAD_DIR;
+  let db,
+    app,
+    dir,
+    checks = 0;
+  try {
+    process.env.JWT_SECRET = 'isolated-library-tests-only';
+    dir = await mkdtemp(join(tmpdir(), 'di-ichi-library-test-'));
+    process.env.LIBRARY_UPLOAD_DIR = dir;
+    await socket.start();
+    db = new DataSource({
+      type: 'postgres',
+      host: '127.0.0.1',
+      port: Number(socket.getServerConn().split(':').pop()),
+      username: 'postgres',
+      database: 'postgres',
+      entities: CRM_ENTITIES,
+      synchronize: true,
+      installExtensions: false,
+      uuidExtension: 'pgcrypto',
+      extra: { max: 1 },
+    });
+    await db.initialize();
+    const save = (key, values) => db.getRepository(E[key]).save(values);
+    const fixtures = {};
+    for (const suffix of ['A', 'B']) {
+      const branch = await save('branch', {
+        code: suffix,
+        name: suffix,
+        status: 'active',
+      });
+      const scopeBranchId = branch.id;
+      const course = await save('course', {
+        scopeBranchId,
+        code: suffix,
+        name: suffix,
+        status: 'active',
+      });
+      const cls = await save('class', {
+        scopeBranchId,
+        code: suffix,
+        name: suffix,
+        courseId: course.id,
+        maxSize: 20,
+        startDate: '2026-01-01',
+        endDate: '2027-01-01',
+        status: 'active',
+      });
+      const tokens = {};
+      for (const type of ['ADMIN', 'TEACHER']) {
+        const staff = await save('staff', {
+          scopeBranchId,
+          code: type + suffix,
+          name: type + suffix,
+          branchId: branch.id,
+          type,
+          status: 'active',
+        });
+        const user = await save('userAccount', {
+          scopeBranchId,
+          staffId: staff.id,
+          email: type + suffix + '@test.local',
+          passwordHash: 'test-only',
+          status: 'ACTIVE',
+        });
+        tokens[type] = jwt.sign(
+          {
+            userId: user.id,
+            userType: type,
+            branchId: branch.id,
+            tokenVersion: 0,
+          },
+          process.env.JWT_SECRET,
+        );
+        if (type === 'TEACHER')
+          await save('classStaff', {
+            scopeBranchId,
+            classId: cls.id,
+            staffId: staff.id,
+            role: 'teacher',
+          });
+      }
+      for (const suffix2 of ['', 'OUTSIDER']) {
+        const student = await save('student', {
+          scopeBranchId,
+          code: 'S' + suffix + suffix2,
+          name: suffix,
+          branchId: branch.id,
+          status: 'active',
+        });
+        const user = await save('userAccount', {
+          scopeBranchId,
+          studentId: student.id,
+          email: 'S' + suffix + suffix2 + '@test.local',
+          passwordHash: 'test-only',
+          status: 'ACTIVE',
+        });
+        tokens[suffix2 || 'STUDENT'] = jwt.sign(
+          {
+            userId: user.id,
+            userType: 'STUDENT',
+            branchId: branch.id,
+            tokenVersion: 0,
+          },
+          process.env.JWT_SECRET,
+        );
+        if (!suffix2)
+          await save('enrollment', {
+            scopeBranchId,
+            classId: cls.id,
+            studentId: student.id,
+            status: 'active',
+            isCurrent: true,
+            enrolledAt: '2026-01-01',
+          });
+      }
+      fixtures[suffix] = { branch, cls, tokens };
+    }
+
+    const branchA = fixtures.A.branch.id;
+    const staff2 = await save('staff', {
+      scopeBranchId: branchA,
+      code: 'SECOND',
+      name: 'Second teacher',
+      branchId: branchA,
+      type: 'TEACHER',
+      status: 'active',
+    });
+    const user2 = await save('userAccount', {
+      scopeBranchId: branchA,
+      staffId: staff2.id,
+      email: 'second@test.local',
+      passwordHash: 'test-only',
+      status: 'ACTIVE',
+    });
+    await save('classStaff', {
+      scopeBranchId: branchA,
+      classId: fixtures.A.cls.id,
+      staffId: staff2.id,
+      role: 'teacher',
+    });
+    const second = jwt.sign(
+      {
+        userId: user2.id,
+        userType: 'TEACHER',
+        branchId: branchA,
+        tokenVersion: 0,
+      },
+      process.env.JWT_SECRET,
+    );
+    await installBranchSecurity(
+      { query: (s, p) => db.query(s, p) },
+      db.entityMetadatas.map((m) => m.tableName),
+    );
+    await db.query('CREATE ROLE library_app NOSUPERUSER NOBYPASSRLS');
+    await db.query('GRANT USAGE ON SCHEMA public TO library_app');
+    await db.query(
+      'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO library_app',
+    );
+    await db.query('SET ROLE library_app');
+    class TestDatabaseModule {}
+    Global()(TestDatabaseModule);
+    Module({
+      providers: [{ provide: DataSource, useValue: db }],
+      exports: [DataSource],
+    })(TestDatabaseModule);
+    const module = await Test.createTestingModule({
+      imports: [TestDatabaseModule, PortalModule],
+    }).compile();
+    // Imported feature modules resolve DataSource from the global DB module in production.
+    app = module.createNestApplication();
+    const transactions = new BranchTransactionService(db);
+    transactions.onModuleInit();
+    app.useGlobalGuards(new AuthGuard(new Reflector(), db));
+    app.useGlobalPipes(
+      new ValidationPipe({
+        transform: true,
+        whitelist: true,
+        forbidNonWhitelisted: true,
+      }),
+    );
+    app.useGlobalInterceptors(
+      new BranchScopeInterceptor(transactions),
+      new SuccessResponseInterceptor(),
+    );
+    await app.init();
+    const http = app.getHttpServer();
+    const call = async (method, path, token, body, status = 200) => {
+      let r = request(http)[method]('/portal/lesson-plans' + path);
+      if (token) r = r.auth(token, { type: 'bearer' });
+      if (body) r = r.send(body);
+      const result = await r;
+      assert.equal(result.status, status, JSON.stringify(result.body));
+      checks++;
+      return result.body.data;
+    };
+    const a = fixtures.A.tokens,
+      b = fixtures.B.tokens;
+    await call('get', '', null, null, 401);
+    await call('get', '/not-uuid', a.ADMIN, null, 400);
+
+    const block = (type, fields = {}) => ({
+      id: require('node:crypto').randomUUID(),
+      type,
+      title: 'Activity',
+      body: 'Instruction',
+      minutes: 5,
+      url: '',
+      options: [],
+      answer: 0,
+      pairs: [],
+      sequence: [],
+      ...fields,
+    });
+    const input = {
+      title: 'Interactive lesson',
+      classId: fixtures.A.cls.id,
+      subject: 'Math',
+      grade: '6',
+      duration: 45,
+      teachingDate: '2026-11-02',
+      status: 'ready',
+      revision: 0,
+      blocks: [
+        block('text'),
+        block('quiz', { title: '1+1?', options: ['1', '2'], answer: 1 }),
+        block('matching', {
+          pairs: [
+            { left: 'A', right: '1' },
+            { left: 'B', right: '2' },
+          ],
+        }),
+        block('ordering', { sequence: ['First', 'Second'] }),
+      ],
+    };
+    await call('get', '', a.STUDENT, null, 403);
+    await call('get', '', a.ADMIN, null, 403);
+    await call('post', '', a.TEACHER, { ...input, ownerId: user2.id }, 400);
+    await call(
+      'post',
+      '',
+      a.TEACHER,
+      { ...input, classId: fixtures.B.cls.id },
+      403,
+    );
+    await call('post', '', a.TEACHER, { ...input, title: ' ' }, 400);
+    await call(
+      'post',
+      '',
+      a.TEACHER,
+      { ...input, teachingDate: '2026-02-30' },
+      400,
+    );
+    await call(
+      'post',
+      '',
+      a.TEACHER,
+      { ...input, blocks: [block('video', { url: 'javascript:alert(1)' })] },
+      400,
+    );
+    await call(
+      'post',
+      '',
+      a.TEACHER,
+      { ...input, blocks: [block('quiz', { options: ['a', 'b'], answer: 7 })] },
+      400,
+    );
+    await call(
+      'post',
+      '',
+      a.TEACHER,
+      { ...input, blocks: [block('quiz', { options: ['', ''], answer: 0 })] },
+      400,
+    );
+    await call(
+      'post',
+      '',
+      a.TEACHER,
+      { ...input, blocks: [block('text', { minutes: 46 })] },
+      400,
+    );
+    await call(
+      'post',
+      '',
+      a.TEACHER,
+      { ...input, blocks: [input.blocks[0], input.blocks[0]] },
+      400,
+    );
+    await call('post', '', a.STUDENT, input, 403);
+    const plan = await call('post', '', a.TEACHER, input, 201);
+    assert.equal(plan.revision, 1);
+    checks++;
+    const path = '/' + plan.id;
+    const loaded = await call('get', path, a.TEACHER);
+    assert.deepEqual(loaded.blocks, input.blocks);
+    checks++;
+    assert.equal((await call('get', '', a.TEACHER)).items.length, 1);
+    checks++;
+    for (const token of [second, b.TEACHER]) {
+      await call('get', path, token, null, 404);
+      await call(
+        'put',
+        path,
+        token,
+        { ...input, revision: 1 },
+        token === second ? 404 : 403,
+      );
+      await call('delete', path, token, null, 404);
+      assert.equal((await call('get', '', token)).items.length, 0);
+      checks++;
+    }
+    await call('put', path, a.TEACHER, input, 409);
+    const changed = await call('put', path, a.TEACHER, {
+      ...input,
+      revision: 1,
+      blocks: [...input.blocks].reverse(),
+    });
+    assert.equal(changed.revision, 2);
+    assert.equal(changed.blocks[0].type, 'ordering');
+    checks++;
+    for (const token of [a.TEACHER, second, a.STUDENT]) {
+      const snapshot = await request(http)
+        .get('/portal/snapshot')
+        .auth(token, { type: 'bearer' });
+      assert.equal(snapshot.status, 200, JSON.stringify(snapshot.body));
+      assert.ok(!snapshot.body.data.records.some((r) => r.id === plan.id));
+      checks++;
+    }
+    const genericDelete = await request(http)
+      .delete('/portal/records/' + plan.id)
+      .auth(second, { type: 'bearer' });
+    assert.equal(genericDelete.status, 403);
+    checks++;
+    const clone = await call(
+      'post',
+      '',
+      a.TEACHER,
+      { ...input, title: 'Copy' },
+      201,
+    );
+    await call('delete', '/' + clone.id, a.TEACHER);
+    await call('delete', path, a.TEACHER);
+    await call('get', path, a.TEACHER, null, 404);
+    assert.equal((await call('get', '', a.TEACHER)).items.length, 0);
+    checks++;
+    console.log(
+      JSON.stringify({
+        passed: checks,
+        engine: 'PostgreSQL/PGlite + TypeORM + Nest HTTP + RLS',
+        productionDatabaseTouched: false,
+      }),
+    );
+  } finally {
+    if (app) await app.close();
+    if (db?.isInitialized) await db.destroy();
+    await socket.stop();
+    await embedded.close();
+    if (
+      dir &&
+      resolve(dir).startsWith(resolve(tmpdir()) + require('node:path').sep) &&
+      require('node:path').basename(dir).startsWith('di-ichi-library-test-')
+    )
+      await rm(dir, { recursive: true, force: true });
+    if (oldSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = oldSecret;
+    if (oldDir === undefined) delete process.env.LIBRARY_UPLOAD_DIR;
+    else process.env.LIBRARY_UPLOAD_DIR = oldDir;
+  }
+})().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

@@ -1,0 +1,183 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { DataSource, In } from 'typeorm';
+import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import { PortalService } from './portal.service';
+import { PortalRecordEntity } from './portal-record.entity';
+import { LessonPlanDto } from './lesson-plan.dto';
+
+@Injectable()
+export class LessonPlanService {
+  constructor(
+    private readonly db: DataSource,
+    private readonly portal: PortalService,
+  ) {}
+  private async context(u: JwtPayload) {
+    const ctx = await this.portal.context(u);
+    if (ctx.student)
+      throw new ForbiddenException(
+        'Chỉ giáo viên được sử dụng công cụ soạn giáo án',
+      );
+    return ctx;
+  }
+  async list(u: JwtPayload) {
+    const ctx = await this.context(u);
+    const records = ctx.classIds.length
+      ? await this.db.getRepository(PortalRecordEntity).find({
+          where: {
+            kind: 'teacher-plan',
+            ownerId: u.userId,
+            classId: In(ctx.classIds),
+          },
+          order: { updatedAt: 'DESC', id: 'DESC' },
+          select: { id: true, classId: true, content: true, updatedAt: true },
+        })
+      : [];
+    return {
+      classes: ctx.classes.map((c) => ({ id: c.id, name: c.name })),
+      items: records.map((r) => ({
+        id: r.id,
+        classId: r.classId,
+        title: r.content.title,
+        status: r.content.status,
+        subject: r.content.plan?.subject || '',
+        updatedAt: r.updatedAt,
+      })),
+    };
+  }
+  async get(u: JwtPayload, id: string) {
+    const ctx = await this.context(u);
+    const record = await this.db
+      .getRepository(PortalRecordEntity)
+      .findOneBy({ id, kind: 'teacher-plan', ownerId: u.userId });
+    if (!record || !ctx.classIds.includes(record.classId))
+      throw new NotFoundException('Không tìm thấy giáo án của bạn');
+    return {
+      id: record.id,
+      ...record.content.plan!,
+      classId: record.classId,
+      revision: record.content.plan?.revision || 0,
+      updatedAt: record.updatedAt,
+    };
+  }
+  async save(u: JwtPayload, dto: LessonPlanDto, id?: string) {
+    const ctx = await this.context(u);
+    if (!ctx.classIds.includes(dto.classId))
+      throw new ForbiddenException('Bạn không được phân công lớp này');
+    if (!dto.title.trim()) throw new BadRequestException('Nhập tên giáo án');
+    if (dto.teachingDate) {
+      const parsed = new Date(dto.teachingDate + 'T00:00:00Z');
+      if (
+        !/^\d{4}-\d{2}-\d{2}$/.test(dto.teachingDate) ||
+        !Number.isFinite(parsed.getTime()) ||
+        parsed.toISOString().slice(0, 10) !== dto.teachingDate
+      )
+        throw new BadRequestException('Ngày dạy không hợp lệ');
+    }
+    if (new Set(dto.blocks.map((b) => b.id)).size !== dto.blocks.length)
+      throw new BadRequestException('Mã khối bị trùng');
+    for (const b of dto.blocks) {
+      if (b.url) {
+        let url: URL;
+        try {
+          url = new URL(b.url);
+        } catch {
+          throw new BadRequestException('URL không hợp lệ');
+        }
+        if (
+          !['http:', 'https:'].includes(url.protocol) ||
+          url.username ||
+          url.password
+        )
+          throw new BadRequestException(
+            'URL phải là HTTP/HTTPS và không chứa thông tin đăng nhập',
+          );
+      }
+      if (b.type === 'quiz' && b.options.length && b.answer >= b.options.length)
+        throw new BadRequestException('Đáp án trắc nghiệm không hợp lệ');
+      if (dto.status === 'ready') {
+        const complete = ['heading', 'text'].includes(b.type)
+          ? Boolean(b.title.trim() || b.body.trim())
+          : ['image', 'video'].includes(b.type)
+            ? Boolean(b.url)
+            : b.type === 'quiz'
+              ? Boolean(
+                  b.title.trim() &&
+                  b.options.length >= 2 &&
+                  b.options.every((o) => o.trim()) &&
+                  b.answer < b.options.length,
+                )
+              : b.type === 'matching'
+                ? b.pairs.length >= 2 &&
+                  b.pairs.every((p) => p.left.trim() && p.right.trim())
+                : b.sequence.length >= 2 && b.sequence.every((s) => s.trim());
+        if (!complete)
+          throw new BadRequestException(
+            'Hoàn thiện nội dung các khối trước khi đánh dấu sẵn sàng',
+          );
+      }
+    }
+    if (dto.status === 'ready' && !dto.blocks.length)
+      throw new BadRequestException('Thêm ít nhất một khối nội dung');
+    if (dto.blocks.reduce((sum, b) => sum + b.minutes, 0) > dto.duration)
+      throw new BadRequestException(
+        'Tổng thời lượng các khối vượt thời lượng giáo án',
+      );
+    return this.db.transaction(async (manager) => {
+      const repo = manager.getRepository(PortalRecordEntity);
+      const record = id
+        ? await repo.findOne({
+            where: {
+              id,
+              kind: 'teacher-plan',
+              ownerId: u.userId,
+              classId: In(ctx.classIds),
+            },
+            lock: { mode: 'pessimistic_write' },
+          })
+        : null;
+      if (id && !record)
+        throw new NotFoundException('Không tìm thấy giáo án của bạn');
+      if (dto.revision !== (record?.content.plan?.revision || 0))
+        throw new ConflictException(
+          'Giáo án đã được cập nhật ở nơi khác. Mở lại bản mới nhất trước khi lưu.',
+        );
+      const plan = {
+        ...dto,
+        title: dto.title.trim(),
+        revision: dto.revision + 1,
+      };
+      const saved = await repo.save(
+        repo.create({
+          ...(record ? { id: record.id } : {}),
+          scopeBranchId: u.branchId || record?.scopeBranchId,
+          classId: dto.classId,
+          kind: 'teacher-plan',
+          ownerId: u.userId,
+          parentId: null,
+          createdBy: record?.createdBy || u.userId,
+          updatedBy: u.userId,
+          content: {
+            title: plan.title,
+            status: plan.status,
+            published: false,
+            plan,
+          },
+        }),
+      );
+      return { id: saved.id, ...plan, updatedAt: saved.updatedAt };
+    });
+  }
+  async remove(u: JwtPayload, id: string) {
+    await this.get(u, id);
+    await this.db
+      .getRepository(PortalRecordEntity)
+      .delete({ id, kind: 'teacher-plan', ownerId: u.userId });
+    return { deleted: true };
+  }
+}

@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { DataSource, In, IsNull } from 'typeorm';
+import { DataSource, In, IsNull, Not } from 'typeorm';
 import { randomUUID } from 'crypto';
 import { mkdir, readFile, writeFile } from 'fs/promises';
 import { resolve } from 'path';
@@ -153,7 +153,7 @@ export class PortalService {
         : ([] as StudentCertificateEntity[]),
       ids.length
         ? this.repo(PortalRecordEntity).find({
-            where: { classId: In(ids) },
+            where: { classId: In(ids), kind: Not('teacher-plan') },
             order: { createdAt: 'DESC' },
           })
         : ([] as PortalRecordEntity[]),
