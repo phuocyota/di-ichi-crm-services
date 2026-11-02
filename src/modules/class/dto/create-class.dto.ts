@@ -1,8 +1,21 @@
 import * as Transformer from 'class-transformer';
 import * as Validator from 'class-validator';
-import { ApiProperty, PartialType } from '@nestjs/swagger';
+import { ApiProperty, OmitType, PartialType } from '@nestjs/swagger';
+
+export class ClassWeeklyInputDto {
+  @Validator.IsInt() @Validator.Min(0) @Validator.Max(6) weekday!: number;
+  @Validator.Matches(/^([01]\d|2[0-3]):[0-5]\d$/) startTime!: string;
+  @Validator.Matches(/^([01]\d|2[0-3]):[0-5]\d$/) endTime!: string;
+}
 
 export class CreateClassDto {
+  @ApiProperty({ required: false, type: [ClassWeeklyInputDto] })
+  @Validator.IsOptional()
+  @Validator.IsArray()
+  @Validator.ArrayMaxSize(21)
+  @Validator.ValidateNested({ each: true })
+  @Transformer.Type(() => ClassWeeklyInputDto)
+  weeklySchedule?: ClassWeeklyInputDto[];
   @ApiProperty({ description: 'Trường code', required: true })
   @Validator.IsString()
   @Validator.IsNotEmpty()
@@ -51,4 +64,6 @@ export class CreateClassDto {
   deletedAt?: string;
 }
 
-export class UpdateClassDto extends PartialType(CreateClassDto) {}
+export class UpdateClassDto extends PartialType(
+  OmitType(CreateClassDto, ['weeklySchedule'] as const),
+) {}

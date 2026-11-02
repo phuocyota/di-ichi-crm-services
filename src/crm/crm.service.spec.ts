@@ -79,6 +79,86 @@ describe('CrmService integration', () => {
     if (dataSource?.isInitialized) await dataSource.destroy();
   });
 
+  it('creates weekly slots with the class and rejects overlapping or invalid slots', async () => {
+    const course = await service.create(
+      'course',
+      {
+        code: 'WEEKLY-COURSE',
+        name: 'Weekly course',
+        level: 'A1',
+        defaultTuitionFee: 100,
+        status: 'recruiting',
+      },
+      user,
+    );
+    const input = {
+      code: 'WEEKLY-CLASS',
+      name: 'Weekly class',
+      courseId: course.id,
+      maxSize: 20,
+      startDate: '2026-11-02',
+      endDate: '2027-03-02',
+      status: 'upcoming',
+    };
+    const created = await service.create(
+      'class',
+      {
+        ...input,
+        weeklySchedule: [
+          { weekday: 1, startTime: '18:00', endTime: '20:00' },
+          { weekday: 3, startTime: '18:00', endTime: '20:00' },
+        ],
+      },
+      user,
+    );
+    const slots = await dataSource
+      .getRepository(CRM_ENTITY_MAP.classWeeklySchedule)
+      .findBy({ classId: String(created.id) });
+    expect(slots).toHaveLength(2);
+    expect(slots.map((s) => s.weekday).sort()).toEqual([1, 3]);
+    expect(slots[0].startTime.slice(0, 5)).toBe('18:00');
+    await expect(
+      service.create(
+        'class',
+        {
+          ...input,
+          code: 'WEEKLY-OVERLAP',
+          weeklySchedule: [
+            { weekday: 1, startTime: '18:00', endTime: '20:00' },
+            { weekday: 1, startTime: '19:00', endTime: '21:00' },
+          ],
+        },
+        user,
+      ),
+    ).rejects.toThrow('trùng nhau');
+    await expect(
+      service.create(
+        'class',
+        {
+          ...input,
+          code: 'WEEKLY-BAD-TIME',
+          weeklySchedule: [
+            { weekday: 1, startTime: '20:00', endTime: '18:00' },
+          ],
+        },
+        user,
+      ),
+    ).rejects.toThrow('startTime');
+    await expect(
+      service.create(
+        'class',
+        {
+          ...input,
+          code: 'WEEKLY-BAD-DAY',
+          weeklySchedule: [
+            { weekday: 7, startTime: '18:00', endTime: '20:00' },
+          ],
+        },
+        user,
+      ),
+    ).rejects.toThrow('Thứ trong tuần');
+  });
+
   it('thực hiện CRUD, search và xóa cascade', async () => {
     const branch = await service.create(
       'branch',
@@ -417,14 +497,12 @@ describe('CrmService integration', () => {
     const branch = await dataSource
       .getRepository(CRM_ENTITY_MAP.branch)
       .findOneByOrFail({ code: 'CN-LOGIN' });
-    const legacy = await dataSource
-      .getRepository(CRM_ENTITY_MAP.student)
-      .save({
-        code: 'HV-LEGACY',
-        branchId: branch.id,
-        name: 'Legacy student',
-        status: StudentStatus.ACTIVE,
-      });
+    const legacy = await dataSource.getRepository(CRM_ENTITY_MAP.student).save({
+      code: 'HV-LEGACY',
+      branchId: branch.id,
+      name: 'Legacy student',
+      status: StudentStatus.ACTIVE,
+    });
     const students = new StudentService(
       dataSource.getRepository(CRM_ENTITY_MAP.student),
       service,
@@ -504,14 +582,12 @@ describe('CrmService integration', () => {
     const branch = await dataSource
       .getRepository(CRM_ENTITY_MAP.branch)
       .findOneByOrFail({ code: 'CN-LOGIN' });
-    const legacy = await dataSource
-      .getRepository(CRM_ENTITY_MAP.student)
-      .save({
-        code: 'HV-LEGACY-ERROR',
-        branchId: branch.id,
-        name: 'No account',
-        status: StudentStatus.TRIAL,
-      });
+    const legacy = await dataSource.getRepository(CRM_ENTITY_MAP.student).save({
+      code: 'HV-LEGACY-ERROR',
+      branchId: branch.id,
+      name: 'No account',
+      status: StudentStatus.TRIAL,
+    });
     const usersBefore = await dataSource
       .getRepository(CRM_ENTITY_MAP.userAccount)
       .count();

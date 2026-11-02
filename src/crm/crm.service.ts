@@ -48,6 +48,14 @@ export class CrmService {
 
   async create(resourceName: string, body: Payload, user: JwtPayload) {
     const definition = this.getDefinition(resourceName);
+    const weekly =
+      definition.name === 'class' ? body.weeklySchedule : undefined;
+    if (weekly != null && (!Array.isArray(weekly) || weekly.length > 21))
+      throw new BadRequestException('Lịch tuần không hợp lệ');
+    if (definition.name === 'class') {
+      body = { ...body };
+      delete body.weeklySchedule;
+    }
     if (['student', 'userAccount'].includes(definition.name))
       body = { ...body, email: this.studentEmail(body.email) };
     const data = await this.preparePayload(definition, body, false);
@@ -74,6 +82,41 @@ export class CrmService {
       const repo = this.getRepository(manager, definition.name);
       const record = repo.create({ ...data, createdBy: user.userId });
       const saved = await repo.save(record);
+      if (definition.name === 'class' && Array.isArray(weekly)) {
+        const scheduleDef = this.getDefinition('classWeeklySchedule');
+        const slots: Payload[] = [];
+        for (const input of weekly) {
+          const slot = await this.preparePayload(
+            scheduleDef,
+            { ...input, classId: saved.id },
+            false,
+          );
+          if (
+            !Number.isInteger(slot.weekday) ||
+            Number(slot.weekday) < 0 ||
+            Number(slot.weekday) > 6
+          )
+            throw new BadRequestException('Thứ trong tuần không hợp lệ');
+          await this.ensureForeignKeys(manager, scheduleDef, slot);
+          this.validateBusinessRules(scheduleDef, slot);
+          if (
+            slots.some(
+              (other) =>
+                other.weekday === slot.weekday &&
+                String(slot.startTime) < String(other.endTime) &&
+                String(slot.endTime) > String(other.startTime),
+            )
+          )
+            throw new BadRequestException(
+              'Các khung giờ học trong cùng ngày không được trùng nhau',
+            );
+          slots.push(slot);
+          const schedules = this.getRepository(manager, scheduleDef.name);
+          await schedules.save(
+            schedules.create({ ...slot, createdBy: user.userId }),
+          );
+        }
+      }
       if (definition.name === 'student') {
         await this.createLinkedStudentAccount(
           manager,
