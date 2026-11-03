@@ -6,6 +6,7 @@ import { LiveKitSessionEntity } from './livekit-session.entity';
 import { LiveKitParticipantSessionEntity } from './livekit-participant-session.entity';
 import { LiveKitRecordingEntity } from './livekit-recording.entity';
 import { UserAccountEntity } from '../user-account/user-account.entity';
+import { RealtimeEvents } from 'src/realtime/realtime-events.service';
 
 describe('LiveKit webhook persistence', () => {
   const sessionRepo = { findOneBy: jest.fn() };
@@ -54,6 +55,18 @@ describe('LiveKit webhook persistence', () => {
       'RM_old',
       new Date(100000),
     );
+  });
+  it('publishes room-ended only for the stored matching SID after close', async () => {
+    const publishClassroom = jest.fn().mockResolvedValue(undefined);
+    const realtimeService = new LiveKitWebhookService(sessionRepo as never, participantRepo as never, {} as never, {} as never, store as never, { publishClassroom } as unknown as RealtimeEvents);
+    const event = WebhookEvent.fromJson({ event: 'room_finished', room: { name: 'room', sid: 'RM_current' } });
+    sessionRepo.findOneBy.mockResolvedValueOnce({ scheduleId: 'schedule-1', endedAt: new Date() });
+    await realtimeService.handle(event);
+    expect(sessionRepo.findOneBy).toHaveBeenCalledWith({ roomName: 'room', livekitRoomSid: 'RM_current' });
+    expect(publishClassroom).toHaveBeenCalledWith({ event: 'classroom:ended', scheduleId: 'schedule-1' });
+    publishClassroom.mockClear(); sessionRepo.findOneBy.mockResolvedValueOnce(null);
+    await realtimeService.handle(event);
+    expect(publishClassroom).not.toHaveBeenCalled();
   });
   it('skips known duplicate participant delivery', async () => {
     participantRepo.existsBy.mockResolvedValue(true);

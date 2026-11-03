@@ -44,6 +44,7 @@ describe('LiveKit HTTP contract', () => {
   const originalEnv = { ...process.env };
   const handle = jest.fn();
   const kickParticipant = jest.fn();
+  const emitParticipantKicked = jest.fn().mockResolvedValue(undefined);
   const secret = 'webhook-test-secret-with-enough-length';
   const branchId = randomUUID(),
     staffId = randomUUID();
@@ -96,7 +97,7 @@ describe('LiveKit HTTP contract', () => {
         },
         { provide: APP_GUARD, useClass: AuthGuard },
         { provide: LiveClassroomService, useValue: { kickParticipant } },
-        { provide: LiveClassroomGateway, useValue: {} },
+        { provide: LiveClassroomGateway, useValue: { emitParticipantKicked } },
       ],
     });
     for (const entity of [
@@ -204,6 +205,7 @@ describe('LiveKit HTTP contract', () => {
         success: true,
         data: { scheduleId, identity, removed },
       });
+      expect(emitParticipantKicked).toHaveBeenLastCalledWith({ scheduleId, identity });
     }
   });
 });
