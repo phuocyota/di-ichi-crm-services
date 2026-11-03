@@ -8,7 +8,12 @@ import {
   WebSocketServer,
   WsException,
 } from '@nestjs/websockets';
-import * as jwt from 'jsonwebtoken';
+import { OnModuleInit, OnModuleDestroy } from '@nestjs/common';
+import { AuthGuard } from 'src/common/guard/auth.guard';
+import { Public } from 'src/common/decorator/public.decorator';
+import { BranchTransactionService } from 'src/common/branch-scope/branch-transaction.service';
+import { RealtimeEvents } from 'src/realtime/realtime-events.service';
+import { Subscription } from 'rxjs';
 import { Server, Socket } from 'socket.io';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { LiveClassroomService } from './live-classroom.service';
@@ -16,6 +21,7 @@ import { LiveClassroomService } from './live-classroom.service';
 interface ClassroomSocketData {
   user?: JwtPayload;
   schedules?: string[];
+  watched?: string[];
 }
 
 type AuthenticatedSocket = Socket;
@@ -25,40 +31,48 @@ interface ScheduleEvent<T = unknown> {
   data?: T;
 }
 
+@Public()
 @WebSocketGateway({
   namespace: '/classroom',
   cors: { origin: true, credentials: true },
 })
 export class LiveClassroomGateway
-  implements OnGatewayConnection, OnGatewayDisconnect
+  implements OnGatewayConnection, OnGatewayDisconnect, OnModuleInit, OnModuleDestroy
 {
   @WebSocketServer()
   server!: Server;
 
-  constructor(private readonly service: LiveClassroomService) {}
+  private readonly subscriptions = new Subscription();
+  private readonly expiry = new Map<string, ReturnType<typeof setTimeout>>();
+  constructor(private readonly service: LiveClassroomService, private readonly auth: AuthGuard, private readonly transactions: BranchTransactionService, private readonly events: RealtimeEvents) {}
 
-  handleConnection(client: AuthenticatedSocket) {
-    const auth = client.handshake.auth as Record<string, unknown>;
-    const headerAuthorization = client.handshake.headers.authorization;
-    const rawToken =
-      (typeof auth.token === 'string' ? auth.token : undefined) ??
-      (typeof headerAuthorization === 'string'
-        ? headerAuthorization.replace(/^Bearer\s+/i, '')
-        : undefined);
-    const secret = process.env.JWT_SECRET;
-    if (!rawToken || !secret) return client.disconnect(true);
+  onModuleInit() {
+    this.subscriptions.add(this.events.classroom.subscribe(({event, ...data}) => {
+      this.server?.local.to(this.service.socketRoom(data.scheduleId)).emit(event, data);
+    }));
+  }
+  onModuleDestroy() {
+    this.subscriptions.unsubscribe();
+    for (const timer of this.expiry.values()) clearTimeout(timer);
+    this.expiry.clear();
+  }
+  async handleConnection(client: AuthenticatedSocket) {
     try {
-      const payload = jwt.verify(rawToken, secret) as JwtPayload;
-      if (!payload.userId || !payload.userType) throw new Error('Invalid JWT');
+      const token: unknown = client.handshake.auth?.token;
+      if (typeof token !== 'string') throw new Error();
+      const user = await this.auth.authenticateToken(token);
+      if (!['TEACHER','STUDENT'].includes(user.userType) || !user.branchId || !user.exp || user.exp * 1000 <= Date.now()) throw new Error();
+      if (!client.connected) return;
       const data = this.socketData(client);
-      data.user = payload;
+      data.user = user;
       data.schedules = [];
-    } catch {
-      client.disconnect(true);
-    }
+      const timer = setTimeout(() => client.disconnect(true), Math.min(user.exp * 1000 - Date.now(), 2147483647));
+      timer.unref?.(); this.expiry.set(client.id, timer);
+    } catch { client.disconnect(true); }
   }
 
   handleDisconnect(client: AuthenticatedSocket) {
+    clearTimeout(this.expiry.get(client.id)); this.expiry.delete(client.id);
     const data = this.socketData(client);
     for (const scheduleId of data.schedules ?? []) {
       client
@@ -75,7 +89,7 @@ export class LiveClassroomGateway
     @ConnectedSocket() client: AuthenticatedSocket,
     @MessageBody() payload: { scheduleId?: string },
   ) {
-    const user = this.requireUser(client);
+    const user = await this.requireUser(client);
     const scheduleId = this.requireScheduleId(payload?.scheduleId);
     const { actor } = await this.safeAuthorize(scheduleId, user);
     await client.join(this.service.socketRoom(scheduleId));
@@ -94,7 +108,8 @@ export class LiveClassroomGateway
     client
       .to(this.service.socketRoom(scheduleId))
       .emit('classroom:participant-joined', participant);
-    return participant;
+    const permissions = await this.transactions.run(user.branchId!, () => this.service.getPermissions(scheduleId, actor));
+    return { ...participant, permissions };
   }
 
   @SubscribeMessage('classroom:watch')
@@ -102,10 +117,13 @@ export class LiveClassroomGateway
     @ConnectedSocket() client: AuthenticatedSocket,
     @MessageBody() payload: { scheduleIds?: string[] },
   ) {
-    const user = this.requireUser(client);
+    const user = await this.requireUser(client);
     const scheduleIds = Array.isArray(payload?.scheduleIds)
       ? [...new Set(payload.scheduleIds)].slice(0, 100)
       : [];
+    const data = this.socketData(client);
+    for (const old of data.watched || []) if (!data.schedules?.includes(old)) await client.leave(this.service.socketRoom(old));
+    data.watched = [];
     const authorized: string[] = [];
     for (const value of scheduleIds) {
       const scheduleId = this.requireScheduleId(value);
@@ -113,7 +131,8 @@ export class LiveClassroomGateway
       await client.join(this.service.socketRoom(scheduleId));
       authorized.push(scheduleId);
     }
-    return { scheduleIds: authorized };
+    data.watched = authorized;
+    return { ok: true, scheduleIds: authorized };
   }
 
   @SubscribeMessage('classroom:raise-hand')
@@ -121,7 +140,7 @@ export class LiveClassroomGateway
     @ConnectedSocket() client: AuthenticatedSocket,
     @MessageBody() payload: { scheduleId?: string; raised?: boolean },
   ) {
-    const user = this.requireUser(client);
+    const user = await this.requireUser(client);
     const scheduleId = this.requireScheduleId(payload?.scheduleId);
     const { actor } = await this.safeAuthorize(scheduleId, user);
     if (actor.role !== 'student')
@@ -195,7 +214,7 @@ export class LiveClassroomGateway
     @ConnectedSocket() client: AuthenticatedSocket,
     @MessageBody() payload: ScheduleEvent,
   ) {
-    const user = this.requireUser(client);
+    const user = await this.requireUser(client);
     const scheduleId = this.requireScheduleId(payload?.scheduleId);
     const { actor } = await this.safeAuthorize(scheduleId, user);
     const event = { scheduleId, userId: actor.userId };
@@ -205,20 +224,14 @@ export class LiveClassroomGateway
     return event;
   }
 
-  emitPermissionChanged(result: {
-    scheduleId: string;
-    identity: string;
-    permissions: Record<string, boolean>;
-  }) {
-    this.server
-      .to(this.service.socketRoom(result.scheduleId))
-      .emit('classroom:permission-changed', result);
+  async emitPermissionChanged(result: { scheduleId: string; identity: string; permissions: Record<string, boolean> }) {
+    await this.events.publishClassroom({ event: 'classroom:permission-changed', ...result });
   }
-
-  emitClassroomStarted(event: { scheduleId: string; startedAt: string }) {
-    this.server
-      .to(this.service.socketRoom(event.scheduleId))
-      .emit('classroom:started', event);
+  async emitClassroomStarted(event: { scheduleId: string; startedAt: string }) {
+    await this.events.publishClassroom({ event: 'classroom:started', ...event });
+  }
+  async emitParticipantKicked(event: { scheduleId: string; identity: string }) {
+    await this.events.publishClassroom({ event: 'classroom:participant-kicked', ...event });
   }
 
   private async relayBoardEvent(
@@ -227,14 +240,15 @@ export class LiveClassroomGateway
     payload: ScheduleEvent,
     requiresControl: boolean,
   ) {
-    const user = this.requireUser(client);
+    const user = await this.requireUser(client);
     const scheduleId = this.requireScheduleId(payload?.scheduleId);
     const { actor } = await this.safeAuthorize(scheduleId, user);
-    const permissions = await this.service.getPermissions(scheduleId, actor);
+    const permissions = await this.transactions.run(user.branchId!, () => this.service.getPermissions(scheduleId, actor));
     const allowed = requiresControl
       ? permissions.canControlBoard
       : permissions.canWriteBoard;
     if (!allowed) throw new WsException('Bạn không có quyền thao tác bảng');
+    if (payload.data !== undefined && JSON.stringify(payload.data).length > 750000) throw new WsException('Dữ liệu bảng vượt giới hạn');
     const event = {
       scheduleId,
       userId: actor.userId,
@@ -244,9 +258,12 @@ export class LiveClassroomGateway
     return event;
   }
 
-  private requireUser(client: AuthenticatedSocket): JwtPayload {
-    const user = this.socketData(client).user;
-    if (!user) throw new WsException('Chưa xác thực');
+  private async requireUser(client: AuthenticatedSocket): Promise<JwtPayload> {
+    const token: unknown = client.handshake.auth?.token;
+    if (typeof token !== 'string') throw new WsException('Chưa xác thực');
+    const user = await this.auth.authenticateToken(token);
+    if (!['TEACHER','STUDENT'].includes(user.userType) || !user.branchId) throw new WsException('Không có quyền truy cập');
+    if (!user || (user.exp && user.exp * 1000 <= Date.now())) throw new WsException('Chưa xác thực hoặc phiên đã hết hạn');
     return user;
   }
 
@@ -264,7 +281,7 @@ export class LiveClassroomGateway
 
   private async safeAuthorize(scheduleId: string, user: JwtPayload) {
     try {
-      return await this.service.authorizeRealtime(scheduleId, user);
+      return await this.transactions.run(user.branchId!, () => this.service.authorizeRealtime(scheduleId, user));
     } catch (error) {
       throw new WsException(
         error instanceof Error ? error.message : 'Không có quyền truy cập',
@@ -274,7 +291,7 @@ export class LiveClassroomGateway
 
   private async safeAuthorizeAccess(scheduleId: string, user: JwtPayload) {
     try {
-      return await this.service.authorizeSchedule(scheduleId, user);
+      return await this.transactions.run(user.branchId!, () => this.service.authorizeSchedule(scheduleId, user));
     } catch (error) {
       throw new WsException(
         error instanceof Error ? error.message : 'Không có quyền truy cập',

@@ -4,11 +4,14 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { ResponseLoggerInterceptor } from './common/interceptors/response-logger.interceptor';
 import { SuccessResponseInterceptor } from './common/interceptors/success-response.interceptor';
+import { DataSource } from 'typeorm';
+import { PostgresIoAdapter } from './realtime/postgres-io.adapter';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { rawBody: true });
   // PM2 reload closes Socket.IO and the PostgreSQL LISTEN connection with the API.
   app.enableShutdownHooks();
+  app.useWebSocketAdapter(new PostgresIoAdapter(app, app.get(DataSource)));
   const studentLmsOrigins = [
     'https://di-ichi-student-lms.vercel.app',
     'https://fe.student.di-ichi.edu.vn',

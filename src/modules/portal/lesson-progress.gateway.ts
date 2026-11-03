@@ -47,13 +47,13 @@ export class LessonProgressGateway
     this.subscriptions.add(
       this.events.changes.subscribe(({ planId, ownerId }) => {
         this.server
-          ?.to(this.room(ownerId, planId))
+          ?.local.to(this.room(ownerId, planId))
           .emit('lesson-progress:changed', { planId });
       }),
     );
     this.subscriptions.add(
       this.events.availability.subscribe((ready) => {
-        this.server?.emit('lesson-progress:status', { ready });
+        this.server?.local.emit('lesson-progress:status', { ready });
       }),
     );
   }

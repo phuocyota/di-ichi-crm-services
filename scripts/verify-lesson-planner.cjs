@@ -12,6 +12,8 @@ const request = require('supertest');
 const assert = require('node:assert/strict');
 const jwt = require('jsonwebtoken');
 const { Subject } = require('rxjs');
+const { ResourceChangesInterceptor } = require('../src/realtime/resource-changes.interceptor');
+const { RESOURCE_CHANGES_CHANNEL, CLASSROOM_CHANGES_CHANNEL } = require('../src/realtime/realtime-events.service');
 const {
   LessonProgressEvents,
   LESSON_PROGRESS_CHANNEL,
@@ -266,11 +268,14 @@ const {
     // PGlite shares one backend across socket clients. Its wire bridge delivers
     // NotificationResponse to the active writer instead of a separate LISTEN
     // session. Forward those real DB packets only in this test harness.
-    const changes = new Subject();
-    const unlisten = await embedded.listen(LESSON_PROGRESS_CHANNEL, () => {});
+    const changes = new Subject(), resources = new Subject(), classroom = new Subject();
+    const stops = await Promise.all([LESSON_PROGRESS_CHANNEL, RESOURCE_CHANGES_CHANNEL, CLASSROOM_CHANGES_CHANNEL].map(channel => embedded.listen(channel, () => {})));
+    const unlisten = async () => { for (const stop of stops) await stop(); };
     const forwardNotifications = (client) =>
       client.on('notification', (message) => {
-        if (message.channel === LESSON_PROGRESS_CHANNEL)
+        if (message.channel === RESOURCE_CHANGES_CHANNEL) resources.next(JSON.parse(message.payload));
+      if (message.channel === CLASSROOM_CHANGES_CHANNEL) classroom.next(JSON.parse(message.payload));
+      if (message.channel === LESSON_PROGRESS_CHANNEL)
           changes.next(JSON.parse(message.payload));
       });
     for (const client of db.driver.master._clients)
@@ -282,6 +287,8 @@ const {
       .overrideProvider(LessonProgressEvents)
       .useValue({
         changes,
+        resources,
+        classroom,
         availability: new Subject(),
         ready: true,
         onModuleDestroy: unlisten,
@@ -289,8 +296,7 @@ const {
       .compile();
     // Imported feature modules resolve DataSource from the global DB module in production.
     app = module.createNestApplication();
-    const transactions = new BranchTransactionService(db);
-    transactions.onModuleInit();
+    const transactions = app.get(BranchTransactionService);
     app.useGlobalGuards(new AuthGuard(new Reflector(), db));
     app.useGlobalPipes(
       new ValidationPipe({
@@ -301,12 +307,13 @@ const {
     );
     app.useGlobalInterceptors(
       new BranchScopeInterceptor(transactions),
+      new ResourceChangesInterceptor(db),
       new SuccessResponseInterceptor(),
     );
     await app.init();
     await app.listen(0, '127.0.0.1');
     const http = app.getHttpServer();
-    const connectProgress = async (token) => {
+    const connectProgress = async (token, namespace = 'lesson-progress') => {
       // HTTP fixtures deliberately omit expiry; realtime requires an expiring session.
       token = jwt.sign(
         {
@@ -355,20 +362,20 @@ const {
         else packets.push(packet);
       });
       await receive((p) => p.startsWith('0'));
-      client.send('40/lesson-progress,' + JSON.stringify({ token }));
-      await receive((p) => p.startsWith('40/lesson-progress,'));
+      client.send(`40/${namespace},` + JSON.stringify({ token }));
+      await receive((p) => p.startsWith(`40/${namespace},`));
       return {
         receive,
         watch: async (planId) => {
           client.send(
-            '42/lesson-progress,1' +
-              JSON.stringify(['lesson-progress:watch', { planId }]),
+            `42/${namespace},1` +
+              JSON.stringify([namespace === 'updates' ? 'updates:watch' : 'lesson-progress:watch', { planId }]),
           );
           const packet = await receive((p) =>
-            p.startsWith('43/lesson-progress,1'),
+            p.startsWith(`43/${namespace},1`),
           );
           const result = JSON.parse(
-            packet.slice('43/lesson-progress,1'.length),
+            packet.slice(`43/${namespace},1`.length),
           )[0];
           return result.data ?? result;
         },
@@ -1133,7 +1140,12 @@ const {
         }),
       ],
     };
+    const updatesWatcher = await connectProgress(a.TEACHER, 'updates');
+    assert.equal((await updatesWatcher.watch()).ok, true);
     const tracked = await call('post', '', a.TEACHER, trackedInput, 201);
+    const resourcePacket = await updatesWatcher.receive(p => p.startsWith('42/updates,') && p.includes('resources:changed'));
+    assert.deepEqual(JSON.parse(resourcePacket.slice('42/updates,'.length)), ['resources:changed', {resource:'portal'}]);
+    checks++;
     const watcher = await connectProgress(a.TEACHER);
     assert.equal((await watcher.watch(tracked.id)).ok, true);
     const rejectedWatcher = await connectProgress(second);

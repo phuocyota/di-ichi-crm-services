@@ -9,6 +9,7 @@ import {
 import { Request, Response } from 'express';
 import { sanitizeData } from '../utils/sanitize-data.util';
 import { QueryFailedError } from 'typeorm';
+import { BaseWsExceptionFilter } from '@nestjs/websockets';
 
 /**
  * Interface cho response lỗi chuẩn
@@ -30,6 +31,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
   private readonly logger = new Logger(AllExceptionsFilter.name);
 
   catch(exception: unknown, host: ArgumentsHost): void {
+    if (host.getType() === 'ws') { new BaseWsExceptionFilter().catch(exception, host); return; }
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<Response>();
     const request = ctx.getRequest<Request>();

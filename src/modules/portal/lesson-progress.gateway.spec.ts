@@ -60,7 +60,7 @@ describe('Lesson progress authenticated rooms', () => {
     const gateway = new LessonProgressGateway(db, auth, events);
     const emit = jest.fn();
     const to = jest.fn(() => ({ emit }));
-    gateway.server = { to, emit } as never;
+    gateway.server = { to, emit, local: { to, emit } } as never;
     const client = {
       id: 'socket-1',
       connected: true,

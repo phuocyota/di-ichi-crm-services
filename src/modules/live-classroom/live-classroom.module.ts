@@ -1,3 +1,4 @@
+import { RealtimeModule } from 'src/realtime/realtime.module';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ClassStaffEntity } from '../class-staff/class-staff.entity';
@@ -12,6 +13,7 @@ import { LiveClassroomService } from './live-classroom.service';
 
 @Module({
   imports: [
+    RealtimeModule,
     LiveKitModule,
     TypeOrmModule.forFeature([
       ScheduleEntity,

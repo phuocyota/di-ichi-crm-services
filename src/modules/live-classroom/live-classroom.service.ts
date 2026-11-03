@@ -8,6 +8,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { TrackSource } from 'livekit-server-sdk';
 import { isUUID } from 'class-validator';
 import { In, Repository } from 'typeorm';
+import { UserStatus } from '../user-account/user-account.enum';
 import { UserType } from 'src/common/enum/user-type.enum';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { ClassStaffEntity } from '../class-staff/class-staff.entity';
@@ -420,7 +421,9 @@ export class LiveClassroomService {
       where: { id: user.userId },
       relations: { staff: true, student: true },
     });
-    if (!account) throw new ForbiddenException('Tài khoản không tồn tại');
+    if (!account || account.status !== UserStatus.ACTIVE || account.lockedAt) throw new ForbiddenException('Tài khoản không hoạt động');
+    const person = user.userType === UserType.STUDENT ? account.student : account.staff;
+    if (!person || person.deletedAt || person.status.toLowerCase() !== 'active' || (user.branchId && person.branchId !== user.branchId)) throw new ForbiddenException('Quyền lớp học đã thay đổi');
     if ((user.tokenVersion ?? 0) !== Number(account.tokenVersion ?? 0))
       throw new ForbiddenException('Phiên đăng nhập đã hết hiệu lực');
 

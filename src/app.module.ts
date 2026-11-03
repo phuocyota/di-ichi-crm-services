@@ -1,7 +1,9 @@
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
-import { BranchTransactionService } from './common/branch-scope/branch-transaction.service';
+import { BranchScopeModule } from './common/branch-scope/branch-scope.module';
+import { RealtimeModule } from './realtime/realtime.module';
+import { ResourceChangesInterceptor } from './realtime/resource-changes.interceptor';
 import { BranchScopeInterceptor } from './common/branch-scope/branch-scope.interceptor';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AppController } from './app.controller';
@@ -28,6 +30,8 @@ import { LessonLibraryModule } from './modules/lesson-library/lesson-library.mod
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
     TypeOrmModule.forRoot(dataSourceOptions),
+    BranchScopeModule,
+    RealtimeModule,
     CrmModule,
     AuthModule,
     DashboardModule,
@@ -44,8 +48,8 @@ import { LessonLibraryModule } from './modules/lesson-library/lesson-library.mod
   controllers: [AppController],
   providers: [
     AppService,
-    BranchTransactionService,
     { provide: APP_INTERCEPTOR, useClass: BranchScopeInterceptor },
+    { provide: APP_INTERCEPTOR, useClass: ResourceChangesInterceptor },
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_GUARD, useClass: PermissionGuard },
     { provide: APP_FILTER, useClass: AllExceptionsFilter },

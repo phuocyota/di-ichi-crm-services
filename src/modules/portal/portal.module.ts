@@ -9,10 +9,10 @@ import { LessonPlanService } from './lesson-plan.service';
 import { ElearningController } from './elearning.controller';
 import { ElearningService } from './elearning.service';
 import { LessonProgressService } from './lesson-progress.service';
-import { AuthGuard } from 'src/common/guard/auth.guard';
-import { LessonProgressEvents } from './lesson-progress.events';
+import { RealtimeModule } from 'src/realtime/realtime.module';
 import { LessonProgressGateway } from './lesson-progress.gateway';
 @Module({
+  imports: [RealtimeModule],
   controllers: [
     ClassLessonPlanController,
     PortalController,
@@ -24,8 +24,6 @@ import { LessonProgressGateway } from './lesson-progress.gateway';
     LessonPlanService,
     ElearningService,
     LessonProgressService,
-    AuthGuard,
-    LessonProgressEvents,
     LessonProgressGateway,
   ],
 })

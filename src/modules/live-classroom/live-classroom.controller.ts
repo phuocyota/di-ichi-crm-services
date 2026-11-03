@@ -52,7 +52,7 @@ export class LiveClassroomController {
   ) {
     const result = await this.service.join(scheduleId, user);
     if (result.isHost) {
-      this.gateway.emitClassroomStarted({
+      await this.gateway.emitClassroomStarted({
         scheduleId,
         startedAt: new Date().toISOString(),
       });
@@ -76,12 +76,14 @@ export class LiveClassroomController {
     summary: 'Ngắt kết nối LiveKit hiện tại của học sinh trong lớp',
   })
   @ApiOkResponse({ type: KickParticipantResponseDto })
-  kickParticipant(
+  async kickParticipant(
     @Param('scheduleId', ParseUUIDPipe) scheduleId: string,
     @Param('identity') identity: string,
     @User() user: JwtPayload,
   ) {
-    return this.service.kickParticipant(scheduleId, identity, user);
+    const result = await this.service.kickParticipant(scheduleId, identity, user);
+    await this.gateway.emitParticipantKicked({ scheduleId, identity });
+    return result;
   }
 
   @Post('schedule/:scheduleId/teacher-confirmation')
@@ -128,7 +130,7 @@ export class LiveClassroomController {
       dto,
       user,
     );
-    this.gateway.emitPermissionChanged(result);
+    await this.gateway.emitPermissionChanged(result);
     return result;
   }
 }

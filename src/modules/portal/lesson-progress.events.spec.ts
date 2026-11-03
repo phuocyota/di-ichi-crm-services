@@ -14,9 +14,7 @@ describe('Lesson progress PostgreSQL listener', () => {
     end: jest.Mock;
   })[];
   const flush = async () => {
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
+    for (let i = 0; i < 8; i++) await Promise.resolve();
   };
   beforeEach(() => {
     jest.useFakeTimers();
