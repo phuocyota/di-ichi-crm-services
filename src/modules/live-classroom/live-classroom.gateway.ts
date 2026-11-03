@@ -37,19 +37,32 @@ interface ScheduleEvent<T = unknown> {
   cors: { origin: true, credentials: true },
 })
 export class LiveClassroomGateway
-  implements OnGatewayConnection, OnGatewayDisconnect, OnModuleInit, OnModuleDestroy
+  implements
+    OnGatewayConnection,
+    OnGatewayDisconnect,
+    OnModuleInit,
+    OnModuleDestroy
 {
   @WebSocketServer()
   server!: Server;
 
   private readonly subscriptions = new Subscription();
   private readonly expiry = new Map<string, ReturnType<typeof setTimeout>>();
-  constructor(private readonly service: LiveClassroomService, private readonly auth: AuthGuard, private readonly transactions: BranchTransactionService, private readonly events: RealtimeEvents) {}
+  constructor(
+    private readonly service: LiveClassroomService,
+    private readonly auth: AuthGuard,
+    private readonly transactions: BranchTransactionService,
+    private readonly events: RealtimeEvents,
+  ) {}
 
   onModuleInit() {
-    this.subscriptions.add(this.events.classroom.subscribe(({event, ...data}) => {
-      this.server?.local.to(this.service.socketRoom(data.scheduleId)).emit(event, data);
-    }));
+    this.subscriptions.add(
+      this.events.classroom.subscribe(({ event, ...data }) => {
+        this.server?.local
+          .to(this.service.socketRoom(data.scheduleId))
+          .emit(event, data);
+      }),
+    );
   }
   onModuleDestroy() {
     this.subscriptions.unsubscribe();
@@ -61,18 +74,31 @@ export class LiveClassroomGateway
       const token: unknown = client.handshake.auth?.token;
       if (typeof token !== 'string') throw new Error();
       const user = await this.auth.authenticateToken(token);
-      if (!['TEACHER','STUDENT'].includes(user.userType) || !user.branchId || !user.exp || user.exp * 1000 <= Date.now()) throw new Error();
+      if (
+        !['TEACHER', 'STUDENT'].includes(user.userType) ||
+        !user.branchId ||
+        !user.exp ||
+        user.exp * 1000 <= Date.now()
+      )
+        throw new Error();
       if (!client.connected) return;
       const data = this.socketData(client);
       data.user = user;
       data.schedules = [];
-      const timer = setTimeout(() => client.disconnect(true), Math.min(user.exp * 1000 - Date.now(), 2147483647));
-      timer.unref?.(); this.expiry.set(client.id, timer);
-    } catch { client.disconnect(true); }
+      const timer = setTimeout(
+        () => client.disconnect(true),
+        Math.min(user.exp * 1000 - Date.now(), 2147483647),
+      );
+      timer.unref?.();
+      this.expiry.set(client.id, timer);
+    } catch {
+      client.disconnect(true);
+    }
   }
 
   handleDisconnect(client: AuthenticatedSocket) {
-    clearTimeout(this.expiry.get(client.id)); this.expiry.delete(client.id);
+    clearTimeout(this.expiry.get(client.id));
+    this.expiry.delete(client.id);
     const data = this.socketData(client);
     for (const scheduleId of data.schedules ?? []) {
       client
@@ -108,7 +134,9 @@ export class LiveClassroomGateway
     client
       .to(this.service.socketRoom(scheduleId))
       .emit('classroom:participant-joined', participant);
-    const permissions = await this.transactions.run(user.branchId!, () => this.service.getPermissions(scheduleId, actor));
+    const permissions = await this.transactions.run(user.branchId!, () =>
+      this.service.getPermissions(scheduleId, actor),
+    );
     return { ...participant, permissions };
   }
 
@@ -122,7 +150,9 @@ export class LiveClassroomGateway
       ? [...new Set(payload.scheduleIds)].slice(0, 100)
       : [];
     const data = this.socketData(client);
-    for (const old of data.watched || []) if (!data.schedules?.includes(old)) await client.leave(this.service.socketRoom(old));
+    for (const old of data.watched || [])
+      if (!data.schedules?.includes(old))
+        await client.leave(this.service.socketRoom(old));
     data.watched = [];
     const authorized: string[] = [];
     for (const value of scheduleIds) {
@@ -224,14 +254,27 @@ export class LiveClassroomGateway
     return event;
   }
 
-  async emitPermissionChanged(result: { scheduleId: string; identity: string; permissions: Record<string, boolean> }) {
-    await this.events.publishClassroom({ event: 'classroom:permission-changed', ...result });
+  async emitPermissionChanged(result: {
+    scheduleId: string;
+    identity: string;
+    permissions: Record<string, boolean>;
+  }) {
+    await this.events.publishClassroom({
+      event: 'classroom:permission-changed',
+      ...result,
+    });
   }
   async emitClassroomStarted(event: { scheduleId: string; startedAt: string }) {
-    await this.events.publishClassroom({ event: 'classroom:started', ...event });
+    await this.events.publishClassroom({
+      event: 'classroom:started',
+      ...event,
+    });
   }
   async emitParticipantKicked(event: { scheduleId: string; identity: string }) {
-    await this.events.publishClassroom({ event: 'classroom:participant-kicked', ...event });
+    await this.events.publishClassroom({
+      event: 'classroom:participant-kicked',
+      ...event,
+    });
   }
 
   private async relayBoardEvent(
@@ -243,12 +286,18 @@ export class LiveClassroomGateway
     const user = await this.requireUser(client);
     const scheduleId = this.requireScheduleId(payload?.scheduleId);
     const { actor } = await this.safeAuthorize(scheduleId, user);
-    const permissions = await this.transactions.run(user.branchId!, () => this.service.getPermissions(scheduleId, actor));
+    const permissions = await this.transactions.run(user.branchId!, () =>
+      this.service.getPermissions(scheduleId, actor),
+    );
     const allowed = requiresControl
       ? permissions.canControlBoard
       : permissions.canWriteBoard;
     if (!allowed) throw new WsException('Bạn không có quyền thao tác bảng');
-    if (payload.data !== undefined && JSON.stringify(payload.data).length > 750000) throw new WsException('Dữ liệu bảng vượt giới hạn');
+    if (
+      payload.data !== undefined &&
+      JSON.stringify(payload.data).length > 750000
+    )
+      throw new WsException('Dữ liệu bảng vượt giới hạn');
     const event = {
       scheduleId,
       userId: actor.userId,
@@ -262,8 +311,10 @@ export class LiveClassroomGateway
     const token: unknown = client.handshake.auth?.token;
     if (typeof token !== 'string') throw new WsException('Chưa xác thực');
     const user = await this.auth.authenticateToken(token);
-    if (!['TEACHER','STUDENT'].includes(user.userType) || !user.branchId) throw new WsException('Không có quyền truy cập');
-    if (!user || (user.exp && user.exp * 1000 <= Date.now())) throw new WsException('Chưa xác thực hoặc phiên đã hết hạn');
+    if (!['TEACHER', 'STUDENT'].includes(user.userType) || !user.branchId)
+      throw new WsException('Không có quyền truy cập');
+    if (!user || !user.exp || user.exp * 1000 <= Date.now())
+      throw new WsException('Chưa xác thực hoặc phiên đã hết hạn');
     return user;
   }
 
@@ -281,7 +332,9 @@ export class LiveClassroomGateway
 
   private async safeAuthorize(scheduleId: string, user: JwtPayload) {
     try {
-      return await this.transactions.run(user.branchId!, () => this.service.authorizeRealtime(scheduleId, user));
+      return await this.transactions.run(user.branchId!, () =>
+        this.service.authorizeRealtime(scheduleId, user),
+      );
     } catch (error) {
       throw new WsException(
         error instanceof Error ? error.message : 'Không có quyền truy cập',
@@ -291,7 +344,9 @@ export class LiveClassroomGateway
 
   private async safeAuthorizeAccess(scheduleId: string, user: JwtPayload) {
     try {
-      return await this.transactions.run(user.branchId!, () => this.service.authorizeSchedule(scheduleId, user));
+      return await this.transactions.run(user.branchId!, () =>
+        this.service.authorizeSchedule(scheduleId, user),
+      );
     } catch (error) {
       throw new WsException(
         error instanceof Error ? error.message : 'Không có quyền truy cập',

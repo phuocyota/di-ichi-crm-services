@@ -11,9 +11,20 @@ import { isUUID } from 'class-validator';
 
 export const LESSON_PROGRESS_CHANNEL = 'diichi_lesson_progress';
 export const CLASSROOM_CHANGES_CHANNEL = 'diichi_classroom_changes';
-export interface ClassroomChange { event: 'classroom:started' | 'classroom:permission-changed' | 'classroom:participant-kicked'; scheduleId: string; [key: string]: unknown; }
+export interface ClassroomChange {
+  event:
+    | 'classroom:started'
+    | 'classroom:permission-changed'
+    | 'classroom:participant-kicked';
+  scheduleId: string;
+  [key: string]: unknown;
+}
 export const RESOURCE_CHANGES_CHANNEL = 'diichi_resource_changes';
-export interface ResourceChange { resource: string; branchId: string; userId?: string; }
+export interface ResourceChange {
+  resource: string;
+  branchId: string;
+  userId?: string;
+}
 export interface LessonProgressChange {
   planId: string;
   ownerId: string;
@@ -34,7 +45,10 @@ export class RealtimeEvents implements OnModuleInit, OnModuleDestroy {
   constructor(private readonly db: DataSource) {}
 
   async publishClassroom(change: ClassroomChange) {
-    await this.db.query('SELECT pg_notify($1, $2)', [CLASSROOM_CHANGES_CHANNEL, JSON.stringify(change)]);
+    await this.db.query('SELECT pg_notify($1, $2)', [
+      CLASSROOM_CHANGES_CHANNEL,
+      JSON.stringify(change),
+    ]);
   }
   onModuleInit() {
     void this.connect();
@@ -81,13 +95,29 @@ export class RealtimeEvents implements OnModuleInit, OnModuleDestroy {
       (event: { channel: string; payload?: string }) => {
         if (!event.payload || this.stopped || this.client !== client) return;
         if (event.channel === CLASSROOM_CHANGES_CHANNEL) {
-          try { const change = JSON.parse(event.payload) as ClassroomChange; if (isUUID(change.scheduleId) && ['classroom:started', 'classroom:permission-changed', 'classroom:participant-kicked'].includes(change.event)) this.classroom.next(change); } catch {}
+          try {
+            const change = JSON.parse(event.payload) as ClassroomChange;
+            if (
+              isUUID(change.scheduleId) &&
+              [
+                'classroom:started',
+                'classroom:permission-changed',
+                'classroom:participant-kicked',
+              ].includes(change.event)
+            )
+              this.classroom.next(change);
+          } catch {}
           return;
         }
         if (event.channel === RESOURCE_CHANGES_CHANNEL) {
           try {
             const change = JSON.parse(event.payload) as ResourceChange;
-            if (isUUID(change.branchId) && /^[a-z][a-z-]{0,63}$/.test(change.resource) && (!change.userId || isUUID(change.userId))) this.resources.next(change);
+            if (
+              isUUID(change.branchId) &&
+              /^[a-z][a-z-]{0,63}$/.test(change.resource) &&
+              (!change.userId || isUUID(change.userId))
+            )
+              this.resources.next(change);
           } catch {}
           return;
         }

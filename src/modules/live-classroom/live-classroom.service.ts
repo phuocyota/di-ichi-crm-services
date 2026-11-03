@@ -421,9 +421,17 @@ export class LiveClassroomService {
       where: { id: user.userId },
       relations: { staff: true, student: true },
     });
-    if (!account || account.status !== UserStatus.ACTIVE || account.lockedAt) throw new ForbiddenException('Tài khoản không hoạt động');
-    const person = user.userType === UserType.STUDENT ? account.student : account.staff;
-    if (!person || person.deletedAt || person.status.toLowerCase() !== 'active' || (user.branchId && person.branchId !== user.branchId)) throw new ForbiddenException('Quyền lớp học đã thay đổi');
+    if (!account || account.status !== UserStatus.ACTIVE || account.lockedAt)
+      throw new ForbiddenException('Tài khoản không hoạt động');
+    const person =
+      user.userType === UserType.STUDENT ? account.student : account.staff;
+    if (
+      !person ||
+      person.deletedAt ||
+      person.status.toLowerCase() !== 'active' ||
+      (user.branchId && person.branchId !== user.branchId)
+    )
+      throw new ForbiddenException('Quyền lớp học đã thay đổi');
     if ((user.tokenVersion ?? 0) !== Number(account.tokenVersion ?? 0))
       throw new ForbiddenException('Phiên đăng nhập đã hết hiệu lực');
 

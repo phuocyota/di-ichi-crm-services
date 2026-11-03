@@ -54,10 +54,11 @@ seed khi ứng dụng khởi động.
 
 ### Deploy API và Socket.IO
 
-Socket.IO là một phần của BE NestJS. `AppModule` import `PortalModule`, module
-này đăng ký `LessonProgressGateway` và PostgreSQL listener. Khi chạy
+Socket.IO là một phần của BE NestJS. `RealtimeModule` đăng ký kênh cập nhật chung,
+`PortalModule` đăng ký tiến độ giáo án và `LiveClassroomModule` đăng ký lớp online.
+Khi chạy
 `dist/main.js`, HTTP API và Socket.IO cùng khởi động trên một server, dùng chung
-`PORT` (PM2 hiện cấu hình `3004`). Namespace tiến độ là `/lesson-progress`,
+`PORT` (PM2 hiện cấu hình `3004`). Các namespace là `/updates`, `/lesson-progress`, `/classroom`,
 transport endpoint là `/socket.io/` trên cùng domain BE.
 
 Deploy trên server bằng lệnh hiện có:
@@ -72,12 +73,29 @@ cùng build, cùng các PM2 workers; không có process socket hay lệnh deploy
 riêng. NestJS shutdown hooks đóng socket và listener khi PM2 reload. FE cần được
 build/deploy khi có thay đổi code FE; socket server thuộc bản deploy BE.
 
-Các workers chuyển thông báo tiến độ qua PostgreSQL `LISTEN/NOTIFY`, chỉ phát
-sau khi transaction commit. Mỗi worker mở thêm một PostgreSQL connection dành
-riêng cho `LISTEN`, dùng cấu hình DB của BE; không cần Redis. Nếu dùng connection
+Các workers chuyển thông báo dữ liệu/tiến độ qua PostgreSQL `LISTEN/NOTIFY`, chỉ
+phát sau khi transaction commit. Lớp online, giơ tay và bảng tương tác dùng
+`@socket.io/postgres-adapter` để chuyển event giữa các workers; snapshot lớn hơn
+giới hạn NOTIFY được chuyển qua bảng `socket_io_attachments`. Migration
+`1793750400000-AddSocketClusterAttachments` tạo bảng này trong cùng lệnh deploy.
+Mỗi worker mở một connection dành riêng cho listener dữ liệu và một pool tối đa
+3 connections cho Socket.IO adapter, dùng cấu hình DB của BE; không cần Redis. Nếu dùng connection
 pooler ở server, connection listener cần chế độ session hoặc kết nối trực tiếp
 PostgreSQL. FE sử dụng WebSocket transport để hoạt động với PM2 cluster mà không
-cần sticky session cho HTTP polling.
+cần sticky session cho HTTP polling. Connection listener và adapter cần dùng
+cùng PostgreSQL database trên tất cả workers.
+
+Kênh `/updates` chỉ gửi tên resource thay đổi, sau đó FE tải lại API theo quyền
+hiện tại. Danh tính và branch của room lấy từ JWT đã kiểm tra account/tokenVersion;
+client không được tự chọn branch. Thay đổi trạng thái đọc thông báo chỉ gửi cho
+user đó. Kênh riêng cho đáp án tránh tải lại snapshot cả lớp theo từng câu.
+
+Các màn CRM workspace, khóa/lớp, học viên, thư viện, cài đặt và thông báo; portal
+Teacher/Student; danh sách giáo án/e-learning và lịch online đều có listener.
+Sau reconnect, FE đăng ký room lại và tải dữ liệu mới. Trong lúc chỉnh form,
+một số màn trì hoãn cập nhật đến khi đóng form. Timer đếm giờ bài thi và nhắc
+lịch là chức năng theo thời gian, được giữ nguyên. Socket không thay thế API
+lưu dữ liệu hoặc cơ chế media LiveKit.
 
 Reverse proxy của domain BE cần chuyển tiếp WebSocket Upgrade tại `/socket.io/`
 về cùng upstream API. Ví dụ location trong server block Nginx hiện có:

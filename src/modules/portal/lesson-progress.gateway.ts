@@ -46,8 +46,8 @@ export class LessonProgressGateway
   onModuleInit() {
     this.subscriptions.add(
       this.events.changes.subscribe(({ planId, ownerId }) => {
-        this.server
-          ?.local.to(this.room(ownerId, planId))
+        this.server?.local
+          .to(this.room(ownerId, planId))
           .emit('lesson-progress:changed', { planId });
       }),
     );
@@ -108,13 +108,11 @@ export class LessonProgressGateway
         const account = await manager
           .getRepository(UserAccountEntity)
           .findOneBy({ id: user.userId });
-        const plan = await manager
-          .getRepository(PortalRecordEntity)
-          .findOneBy({
-            id: planId,
-            kind: 'teacher-plan',
-            ownerId: user.userId,
-          });
+        const plan = await manager.getRepository(PortalRecordEntity).findOneBy({
+          id: planId,
+          kind: 'teacher-plan',
+          ownerId: user.userId,
+        });
         if (
           !plan?.classId ||
           plan.scopeBranchId !== user.branchId ||

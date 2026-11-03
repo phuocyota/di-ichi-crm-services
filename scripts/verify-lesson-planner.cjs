@@ -12,8 +12,16 @@ const request = require('supertest');
 const assert = require('node:assert/strict');
 const jwt = require('jsonwebtoken');
 const { Subject } = require('rxjs');
-const { ResourceChangesInterceptor } = require('../src/realtime/resource-changes.interceptor');
-const { RESOURCE_CHANGES_CHANNEL, CLASSROOM_CHANGES_CHANNEL } = require('../src/realtime/realtime-events.service');
+const {
+  AddSocketClusterAttachments1793750400000,
+} = require('../src/database/migrations/1793750400000-AddSocketClusterAttachments');
+const {
+  ResourceChangesInterceptor,
+} = require('../src/realtime/resource-changes.interceptor');
+const {
+  RESOURCE_CHANGES_CHANNEL,
+  CLASSROOM_CHANGES_CHANNEL,
+} = require('../src/realtime/realtime-events.service');
 const {
   LessonProgressEvents,
   LESSON_PROGRESS_CHANNEL,
@@ -76,6 +84,9 @@ const {
       extra: { max: 1 },
     });
     await db.initialize();
+    await new AddSocketClusterAttachments1793750400000().up({
+      query: (sql, params) => db.query(sql, params),
+    });
     // Reproduce an existing database, then exercise the actual upgrade.
     await db.query(
       'ALTER TABLE portal_record ALTER COLUMN class_id SET NOT NULL',
@@ -268,14 +279,26 @@ const {
     // PGlite shares one backend across socket clients. Its wire bridge delivers
     // NotificationResponse to the active writer instead of a separate LISTEN
     // session. Forward those real DB packets only in this test harness.
-    const changes = new Subject(), resources = new Subject(), classroom = new Subject();
-    const stops = await Promise.all([LESSON_PROGRESS_CHANNEL, RESOURCE_CHANGES_CHANNEL, CLASSROOM_CHANGES_CHANNEL].map(channel => embedded.listen(channel, () => {})));
-    const unlisten = async () => { for (const stop of stops) await stop(); };
+    const changes = new Subject(),
+      resources = new Subject(),
+      classroom = new Subject();
+    const stops = await Promise.all(
+      [
+        LESSON_PROGRESS_CHANNEL,
+        RESOURCE_CHANGES_CHANNEL,
+        CLASSROOM_CHANGES_CHANNEL,
+      ].map((channel) => embedded.listen(channel, () => {})),
+    );
+    const unlisten = async () => {
+      for (const stop of stops) await stop();
+    };
     const forwardNotifications = (client) =>
       client.on('notification', (message) => {
-        if (message.channel === RESOURCE_CHANGES_CHANNEL) resources.next(JSON.parse(message.payload));
-      if (message.channel === CLASSROOM_CHANGES_CHANNEL) classroom.next(JSON.parse(message.payload));
-      if (message.channel === LESSON_PROGRESS_CHANNEL)
+        if (message.channel === RESOURCE_CHANGES_CHANNEL)
+          resources.next(JSON.parse(message.payload));
+        if (message.channel === CLASSROOM_CHANGES_CHANNEL)
+          classroom.next(JSON.parse(message.payload));
+        if (message.channel === LESSON_PROGRESS_CHANNEL)
           changes.next(JSON.parse(message.payload));
       });
     for (const client of db.driver.master._clients)
@@ -369,7 +392,12 @@ const {
         watch: async (planId) => {
           client.send(
             `42/${namespace},1` +
-              JSON.stringify([namespace === 'updates' ? 'updates:watch' : 'lesson-progress:watch', { planId }]),
+              JSON.stringify([
+                namespace === 'updates'
+                  ? 'updates:watch'
+                  : 'lesson-progress:watch',
+                { planId },
+              ]),
           );
           const packet = await receive((p) =>
             p.startsWith(`43/${namespace},1`),
@@ -1143,8 +1171,13 @@ const {
     const updatesWatcher = await connectProgress(a.TEACHER, 'updates');
     assert.equal((await updatesWatcher.watch()).ok, true);
     const tracked = await call('post', '', a.TEACHER, trackedInput, 201);
-    const resourcePacket = await updatesWatcher.receive(p => p.startsWith('42/updates,') && p.includes('resources:changed'));
-    assert.deepEqual(JSON.parse(resourcePacket.slice('42/updates,'.length)), ['resources:changed', {resource:'portal'}]);
+    const resourcePacket = await updatesWatcher.receive(
+      (p) => p.startsWith('42/updates,') && p.includes('resources:changed'),
+    );
+    assert.deepEqual(JSON.parse(resourcePacket.slice('42/updates,'.length)), [
+      'resources:changed',
+      { resource: 'portal' },
+    ]);
     checks++;
     const watcher = await connectProgress(a.TEACHER);
     assert.equal((await watcher.watch(tracked.id)).ok, true);

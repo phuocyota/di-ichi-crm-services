@@ -81,7 +81,11 @@ export class LiveClassroomController {
     @Param('identity') identity: string,
     @User() user: JwtPayload,
   ) {
-    const result = await this.service.kickParticipant(scheduleId, identity, user);
+    const result = await this.service.kickParticipant(
+      scheduleId,
+      identity,
+      user,
+    );
     await this.gateway.emitParticipantKicked({ scheduleId, identity });
     return result;
   }
