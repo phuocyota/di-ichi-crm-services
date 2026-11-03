@@ -7,6 +7,8 @@ import { SuccessResponseInterceptor } from './common/interceptors/success-respon
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { rawBody: true });
+  // PM2 reload closes Socket.IO and the PostgreSQL LISTEN connection with the API.
+  app.enableShutdownHooks();
   const studentLmsOrigins = [
     'https://di-ichi-student-lms.vercel.app',
     'https://fe.student.di-ichi.edu.vn',

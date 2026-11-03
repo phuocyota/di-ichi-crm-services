@@ -11,6 +11,11 @@ const { Reflector } = require('@nestjs/core');
 const request = require('supertest');
 const assert = require('node:assert/strict');
 const jwt = require('jsonwebtoken');
+const { Subject } = require('rxjs');
+const {
+  LessonProgressEvents,
+  LESSON_PROGRESS_CHANNEL,
+} = require('../src/modules/portal/lesson-progress.events');
 const { mkdtemp, rm } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
@@ -45,6 +50,7 @@ const {
   const oldSecret = process.env.JWT_SECRET,
     oldDir = process.env.LIBRARY_UPLOAD_DIR;
   const oldPortalDir = process.env.PORTAL_UPLOAD_DIR;
+  const progressSockets = [];
   let db,
     app,
     dir,
@@ -257,9 +263,30 @@ const {
       providers: [{ provide: DataSource, useValue: db }],
       exports: [DataSource],
     })(TestDatabaseModule);
+    // PGlite shares one backend across socket clients. Its wire bridge delivers
+    // NotificationResponse to the active writer instead of a separate LISTEN
+    // session. Forward those real DB packets only in this test harness.
+    const changes = new Subject();
+    const unlisten = await embedded.listen(LESSON_PROGRESS_CHANNEL, () => {});
+    const forwardNotifications = (client) =>
+      client.on('notification', (message) => {
+        if (message.channel === LESSON_PROGRESS_CHANNEL)
+          changes.next(JSON.parse(message.payload));
+      });
+    for (const client of db.driver.master._clients)
+      forwardNotifications(client);
+    db.driver.master.on('connect', forwardNotifications);
     const module = await Test.createTestingModule({
       imports: [TestDatabaseModule, PortalModule],
-    }).compile();
+    })
+      .overrideProvider(LessonProgressEvents)
+      .useValue({
+        changes,
+        availability: new Subject(),
+        ready: true,
+        onModuleDestroy: unlisten,
+      })
+      .compile();
     // Imported feature modules resolve DataSource from the global DB module in production.
     app = module.createNestApplication();
     const transactions = new BranchTransactionService(db);
@@ -277,7 +304,76 @@ const {
       new SuccessResponseInterceptor(),
     );
     await app.init();
+    await app.listen(0, '127.0.0.1');
     const http = app.getHttpServer();
+    const connectProgress = async (token) => {
+      // HTTP fixtures deliberately omit expiry; realtime requires an expiring session.
+      token = jwt.sign(
+        {
+          ...jwt.verify(token, process.env.JWT_SECRET),
+          exp: Math.floor(Date.now() / 1000) + 300,
+        },
+        process.env.JWT_SECRET,
+      );
+      const client = new WebSocket(
+        `ws://127.0.0.1:${http.address().port}/socket.io/?EIO=4&transport=websocket`,
+      );
+      progressSockets.push(client);
+      const packets = [];
+      const waiters = new Set();
+      const receive = (match) => {
+        const index = packets.findIndex(match);
+        if (index >= 0) return Promise.resolve(packets.splice(index, 1)[0]);
+        return new Promise((resolve, reject) => {
+          const waiter = {
+            match,
+            resolve: (packet) => {
+              clearTimeout(timer);
+              waiters.delete(waiter);
+              resolve(packet);
+            },
+          };
+          const timer = setTimeout(() => {
+            waiters.delete(waiter);
+            reject(
+              new Error(
+                `Realtime packet timeout: ${match.toString()}; packets=${JSON.stringify(packets)}`,
+              ),
+            );
+          }, 3000);
+          waiters.add(waiter);
+        });
+      };
+      client.addEventListener('message', ({ data }) => {
+        const packet = String(data);
+        if (packet === '2') {
+          client.send('3');
+          return;
+        }
+        const waiter = [...waiters].find((w) => w.match(packet));
+        if (waiter) waiter.resolve(packet);
+        else packets.push(packet);
+      });
+      await receive((p) => p.startsWith('0'));
+      client.send('40/lesson-progress,' + JSON.stringify({ token }));
+      await receive((p) => p.startsWith('40/lesson-progress,'));
+      return {
+        receive,
+        watch: async (planId) => {
+          client.send(
+            '42/lesson-progress,1' +
+              JSON.stringify(['lesson-progress:watch', { planId }]),
+          );
+          const packet = await receive((p) =>
+            p.startsWith('43/lesson-progress,1'),
+          );
+          const result = JSON.parse(
+            packet.slice('43/lesson-progress,1'.length),
+          )[0];
+          return result.data ?? result;
+        },
+      };
+    };
     const call = async (method, path, token, body, status = 200) => {
       let r = request(http)[method]('/portal/lesson-plans' + path);
       if (token) r = r.auth(token, { type: 'bearer' });
@@ -1025,6 +1121,130 @@ const {
     };
     await shared('', null, 401);
     await shared('', a.TEACHER, 403);
+    const trackedInput = {
+      ...input,
+      blocks: [
+        ...input.blocks,
+        block('group-sort', {
+          pairs: [
+            { left: 'Cat', right: 'Animal' },
+            { left: 'Rose', right: 'Plant' },
+          ],
+        }),
+      ],
+    };
+    const tracked = await call('post', '', a.TEACHER, trackedInput, 201);
+    const watcher = await connectProgress(a.TEACHER);
+    assert.equal((await watcher.watch(tracked.id)).ok, true);
+    const rejectedWatcher = await connectProgress(second);
+    assert.equal((await rejectedWatcher.watch(tracked.id)).ok, false);
+    checks += 2;
+    const reportPath = '/' + tracked.id + '/progress';
+    let report = await call('get', reportPath, a.TEACHER);
+    assert.equal(report.items.length, 1);
+    assert.equal(report.items[0].answered, 0);
+    assert.equal(report.items[0].total, 6);
+    const answer = async (
+      token,
+      blockId,
+      values,
+      revision = 1,
+      status = 201,
+    ) => {
+      const result = await request(http)
+        .post('/portal/class-lesson-plans/' + tracked.id + '/answers')
+        .auth(token, { type: 'bearer' })
+        .send({ revision, blockId, values });
+      assert.equal(result.status, status, JSON.stringify(result.body));
+      checks++;
+      return result.body.data;
+    };
+    const quizId = tracked.blocks[1].id;
+    await answer(a.TEACHER, quizId, [1], 1, 403);
+    await answer(a.OUTSIDER, quizId, [1], 1, 404);
+    await answer(b.STUDENT, quizId, [1], 1, 404);
+    await call('get', reportPath, a.STUDENT, null, 403);
+    await call('get', reportPath, b.TEACHER, null, 404);
+    await call('get', reportPath, second, null, 404);
+    await answer(a.STUDENT, quizId, [99], 1, 400);
+    await answer(a.STUDENT, tracked.blocks[0].id, [0], 1, 400);
+    await answer(a.STUDENT, tracked.blocks[2].id, [0, 0], 1, 400);
+    assert.equal((await answer(a.STUDENT, quizId, [0])).incorrect, 1);
+    const changedPacket = await watcher.receive(
+      (p) =>
+        p.startsWith('42/lesson-progress,') &&
+        p.includes('lesson-progress:changed'),
+    );
+    let rollbackNotifications = 0;
+    const rollbackObserver = changes.subscribe(() => rollbackNotifications++);
+    await assert.rejects(
+      transactions.run(branchA, async () => {
+        await db.query('SELECT pg_notify($1, $2)', [
+          LESSON_PROGRESS_CHANNEL,
+          JSON.stringify({ planId: tracked.id, ownerId: teacherA.id }),
+        ]);
+        throw new Error('intentional rollback');
+      }),
+      /intentional rollback/,
+    );
+    assert.equal(rollbackNotifications, 0);
+    rollbackObserver.unsubscribe();
+    assert.deepEqual(
+      JSON.parse(changedPacket.slice('42/lesson-progress,'.length)),
+      ['lesson-progress:changed', { planId: tracked.id }],
+    );
+    assert.equal(
+      (await call('get', reportPath, a.TEACHER)).items[0].answered,
+      1,
+    );
+    checks++;
+    await answer(a.STUDENT, quizId, [0]);
+    report = await call('get', reportPath, a.TEACHER);
+    assert.equal(report.items[0].answered, 1);
+    await answer(a.STUDENT, quizId, [1]);
+    await Promise.all([
+      answer(a.STUDENT, tracked.blocks[2].id, [0, 1]),
+      answer(a.STUDENT, tracked.blocks[3].id, [1, 0]),
+    ]);
+    await answer(a.STUDENT, tracked.blocks[4].id, [0, 1]);
+    report = await call('get', reportPath, a.TEACHER);
+    assert.deepEqual(
+      [
+        report.items[0].answered,
+        report.items[0].correct,
+        report.items[0].incorrect,
+      ],
+      [6, 5, 1],
+    );
+    assert.ok(report.items[0].lastSubmittedAt);
+    assert.equal(
+      (await shared('/' + tracked.id, a.STUDENT)).progress.answered,
+      6,
+    );
+    const snapshot = await request(http)
+      .get('/portal/snapshot')
+      .auth(a.STUDENT, { type: 'bearer' });
+    assert.equal(snapshot.status, 200);
+    assert.ok(
+      !snapshot.body.data.records.some((r) => r.kind === 'lesson-progress'),
+    );
+    await call('put', '/' + tracked.id, a.TEACHER, {
+      ...trackedInput,
+      revision: 1,
+    });
+    assert.equal(
+      (await call('get', reportPath, a.TEACHER)).items[0].answered,
+      0,
+    );
+    await answer(a.STUDENT, quizId, [1], 1, 409);
+    await answer(a.STUDENT, quizId, [1], 2);
+    await call('put', '/' + tracked.id, a.TEACHER, {
+      ...trackedInput,
+      status: 'draft',
+      revision: 2,
+    });
+    await answer(a.STUDENT, quizId, [1], 3, 404);
+    await call('delete', '/' + tracked.id, a.TEACHER);
     assert.ok(
       (await shared('', a.STUDENT)).items.some((r) => r.id === plan.id),
     );
@@ -1151,6 +1371,7 @@ const {
       }),
     );
   } finally {
+    for (const client of progressSockets) client.close();
     if (app) await app.close();
     if (db?.isInitialized) await db.destroy();
     await socket.stop();

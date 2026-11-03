@@ -8,6 +8,10 @@ import {
 import { LessonPlanService } from './lesson-plan.service';
 import { ElearningController } from './elearning.controller';
 import { ElearningService } from './elearning.service';
+import { LessonProgressService } from './lesson-progress.service';
+import { AuthGuard } from 'src/common/guard/auth.guard';
+import { LessonProgressEvents } from './lesson-progress.events';
+import { LessonProgressGateway } from './lesson-progress.gateway';
 @Module({
   controllers: [
     ClassLessonPlanController,
@@ -15,6 +19,14 @@ import { ElearningService } from './elearning.service';
     LessonPlanController,
     ElearningController,
   ],
-  providers: [PortalService, LessonPlanService, ElearningService],
+  providers: [
+    PortalService,
+    LessonPlanService,
+    ElearningService,
+    LessonProgressService,
+    AuthGuard,
+    LessonProgressEvents,
+    LessonProgressGateway,
+  ],
 })
 export class PortalModule {}

@@ -92,6 +92,16 @@ export class ElearningVisitDto {
   @IsInt() @Min(1) version!: number;
   @IsUUID() pageId!: string;
 }
+export class LessonAnswerDto {
+  @IsInt() @Min(1) revision!: number;
+  @IsUUID() blockId!: string;
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsInt({ each: true })
+  @Min(0, { each: true })
+  @Max(19, { each: true })
+  values!: number[];
+}
 export class LessonPlanDto {
   @IsOptional() @IsIn(['lesson', 'activity', 'elearning']) editorMode?: string;
   @IsOptional()

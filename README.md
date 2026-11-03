@@ -35,10 +35,9 @@ migration và các nghiệp vụ liên bảng. Mỗi resource có các endpoint 
 `/swagger` khi ứng dụng chạy.
 
 Sao chép `.env.example` thành `.env` và cấu hình PostgreSQL trước khi khởi
-động. TypeORM đang bật `synchronize: true` ở mọi môi trường theo yêu cầu của
-dự án. Luồng deploy dựa vào cơ chế này để đồng bộ thay đổi entity khi ứng dụng
-khởi động; không tự động chạy migration trước khi reload PM2. Cần sao lưu
-database trước khi triển khai thay đổi entity lên production.
+động. TypeORM dùng `synchronize: false`; lệnh deploy build ứng dụng, chạy
+database migrations rồi reload PM2. Cần sao lưu database trước khi triển khai
+thay đổi schema lên production.
 
 Frontend có thể cấu hình danh sách origin được phép gọi API bằng biến
 `CORS_ORIGIN` (phân tách bằng dấu phẩy). Khi không cấu hình, môi trường hiện tại
@@ -52,6 +51,53 @@ npm run generate:crud
 
 Role `super_admin` và các permission theo mẫu `resource.action` được tự động
 seed khi ứng dụng khởi động.
+
+### Deploy API và Socket.IO
+
+Socket.IO là một phần của BE NestJS. `AppModule` import `PortalModule`, module
+này đăng ký `LessonProgressGateway` và PostgreSQL listener. Khi chạy
+`dist/main.js`, HTTP API và Socket.IO cùng khởi động trên một server, dùng chung
+`PORT` (PM2 hiện cấu hình `3004`). Namespace tiến độ là `/lesson-progress`,
+transport endpoint là `/socket.io/` trên cùng domain BE.
+
+Deploy trên server bằng lệnh hiện có:
+
+```bash
+npm run deploy
+```
+
+Lệnh này pull code, cài dependencies, build BE, chạy migrations rồi reload
+`di-ichi-crm-services` theo `ecosystem.config.js`. Gateway và listener nằm trong
+cùng build, cùng các PM2 workers; không có process socket hay lệnh deploy socket
+riêng. NestJS shutdown hooks đóng socket và listener khi PM2 reload. FE cần được
+build/deploy khi có thay đổi code FE; socket server thuộc bản deploy BE.
+
+Các workers chuyển thông báo tiến độ qua PostgreSQL `LISTEN/NOTIFY`, chỉ phát
+sau khi transaction commit. Mỗi worker mở thêm một PostgreSQL connection dành
+riêng cho `LISTEN`, dùng cấu hình DB của BE; không cần Redis. Nếu dùng connection
+pooler ở server, connection listener cần chế độ session hoặc kết nối trực tiếp
+PostgreSQL. FE sử dụng WebSocket transport để hoạt động với PM2 cluster mà không
+cần sticky session cho HTTP polling.
+
+Reverse proxy của domain BE cần chuyển tiếp WebSocket Upgrade tại `/socket.io/`
+về cùng upstream API. Ví dụ location trong server block Nginx hiện có:
+
+```nginx
+location /socket.io/ {
+    proxy_pass http://127.0.0.1:3004;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_read_timeout 75s;
+}
+```
+
+Ghép location này vào cấu hình proxy đang dùng nếu chưa có; không thay toàn bộ
+server block. Frontend lấy domain socket từ origin của `VITE_API_URL`, không
+cần cấu hình host hoặc port socket riêng.
 
 ### Luồng lịch học online và LiveKit
 

@@ -11,6 +11,8 @@ import { PortalService } from './portal.service';
 import { PortalRecordEntity } from './portal-record.entity';
 import { LessonPlanDto } from './lesson-plan.dto';
 import { FileObjectEntity } from '../file-object/file-object.entity';
+import { summarizeLesson } from './lesson-progress';
+import { LESSON_PROGRESS_CHANNEL } from './lesson-progress.events';
 
 const defaultAppearance = () => ({
   background: 'paper',
@@ -84,11 +86,20 @@ export class LessonPlanService {
       throw new NotFoundException(
         'Giáo án không còn được chia sẻ cho lớp của bạn',
       );
+    const progress = await this.db
+      .getRepository(PortalRecordEntity)
+      .findOneBy({ kind: 'lesson-progress', parentId: id, ownerId: u.userId });
     return {
       ...record.content.plan,
       id: record.id,
       classId: record.classId,
       updatedAt: record.updatedAt,
+      progress: summarizeLesson(
+        record.content.plan!,
+        progress?.content.lessonRevision === record.content.plan?.revision
+          ? progress?.content.lessonAnswers
+          : [],
+      ),
     };
   }
   async list(u: JwtPayload) {
@@ -381,6 +392,10 @@ export class LessonPlanService {
           },
         }),
       );
+      await manager.query('SELECT pg_notify($1, $2)', [
+        LESSON_PROGRESS_CHANNEL,
+        JSON.stringify({ planId: saved.id, ownerId: u.userId }),
+      ]);
       return { id: saved.id, ...plan, updatedAt: saved.updatedAt };
     });
   }
@@ -400,7 +415,12 @@ export class LessonPlanService {
         course.content = { ...course.content, published: false };
         await repo.save(course);
       }
+      await repo.delete({ parentId: id, kind: 'lesson-progress' });
       await repo.delete({ id, kind: 'teacher-plan', ownerId: u.userId });
+      await manager.query('SELECT pg_notify($1, $2)', [
+        LESSON_PROGRESS_CHANNEL,
+        JSON.stringify({ planId: id, ownerId: u.userId }),
+      ]);
     });
     return { deleted: true };
   }

@@ -50,7 +50,11 @@ export class AuthGuard implements CanActivate {
     }
 
     const token = authHeader.replace('Bearer ', '');
+    request.user = await this.authenticateToken(token);
+    return true;
+  }
 
+  async authenticateToken(token: string): Promise<JwtPayload> {
     let decoded: JwtPayload;
     try {
       const secret = process.env.JWT_SECRET;
@@ -139,7 +143,6 @@ export class AuthGuard implements CanActivate {
       }
       decoded.branchId = branch.id;
     }
-    request.user = decoded;
-    return true;
+    return decoded;
   }
 }

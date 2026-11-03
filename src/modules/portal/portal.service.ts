@@ -156,7 +156,12 @@ export class PortalService {
             where: {
               classId: In(ids),
               kind: Not(
-                In(['teacher-plan', 'elearning-course', 'elearning-progress']),
+                In([
+                  'teacher-plan',
+                  'elearning-course',
+                  'elearning-progress',
+                  'lesson-progress',
+                ]),
               ),
             },
             order: { createdAt: 'DESC' },
