@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import { RealtimeEvents } from 'src/realtime/realtime-events.service';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
   EgressStatus,
@@ -25,6 +26,7 @@ export class LiveKitWebhookService {
     @InjectRepository(UserAccountEntity)
     private readonly userRepo: Repository<UserAccountEntity>,
     private readonly sessionStore: LiveKitSessionStoreService,
+    @Optional() private readonly realtime?: RealtimeEvents,
   ) {}
 
   async handle(event: WebhookEvent) {
@@ -39,6 +41,18 @@ export class LiveKitWebhookService {
             event.room.sid,
             this.eventDate(event),
           );
+          if (this.realtime && event.room.sid) {
+            // Match the actual SID so delayed webhooks cannot close a newer room.
+            const session = await this.sessionRepo.findOneBy({
+              roomName: event.room.name,
+              livekitRoomSid: event.room.sid,
+            });
+            if (session?.scheduleId && session.endedAt)
+              await this.realtime.publishClassroom({
+                event: 'classroom:ended',
+                scheduleId: session.scheduleId,
+              });
+          }
         }
         break;
       case 'participant_joined':

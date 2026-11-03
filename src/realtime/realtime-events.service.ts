@@ -14,6 +14,7 @@ export const CLASSROOM_CHANGES_CHANNEL = 'diichi_classroom_changes';
 export interface ClassroomChange {
   event:
     | 'classroom:started'
+    | 'classroom:ended'
     | 'classroom:permission-changed'
     | 'classroom:participant-kicked';
   scheduleId: string;
@@ -101,6 +102,7 @@ export class RealtimeEvents implements OnModuleInit, OnModuleDestroy {
               isUUID(change.scheduleId) &&
               [
                 'classroom:started',
+                'classroom:ended',
                 'classroom:permission-changed',
                 'classroom:participant-kicked',
               ].includes(change.event)
