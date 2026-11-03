@@ -57,6 +57,11 @@ export class LiveClassroomGateway
 
   onModuleInit() {
     this.subscriptions.add(
+      this.events.availability.subscribe((ready) =>
+        this.server?.local.emit('classroom:transport-status', { ready }),
+      ),
+    );
+    this.subscriptions.add(
       this.events.classroom.subscribe(({ event, ...data }) => {
         this.server?.local
           .to(this.service.socketRoom(data.scheduleId))
@@ -137,7 +142,7 @@ export class LiveClassroomGateway
     const permissions = await this.transactions.run(user.branchId!, () =>
       this.service.getPermissions(scheduleId, actor),
     );
-    return { ...participant, permissions };
+    return { ...participant, permissions, realtimeReady: this.events.ready };
   }
 
   @SubscribeMessage('classroom:watch')

@@ -35,6 +35,8 @@ describe('LiveClassroomGateway', () => {
     } as unknown as BranchTransactionService;
     const events = {
       classroom: new Subject(),
+      availability: new Subject(),
+      ready: true,
       publishClassroom: jest.fn().mockResolvedValue(undefined),
     } as unknown as RealtimeEvents;
     const gateway = new LiveClassroomGateway(
