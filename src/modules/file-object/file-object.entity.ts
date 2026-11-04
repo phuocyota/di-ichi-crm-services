@@ -1,9 +1,9 @@
 import { Column, Entity, JoinColumn, ManyToOne } from 'typeorm';
-import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 import { UserAccountEntity } from '../user-account/user-account.entity';
 
 @Entity('file_object')
-export class FileObjectEntity extends BaseEntity {
+export class FileObjectEntity extends BranchScopedEntity {
   @Column({ name: 'file_name', type: 'varchar' })
   fileName!: string;
 

@@ -1,11 +1,11 @@
 import { Column, Entity, Unique, JoinColumn, ManyToOne } from 'typeorm';
-import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 import { RoleEntity } from '../role/role.entity';
 import { PermissionEntity } from '../permission/permission.entity';
 
 @Entity('role_permission')
 @Unique('uq_role_permission_0', ['roleId', 'permissionId'])
-export class RolePermissionEntity extends BaseEntity {
+export class RolePermissionEntity extends BranchScopedEntity {
   @Column({ name: 'role_id', type: 'uuid' })
   roleId!: string;
 

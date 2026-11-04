@@ -1,9 +1,9 @@
 import { Column, Entity, Index } from 'typeorm';
-import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 
 @Entity('crm_workspace_record')
 @Index('idx_crm_workspace_kind', ['kind'])
-export class WorkspaceRecordEntity extends BaseEntity {
+export class WorkspaceRecordEntity extends BranchScopedEntity {
   @Column({ type: 'varchar' }) kind!: string;
   @Column({ type: 'varchar' }) name!: string;
   @Column({ type: 'varchar', default: 'active' }) status!: string;

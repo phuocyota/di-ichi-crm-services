@@ -1,9 +1,9 @@
 import { Column, Entity, JoinColumn, ManyToOne } from 'typeorm';
-import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 import { UserAccountEntity } from '../user-account/user-account.entity';
 
 @Entity('auth_session')
-export class AuthSessionEntity extends BaseEntity {
+export class AuthSessionEntity extends BranchScopedEntity {
   @Column({ name: 'user_id', type: 'uuid' })
   userId!: string;
 

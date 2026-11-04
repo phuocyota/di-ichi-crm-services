@@ -41,4 +41,6 @@ export class CreateQrPaymentDto {
   externalReference?: string;
 }
 
-export class UpdateQrPaymentDto extends PartialType(CreateQrPaymentDto) {}
+export class UpdateQrPaymentDto extends PartialType(CreateQrPaymentDto, {
+  skipNullProperties: false,
+}) {}

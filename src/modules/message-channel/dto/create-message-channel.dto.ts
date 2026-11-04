@@ -20,4 +20,5 @@ export class CreateMessageChannelDto {
 
 export class UpdateMessageChannelDto extends PartialType(
   CreateMessageChannelDto,
+  { skipNullProperties: false },
 ) {}

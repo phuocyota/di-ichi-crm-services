@@ -53,4 +53,6 @@ export class CreateReceiptDto {
   cancelReason?: string;
 }
 
-export class UpdateReceiptDto extends PartialType(CreateReceiptDto) {}
+export class UpdateReceiptDto extends PartialType(CreateReceiptDto, {
+  skipNullProperties: false,
+}) {}

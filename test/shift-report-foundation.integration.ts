@@ -1,0 +1,643 @@
+import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import { describe, it, before, after, beforeEach } from 'node:test';
+import { expect } from 'expect';
+import { PGlite } from '@electric-sql/pglite';
+import { uuid_ossp } from '@electric-sql/pglite/contrib/uuid_ossp';
+import { PGLiteSocketServer } from '@electric-sql/pglite-socket';
+import {
+  DataSource,
+  EntityManager,
+  QueryRunner,
+  Table,
+  getMetadataArgsStorage,
+} from 'typeorm';
+import { CRM_ENTITIES } from '../src/modules/entities';
+import { BaseEntity } from '../src/common/sql/base.entity';
+import { BranchTransactionService } from '../src/common/branch-scope/branch-transaction.service';
+import { BranchWriteGuard } from '../src/common/branch-scope/branch-write-guard.service';
+import { BranchScopeSubscriber } from '../src/common/branch-scope/branch-scope.subscriber';
+import { ShiftReportIntegritySubscriber } from '../src/modules/shift-report/shift-report-integrity.subscriber';
+import { PortalReferenceSubscriber } from '../src/modules/portal/portal-reference.subscriber';
+import { PermissionSeedService } from '../src/modules/permission/permission-seed.service';
+import { SHIFT_REPORT_PERMISSIONS } from '../src/modules/shift-report/shift-report.permissions';
+import { ReplaceApplicationTriggers1793923200000 } from '../src/database/migrations/1793923200000-ReplaceApplicationTriggers';
+import { AddShiftReportFoundation1793836800000 } from '../src/database/migrations/1793836800000-AddShiftReportFoundation';
+import { resolveBranchSecurityBootstrapTables } from '../src/database/branch-security-bootstrap';
+
+type Row = Record<string, unknown>;
+const tables = [
+  'shift_report_template',
+  'shift_report',
+  'shift_report_revision',
+];
+describe(
+  'Trigger-free persistence — migrations, application integrity and PostgreSQL RLS',
+  { timeout: 120000 },
+  () => {
+    let embedded: PGlite, socket: PGLiteSocketServer, db: DataSource;
+    let fixture: {
+      a: string;
+      b: string;
+      departmentA: string;
+      departmentB: string;
+      staffA: string;
+      staffB: string;
+      userA: string;
+      userB: string;
+      reviewer: string;
+      reviewerStaff: string;
+    };
+    before(async () => {
+      embedded = new PGlite({ extensions: { 'uuid-ossp': uuid_ossp } });
+      socket = new PGLiteSocketServer({
+        db: embedded,
+        host: '127.0.0.1',
+        port: 0,
+      });
+      await socket.start();
+      db = new DataSource({
+        type: 'postgres',
+        host: '127.0.0.1',
+        port: Number(socket.getServerConn().split(':').pop()),
+        username: 'postgres',
+        database: 'postgres',
+        entities: CRM_ENTITIES,
+        migrations: [join(__dirname, '../src/database/migrations/*{.ts,.js}')],
+        synchronize: false,
+        installExtensions: false,
+        migrationsTransactionMode: 'all',
+        extra: { max: 1 },
+      });
+      await db.initialize();
+      await expect(db.runMigrations()).rejects.toThrow(
+        'Missing legacy tables for branch security: classroom_participant_permission',
+      );
+      const all = [...db.migrations];
+      db.migrations.splice(
+        0,
+        db.migrations.length,
+        ...all.filter(
+          (m) =>
+            Number(m.constructor.name.slice(-13)) < 1793491200000 ||
+            m.constructor.name.startsWith('CreateCrmWorkspaceRecord'),
+        ),
+      );
+      await db.runMigrations();
+      const runner = db.createQueryRunner();
+      await runner.createTable(
+        Table.create(
+          db.getMetadata('classroom_participant_permission'),
+          db.driver,
+        ),
+        true,
+      );
+      await runner.release();
+      db.migrations.splice(0, db.migrations.length, ...all);
+      await db.runMigrations();
+      await db.query('CREATE ROLE report_test_app NOSUPERUSER NOBYPASSRLS');
+      await db.query('GRANT USAGE ON SCHEMA public TO report_test_app');
+      await db.query(
+        'GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO report_test_app',
+      );
+      new BranchScopeSubscriber(
+        db,
+        new BranchWriteGuard(new BranchTransactionService(db)),
+      );
+      new PortalReferenceSubscriber(db);
+      new ShiftReportIntegritySubscriber(db);
+    });
+    after(async () => {
+      if (db?.isInitialized) await db.destroy();
+      await socket?.stop();
+      await embedded?.close();
+    });
+    beforeEach(async () => {
+      await db.query(
+        'TRUNCATE shift_report_revision,shift_report,shift_report_template,department,branch CASCADE',
+      );
+      fixture = {
+        a: randomUUID(),
+        b: randomUUID(),
+        departmentA: randomUUID(),
+        departmentB: randomUUID(),
+        staffA: randomUUID(),
+        staffB: randomUUID(),
+        userA: randomUUID(),
+        userB: randomUUID(),
+        reviewer: randomUUID(),
+        reviewerStaff: randomUUID(),
+      };
+      for (const [id, code] of [
+        [fixture.a, 'A'],
+        [fixture.b, 'B'],
+      ])
+        await db.query(
+          "INSERT INTO branch(id,scope_branch_id,code,name,status) VALUES($1,$1,$2,$2,'active')",
+          [id, code],
+        );
+      for (const [id, branch, code] of [
+        [fixture.departmentA, fixture.a, 'DEPT-A'],
+        [fixture.departmentB, fixture.b, 'DEPT-B'],
+      ])
+        await db.query(
+          "INSERT INTO department(id,scope_branch_id,code,name,status) VALUES($1,$2,$3,$3,'active')",
+          [id, branch, code],
+        );
+      for (const [staff, user, branch, department, code] of [
+        [
+          fixture.staffA,
+          fixture.userA,
+          fixture.a,
+          fixture.departmentA,
+          'STAFF-A',
+        ],
+        [
+          fixture.staffB,
+          fixture.userB,
+          fixture.b,
+          fixture.departmentB,
+          'STAFF-B',
+        ],
+        [
+          fixture.reviewerStaff,
+          fixture.reviewer,
+          fixture.a,
+          fixture.departmentA,
+          'REVIEWER-A',
+        ],
+      ]) {
+        await db.query(
+          "INSERT INTO staff(id,scope_branch_id,code,branch_id,department_id,name,type,status) VALUES($1,$2,$3,$2,$4,$3,'KINH_DOANH','active')",
+          [staff, branch, code, department],
+        );
+        await db.query(
+          "INSERT INTO public.\"user\"(id,scope_branch_id,staff_id,email,password_hash,status) VALUES($1,$2,$3,$4,'test-only','ACTIVE')",
+          [user, branch, staff, code + '@example.test'],
+        );
+      }
+    });
+    function save(manager: EntityManager, table: string, row: Row) {
+      const repo = manager.getRepository<Row>(table);
+      return repo.save(repo.create(row));
+    }
+    async function patch(
+      manager: EntityManager,
+      table: string,
+      id: string,
+      row: Row,
+    ) {
+      const repo = manager.getRepository<Row>(table);
+      const old = await repo.findOneOrFail({
+        where: { id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      return repo.save(Object.assign(old, row));
+    }
+    function tx<T>(work: (m: EntityManager) => Promise<T>) {
+      return db.transaction(work);
+    }
+    function branch<T>(id: string, work: (m: EntityManager) => Promise<T>) {
+      return tx(async (m) => {
+        await m.query('SET LOCAL ROLE report_test_app');
+        await m.query("SELECT set_config('crm.branch_id',$1,true)", [id]);
+        return work(m);
+      });
+    }
+    async function template(
+      branchId = fixture.a,
+      department = fixture.departmentA,
+      version = 1,
+    ) {
+      return tx(async (m) => {
+        const row = await save(m, 'shift_report_template', {
+          scopeBranchId: branchId,
+          departmentId: department,
+          code: 'END_SHIFT',
+          version,
+          name: 'Template',
+          definition: { schemaVersion: 1 },
+        });
+        await patch(m, 'shift_report_template', String(row.id), {
+          status: 'published',
+          lockVersion: 2,
+          publishedAt: new Date(),
+          definitionHash: 'a'.repeat(64),
+        });
+        return String(row.id);
+      });
+    }
+    function reportData(templateId: string, extra: Row = {}): Row {
+      return {
+        scopeBranchId: fixture.a,
+        ownerStaffId: fixture.staffA,
+        ownerUserId: fixture.userA,
+        departmentId: fixture.departmentA,
+        templateId,
+        workDate: '2026-11-04',
+        shiftCode: 'AM',
+        timezone: 'Asia/Ho_Chi_Minh',
+        periodStartAt: new Date('2026-11-04T01:00:00Z'),
+        periodEndAt: new Date('2026-11-04T05:00:00Z'),
+        contextSnapshot: { schemaVersion: 1 },
+        draftPayload: { schemaVersion: 1 },
+        ...extra,
+      };
+    }
+    async function report(templateId: string, extra: Row = {}) {
+      return String(
+        (
+          await tx((m) =>
+            save(m, 'shift_report', reportData(templateId, extra)),
+          )
+        ).id,
+      );
+    }
+    async function submit(m: EntityManager, id: string) {
+      const parent = await m
+        .getRepository<Row>('shift_report')
+        .findOneOrFail({ where: { id }, lock: { mode: 'pessimistic_write' } });
+      const time = new Date();
+      const no = Number(parent.submissionNo) + 1;
+      const revision = await save(m, 'shift_report_revision', {
+        scopeBranchId: parent.scopeBranchId,
+        reportId: id,
+        revisionNo: no,
+        submittedFromVersion: parent.version,
+        submitRequestId: randomUUID(),
+        submittedByUserId: parent.ownerUserId,
+        submittedAt: time,
+        snapshot: { schemaVersion: 1, notes: 'Frozen' },
+        snapshotHash: 'b'.repeat(64),
+      });
+      await patch(m, 'shift_report', id, {
+        status: 'submitted',
+        version: Number(parent.version) + 1,
+        submissionNo: no,
+        lastSubmittedAt: time,
+      });
+      return String(revision.id);
+    }
+    async function decide(
+      m: EntityManager,
+      id: string,
+      revisionId: string,
+      status = 'changes_requested',
+      actor = fixture.reviewer,
+    ) {
+      const parent = await m
+        .getRepository<Row>('shift_report')
+        .findOneOrFail({ where: { id }, lock: { mode: 'pessimistic_write' } });
+      await patch(m, 'shift_report_revision', revisionId, {
+        reviewStatus: status,
+        reviewRequestId: randomUUID(),
+        reviewerUserId: actor,
+        reviewedAt: new Date(),
+        reviewComment: 'Bổ sung',
+        reviewerSnapshot: {},
+        reviewedFromVersion: parent.version,
+        reviewFingerprint: 'c'.repeat(64),
+      });
+      await patch(m, 'shift_report', id, {
+        status,
+        version: Number(parent.version) + 1,
+      });
+    }
+    it('replays trigger-free migrations and removes legacy custom triggers without touching FK triggers', async () => {
+      expect(await db.runMigrations()).toEqual([]);
+      const { needsTriggerCutover } =
+        require('../scripts/pending-trigger-cutover.cjs') as {
+          needsTriggerCutover(db: DataSource): Promise<boolean>;
+        };
+      expect(await needsTriggerCutover(db)).toBe(false);
+      const [ledger] = await db.query(
+        "SELECT id,timestamp,name FROM migrations WHERE name='ReplaceApplicationTriggers1793923200000'",
+      );
+      await db.query(
+        "DELETE FROM migrations WHERE name='ReplaceApplicationTriggers1793923200000'",
+      );
+      expect(await needsTriggerCutover(db)).toBe(true);
+      await db.query(
+        'INSERT INTO migrations(id,timestamp,name) VALUES($1,$2,$3)',
+        [ledger.id, ledger.timestamp, ledger.name],
+      );
+
+      const rows = await db.query(
+        "SELECT t.tgname FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND NOT t.tgisinternal",
+      );
+      expect(rows).toHaveLength(0);
+      const [internal] = await db.query(
+        'SELECT count(*)::int n FROM pg_trigger WHERE tgisinternal',
+      );
+      expect(internal.n).toBeGreaterThan(0);
+      await db.query(
+        'CREATE FUNCTION public.shift_report_template_guard() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$',
+      );
+      await db.query(
+        'CREATE TRIGGER shift_report_template_immutable BEFORE UPDATE ON shift_report_template FOR EACH ROW EXECUTE FUNCTION public.shift_report_template_guard()',
+      );
+      await tx((m) =>
+        new ReplaceApplicationTriggers1793923200000().up(m.queryRunner!),
+      );
+      expect(
+        await db.query('SELECT 1 FROM pg_trigger WHERE NOT tgisinternal'),
+      ).toHaveLength(0);
+    });
+    it('keeps strict metadata and four RLS policies per table without domain triggers', async () => {
+      expect(
+        getMetadataArgsStorage()
+          .columns.filter((c) => c.target === BaseEntity)
+          .map((c) => c.options.name ?? c.propertyName)
+          .sort(),
+      ).toEqual(
+        ['id', 'created_at', 'updated_at', 'created_by', 'updated_by'].sort(),
+      );
+      for (const table of tables) {
+        expect(
+          db.getMetadata(table).findColumnWithPropertyName('scopeBranchId')
+            ?.isNullable,
+        ).toBe(false);
+        expect(
+          (
+            await db.query(
+              "SELECT count(*)::int n FROM pg_policies WHERE schemaname='public' AND tablename=$1",
+              [table],
+            )
+          )[0].n,
+        ).toBe(4);
+      }
+      await branch(fixture.a, async (m) => {
+        expect(
+          (await m.query('SELECT branch_security.ready() ready'))[0].ready,
+        ).toBe(true);
+      });
+    });
+    it('seeds feature permissions idempotently through application guards', async () => {
+      await new PermissionSeedService(db).onApplicationBootstrap();
+      await new PermissionSeedService(db).onApplicationBootstrap();
+      expect(
+        await db.query(
+          'SELECT code FROM permission WHERE code=ANY($1::text[])',
+          [SHIFT_REPORT_PERMISSIONS.map((p) => p.code)],
+        ),
+      ).toHaveLength(SHIFT_REPORT_PERMISSIONS.length);
+    });
+    it('isolates branch records and rejects cross-branch references in ORM writes', async () => {
+      const a = await template(),
+        b = await template(fixture.b, fixture.departmentB);
+      await report(a);
+      await branch(fixture.a, async (m) => {
+        expect(await m.getRepository('shift_report_template').count()).toBe(1);
+        expect(
+          await m.getRepository('shift_report_template').findOneBy({ id: b }),
+        ).toBeNull();
+      });
+      await expect(
+        branch(fixture.a, (m) => save(m, 'shift_report', reportData(b))),
+      ).rejects.toThrow();
+      await expect(
+        branch(fixture.a, (m) =>
+          save(m, 'staff', {
+            branchId: fixture.b,
+            code: 'CROSS',
+            name: 'Cross',
+            type: 'TEACHER',
+            status: 'active',
+          }),
+        ),
+      ).rejects.toThrow();
+    });
+    it('derives root ownership from references and blocks shared-catalog takeover', async () => {
+      const derivedStaff = await tx((m) =>
+        save(m, 'staff', {
+          branchId: fixture.a,
+          code: 'DERIVED',
+          name: 'Derived',
+          type: 'KINH_DOANH',
+          status: 'active',
+        }),
+      );
+      const account = await tx((m) =>
+        save(m, 'user', {
+          staffId: derivedStaff.id,
+          email: 'derived@example.test',
+          passwordHash: 'test-only',
+          status: 'ACTIVE',
+        }),
+      );
+      expect(account.scopeBranchId).toBe(fixture.a);
+      const role = await db
+        .getRepository<Row>('role')
+        .findOneByOrFail({ code: 'teacher' });
+      const result = await branch(fixture.a, (m) =>
+        m.getRepository('role').update(String(role.id), {
+          scopeBranchId: fixture.a,
+          name: 'Take over',
+        }),
+      );
+      expect(result.affected).toBe(0);
+      await expect(
+        branch(fixture.a, (m) =>
+          save(m, 'staff', {
+            branchId: fixture.a,
+            code: 'ESCALATE',
+            name: 'Escalate',
+            type: 'SUPER_ADMIN',
+            status: 'active',
+          }),
+        ),
+      ).rejects.toThrow();
+    });
+    it('keeps published template content immutable and checks lockVersion', async () => {
+      const id = await template();
+      await expect(
+        tx((m) =>
+          patch(m, 'shift_report_template', id, {
+            name: 'Changed',
+            lockVersion: 3,
+          }),
+        ),
+      ).rejects.toThrow();
+      await expect(
+        tx(async (m) => {
+          const row = await m
+            .getRepository<Row>('shift_report_template')
+            .findOneByOrFail({ id });
+          await m.getRepository('shift_report_template').remove(row);
+        }),
+      ).rejects.toThrow();
+      await tx((m) =>
+        patch(m, 'shift_report_template', id, {
+          status: 'retired',
+          lockVersion: 3,
+        }),
+      );
+      await expect(
+        tx((m) => patch(m, 'shift_report_template', id, { lockVersion: 4 })),
+      ).rejects.toThrow();
+    });
+    it('requires a draft, a published template and the matching report owner', async () => {
+      const id = await template();
+      await expect(
+        report(id, {
+          status: 'submitted',
+          submissionNo: 1,
+          lastSubmittedAt: new Date(),
+        }),
+      ).rejects.toThrow();
+      await expect(
+        report(id, { ownerUserId: fixture.reviewer }),
+      ).rejects.toThrow();
+      await tx((m) =>
+        patch(m, 'shift_report_template', id, {
+          status: 'retired',
+          lockVersion: 3,
+        }),
+      );
+      await expect(report(id)).rejects.toThrow();
+    });
+    it('preserves frozen report dimensions, snapshots and submission history', async () => {
+      const id = await report(await template());
+      const revision = await tx((m) => submit(m, id));
+      await expect(
+        tx((m) =>
+          patch(m, 'shift_report', id, { version: 3, shiftCode: 'PM' }),
+        ),
+      ).rejects.toThrow();
+      await expect(
+        tx((m) =>
+          patch(m, 'shift_report', id, {
+            version: 3,
+            draftPayload: { schemaVersion: 1, changed: true },
+          }),
+        ),
+      ).rejects.toThrow();
+      await expect(
+        tx((m) =>
+          patch(m, 'shift_report_revision', revision, {
+            snapshot: { schemaVersion: 1, tampered: true },
+          }),
+        ),
+      ).rejects.toThrow();
+      await expect(
+        tx(async (m) => {
+          const r = await m
+            .getRepository<Row>('shift_report_revision')
+            .findOneByOrFail({ id: revision });
+          await m.getRepository('shift_report_revision').remove(r);
+        }),
+      ).rejects.toThrow();
+    });
+    it('supports corrections and one review decision while preventing self-review', async () => {
+      const id = await report(await template());
+      const revision = await tx((m) => submit(m, id));
+      await expect(
+        tx((m) => decide(m, id, revision, 'approved', fixture.userA)),
+      ).rejects.toThrow();
+      await tx((m) => decide(m, id, revision));
+      await tx((m) =>
+        patch(m, 'shift_report', id, {
+          version: 4,
+          draftPayload: { schemaVersion: 1, notes: 'Fixed' },
+        }),
+      );
+      const second = await tx((m) => submit(m, id));
+      await tx((m) => decide(m, id, second, 'approved'));
+      await expect(
+        tx((m) => patch(m, 'shift_report', id, { version: 7 })),
+      ).rejects.toThrow();
+      await expect(
+        tx((m) =>
+          patch(m, 'shift_report_revision', second, {
+            reviewComment: 'Changed after decision',
+          }),
+        ),
+      ).rejects.toThrow();
+    });
+    it('rolls back a standalone revision or header before outer commit', async () => {
+      const id = await report(await template());
+      await expect(
+        tx((m) =>
+          save(m, 'shift_report_revision', {
+            scopeBranchId: fixture.a,
+            reportId: id,
+            revisionNo: 1,
+            submittedFromVersion: 1,
+            submitRequestId: randomUUID(),
+            submittedByUserId: fixture.userA,
+            submittedAt: new Date(),
+            snapshot: { schemaVersion: 1 },
+            snapshotHash: 'b'.repeat(64),
+          }),
+        ),
+      ).rejects.toThrow('commit');
+      expect(await db.getRepository('shift_report_revision').count()).toBe(0);
+      await expect(
+        tx((m) =>
+          patch(m, 'shift_report', id, {
+            status: 'submitted',
+            version: 2,
+            submissionNo: 1,
+            lastSubmittedAt: new Date(),
+          }),
+        ),
+      ).rejects.toThrow('commit');
+      expect(
+        (await db.getRepository<Row>('shift_report').findOneByOrFail({ id }))
+          .status,
+      ).toBe('draft');
+    });
+    it('defers consistency across savepoints but rejects incomplete outer commits and partial bypasses', async () => {
+      const id = await report(await template());
+      await tx(async (m) => {
+        await m.transaction((inner) => submit(inner, id));
+      });
+      await expect(
+        tx((m) => m.getRepository('shift_report').update(id, { version: 3 })),
+      ).rejects.toThrow('Load and save');
+      await expect(
+        tx((m) =>
+          m.getRepository('shift_report_revision').delete({ reportId: id }),
+        ),
+      ).rejects.toThrow('Load and remove');
+      await expect(
+        tx(async (m) => {
+          await m.transaction((inner) =>
+            patch(inner, 'shift_report', id, {
+              status: 'approved',
+              version: 3,
+            }),
+          );
+        }),
+      ).rejects.toThrow('commit');
+    });
+    it('retains unique and check constraints without application triggers', async () => {
+      const t = await template();
+      await report(t);
+      await expect(report(t)).rejects.toMatchObject({
+        driverError: { code: '23505' },
+      });
+      await expect(
+        template(fixture.a, fixture.departmentA, 2),
+      ).rejects.toMatchObject({ driverError: { code: '23505' } });
+      await expect(
+        report(t, { shiftCode: 'PM', draftPayload: { schemaVersion: '1' } }),
+      ).rejects.toMatchObject({ driverError: { code: '23514' } });
+    });
+    it('keeps bootstrap validation and refuses destructive rollback with feature data', async () => {
+      const q = {
+        query: (sql: string, p?: unknown[]) => db.query(sql, p),
+      } as QueryRunner;
+      await expect(
+        resolveBranchSecurityBootstrapTables(q, ['branch', 'missing_legacy']),
+      ).rejects.toThrow('Missing legacy tables');
+      await template();
+      await expect(
+        new AddShiftReportFoundation1793836800000().down(q),
+      ).rejects.toThrow('rollback refused');
+      await expect(
+        new ReplaceApplicationTriggers1793923200000().down(),
+      ).rejects.toThrow('roll back code and database together');
+    });
+  },
+);

@@ -1,4 +1,4 @@
-import { CrmColumnDefinition, CrmResourceDefinition } from './crm.types';
+import { CrmColumnDefinition, CrmResourceDefinition } from '../crm/crm.types';
 
 type ColumnOptions = Omit<
   CrmColumnDefinition,

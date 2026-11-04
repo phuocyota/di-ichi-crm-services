@@ -1,10 +1,10 @@
 import { Column, Entity, JoinColumn, ManyToOne } from 'typeorm';
-import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 import { UserAccountEntity } from '../user-account/user-account.entity';
 import { MessageJobStatus } from './message-job.enum';
 
 @Entity('message_job')
-export class MessageJobEntity extends BaseEntity {
+export class MessageJobEntity extends BranchScopedEntity {
   @ManyToOne(() => UserAccountEntity, { nullable: false, onDelete: 'CASCADE' })
   @JoinColumn({ name: 'created_by' })
   createdByUser!: UserAccountEntity;

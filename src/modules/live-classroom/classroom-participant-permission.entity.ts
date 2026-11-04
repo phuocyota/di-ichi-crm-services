@@ -1,12 +1,12 @@
 import { Column, Entity, Index, JoinColumn, ManyToOne, Unique } from 'typeorm';
-import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 import { ScheduleEntity } from '../schedule/schedule.entity';
 import { StudentEntity } from '../student/student.entity';
 
 @Entity('classroom_participant_permission')
 @Unique('uq_classroom_permission_schedule_student', ['scheduleId', 'studentId'])
 @Index('idx_classroom_permission_schedule', ['scheduleId'])
-export class ClassroomParticipantPermissionEntity extends BaseEntity {
+export class ClassroomParticipantPermissionEntity extends BranchScopedEntity {
   @Column({ name: 'schedule_id', type: 'uuid' })
   scheduleId!: string;
 

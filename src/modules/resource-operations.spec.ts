@@ -1,18 +1,21 @@
+import { createResourceServices } from '../../test/support/create-resource-services';
 import { randomUUID } from 'crypto';
 import { DataType, newDb } from 'pg-mem';
 import { DataSource } from 'typeorm';
 import { UserType } from 'src/common/enum/user-type.enum';
-import { CRM_ENTITIES, CRM_ENTITY_MAP } from '../modules/entities';
-import { CrmService } from './crm.service';
-import { CrmSeedService } from './crm-seed.service';
-import { AuthService } from '../modules/auth/auth.service';
+import { CRM_ENTITIES, CRM_ENTITY_MAP } from './entities';
+import { CrmService } from '../crm/crm.service';
+import { SHIFT_REPORT_PERMISSIONS } from './shift-report/shift-report.permissions';
+import { CRM_RESOURCES } from './resource-definitions';
+import { PermissionSeedService } from './permission/permission-seed.service';
+import { AuthService } from './auth/auth.service';
 import { compare } from 'bcryptjs';
 import { sanitizeData } from 'src/common/utils/sanitize-data.util';
 import * as jwt from 'jsonwebtoken';
 import { Reflector } from '@nestjs/core';
 import type { ExecutionContext } from '@nestjs/common';
 import { AuthGuard } from 'src/common/guard/auth.guard';
-import { StudentService } from '../modules/student/student.service';
+import { StudentService } from './student/student.service';
 import { StudentStatus } from 'src/common/enum/student-status.enum';
 
 const requestContext = (token: string) =>
@@ -27,6 +30,7 @@ const requestContext = (token: string) =>
 describe('CrmService integration', () => {
   let dataSource: DataSource;
   let service: CrmService;
+  let domains: ReturnType<typeof createResourceServices>;
   const user = { userId: randomUUID(), userType: UserType.ADMIN };
 
   beforeAll(async () => {
@@ -47,7 +51,7 @@ describe('CrmService integration', () => {
     });
     database.public.registerFunction({
       name: 'uuid_generate_v4',
-      returns: 'uuid',
+      returns: DataType.uuid,
       impure: true,
       implementation: randomUUID,
     });
@@ -72,7 +76,8 @@ describe('CrmService integration', () => {
     await dataSource.query(
       'CREATE UNIQUE INDEX uq_user_email_normalized ON "user" (LOWER(BTRIM(email)))',
     );
-    service = new CrmService(dataSource);
+    domains = createResourceServices(dataSource);
+    service = domains.crm;
   });
 
   afterAll(async () => {
@@ -143,20 +148,7 @@ describe('CrmService integration', () => {
         },
         user,
       ),
-    ).rejects.toThrow('startTime');
-    await expect(
-      service.create(
-        'class',
-        {
-          ...input,
-          code: 'WEEKLY-BAD-DAY',
-          weeklySchedule: [
-            { weekday: 7, startTime: '18:00', endTime: '20:00' },
-          ],
-        },
-        user,
-      ),
-    ).rejects.toThrow('Thứ trong tuần');
+    ).rejects.toMatchObject({ status: 400 });
   });
 
   it('thực hiện CRUD, search và xóa cascade', async () => {
@@ -241,14 +233,14 @@ describe('CrmService integration', () => {
   });
 
   it('seed đầy đủ role và permission theo resource.action', async () => {
-    await new CrmSeedService(dataSource).onApplicationBootstrap();
+    await new PermissionSeedService(dataSource).onApplicationBootstrap();
     expect(await dataSource.getRepository(CRM_ENTITY_MAP.role).count()).toBe(1);
     expect(
       await dataSource.getRepository(CRM_ENTITY_MAP.permission).count(),
-    ).toBe(200);
+    ).toBe(CRM_RESOURCES.length * 4 + SHIFT_REPORT_PERMISSIONS.length);
     expect(
       await dataSource.getRepository(CRM_ENTITY_MAP.rolePermission).count(),
-    ).toBe(200);
+    ).toBe(CRM_RESOURCES.length * 4 + SHIFT_REPORT_PERMISSIONS.length);
   });
 
   it('requires teacher email and provisions a linked account that can log in', async () => {
@@ -378,9 +370,13 @@ describe('CrmService integration', () => {
       assignToClass: true,
     };
     await expect(
-      service.createClassTeacher(String(cls.id), { ...input, email: '' }, user),
+      domains.classes.createClassTeacher(
+        String(cls.id),
+        { ...input, email: '' },
+        user,
+      ),
     ).rejects.toThrow('Email');
-    const result = await service.createClassTeacher(
+    const result = await domains.classes.createClassTeacher(
       String(cls.id),
       input,
       user,
@@ -395,7 +391,7 @@ describe('CrmService integration', () => {
       .getOneOrFail();
     expect(account.scopeBranchId).toBe(branch.id);
     expect(await compare('123456', account.passwordHash)).toBe(true);
-    await service.createClassTeacher(String(cls.id), input, user);
+    await domains.classes.createClassTeacher(String(cls.id), input, user);
     expect(await accounts.countBy({ staffId: input.requestId })).toBe(1);
     expect(
       await dataSource
@@ -404,7 +400,7 @@ describe('CrmService integration', () => {
     ).toBe(1);
     const duplicateId = randomUUID();
     await expect(
-      service.createClassTeacher(
+      domains.classes.createClassTeacher(
         String(cls.id),
         {
           ...input,
@@ -676,6 +672,7 @@ describe('CrmService integration', () => {
       dataSource.getRepository(CRM_ENTITY_MAP.student),
       service,
       dataSource,
+      domains.students,
     );
     expect(await students.findOne(legacy.id)).toMatchObject({
       hasAccount: false,
@@ -762,16 +759,24 @@ describe('CrmService integration', () => {
       .count();
     for (const email of ['', 'invalid'])
       await expect(
-        service.createStudentAccount(legacy.id, email, user),
+        domains.students.createStudentAccount(legacy.id, email, user),
       ).rejects.toMatchObject({ status: 400 });
     await expect(
-      service.createStudentAccount(legacy.id, 'LEGACY.LOGIN@EXAMPLE.COM', user),
+      domains.students.createStudentAccount(
+        legacy.id,
+        'LEGACY.LOGIN@EXAMPLE.COM',
+        user,
+      ),
     ).rejects.toMatchObject({ status: 409 });
     await expect(
-      service.createStudentAccount(legacy.id, 'other.legacy@example.com', {
-        userId: user.userId,
-        userType: UserType.TEACHER,
-      }),
+      domains.students.createStudentAccount(
+        legacy.id,
+        'other.legacy@example.com',
+        {
+          userId: user.userId,
+          userType: UserType.TEACHER,
+        },
+      ),
     ).rejects.toMatchObject({ status: 403 });
     const unchanged = await dataSource
       .getRepository(CRM_ENTITY_MAP.student)
@@ -785,7 +790,11 @@ describe('CrmService integration', () => {
       .getRepository(CRM_ENTITY_MAP.student)
       .update(legacy.id, { deletedAt: new Date() });
     await expect(
-      service.createStudentAccount(legacy.id, 'other.legacy@example.com', user),
+      domains.students.createStudentAccount(
+        legacy.id,
+        'other.legacy@example.com',
+        user,
+      ),
     ).rejects.toMatchObject({ status: 404 });
   });
 

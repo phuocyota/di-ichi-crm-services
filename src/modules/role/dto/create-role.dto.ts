@@ -13,4 +13,6 @@ export class CreateRoleDto {
   name!: string;
 }
 
-export class UpdateRoleDto extends PartialType(CreateRoleDto) {}
+export class UpdateRoleDto extends PartialType(CreateRoleDto, {
+  skipNullProperties: false,
+}) {}

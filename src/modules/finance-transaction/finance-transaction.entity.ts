@@ -1,5 +1,5 @@
 import { Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
-import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 import { StudentEntity } from '../student/student.entity';
 import { ClassEntity } from '../class/class.entity';
 import { BranchEntity } from '../branch/branch.entity';
@@ -8,7 +8,7 @@ import { FinanceTransactionStatus } from './finance-transaction.enum';
 
 @Entity('finance_transaction')
 @Index('idx_finance_transaction_0', ['studentId', 'status', 'dueDate'])
-export class FinanceTransactionEntity extends BaseEntity {
+export class FinanceTransactionEntity extends BranchScopedEntity {
   @Column({ name: 'code', type: 'varchar', unique: true })
   code!: string;
 

@@ -15,4 +15,5 @@ export class CreateClassDocumentDto {
 
 export class UpdateClassDocumentDto extends PartialType(
   CreateClassDocumentDto,
+  { skipNullProperties: false },
 ) {}

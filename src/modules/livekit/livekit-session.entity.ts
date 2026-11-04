@@ -1,5 +1,5 @@
 import { Column, Entity, Index, JoinColumn, ManyToOne, Unique } from 'typeorm';
-import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 import { ScheduleEntity } from '../schedule/schedule.entity';
 import { LiveKitSessionStatus } from './livekit.enum';
 
@@ -8,7 +8,7 @@ import { LiveKitSessionStatus } from './livekit.enum';
 @Unique('uq_livekit_session_room_name', ['roomName'])
 @Unique('uq_livekit_session_room_sid', ['livekitRoomSid'])
 @Index('idx_livekit_session_status_started', ['status', 'startedAt'])
-export class LiveKitSessionEntity extends BaseEntity {
+export class LiveKitSessionEntity extends BranchScopedEntity {
   @Column({ name: 'schedule_id', type: 'uuid' })
   scheduleId!: string;
 

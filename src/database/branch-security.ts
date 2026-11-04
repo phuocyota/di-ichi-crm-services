@@ -1,6 +1,8 @@
 // PostgreSQL policies are deliberately independent of ORM query builders: raw SQL
 // dashboards, counts, bulk operations and nested transactions get the same scope.
 import { randomUUID } from 'node:crypto';
+import { resolveBranchSecurityBootstrapTables } from './branch-security-bootstrap';
+import { applyBranchTableSecurity } from './branch-security-table';
 export interface SqlRunner {
   query(sql: string, parameters?: unknown[]): Promise<unknown>;
 }
@@ -15,8 +17,9 @@ const changedRows = (rows: unknown): number => {
 };
 
 export async function installBranchSecurity(q: SqlRunner, names: string[]) {
-  const tables = [...new Set(names)].sort();
-  if (!tables.includes('branch')) throw new Error('Missing branch entity');
+  const requested = [...new Set(names)].sort();
+  if (!requested.includes('branch')) throw new Error('Missing branch entity');
+  const tables = await resolveBranchSecurityBootstrapTables(q, requested);
   const composite = (await q.query(
     `SELECT c.conname FROM pg_constraint c JOIN pg_class t ON t.oid=c.conrelid WHERE c.contype='f' AND c.connamespace='public'::regnamespace AND t.relname=ANY($1::text[]) AND array_length(c.conkey,1)<>1`,
     [tables],
@@ -251,109 +254,21 @@ export async function installBranchSecurity(q: SqlRunner, names: string[]) {
   await q.query(
     `CREATE OR REPLACE FUNCTION branch_security.current_branch() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT NULLIF(current_setting('crm.branch_id',true),'')::uuid $$`,
   );
-  await q.query(`CREATE OR REPLACE FUNCTION branch_security.enforce_write() RETURNS trigger LANGUAGE plpgsql AS $$
-    DECLARE tenant uuid:=branch_security.current_branch(); data jsonb:=to_jsonb(NEW); owner uuid; r record; value text; parent_owner uuid; n integer; candidate uuid;
-    BEGIN
-      owner:=NEW.scope_branch_id;
-      IF tenant IS NOT NULL THEN
-        IF TG_TABLE_NAME='permission' THEN RAISE EXCEPTION 'System permissions are read-only' USING ERRCODE='42501'; END IF;
-        IF TG_TABLE_NAME='branch' AND (TG_OP='INSERT' OR NEW.id<>tenant) THEN RAISE EXCEPTION 'Cannot create or move branches' USING ERRCODE='42501'; END IF;
-        IF TG_OP='UPDATE' AND owner IS DISTINCT FROM OLD.scope_branch_id THEN RAISE EXCEPTION 'Cannot change record ownership' USING ERRCODE='42501'; END IF;
-        IF TG_OP='UPDATE' AND OLD.scope_branch_id IS DISTINCT FROM tenant THEN RAISE EXCEPTION 'Shared configuration is read-only' USING ERRCODE='42501'; END IF;
-        IF owner IS NOT NULL AND owner<>tenant THEN RAISE EXCEPTION 'Wrong branch' USING ERRCODE='42501'; END IF;
-        IF TG_TABLE_NAME='staff' AND upper(regexp_replace(trim(data->>'type'),'[[:space:]-]+','_','g'))='SUPER_ADMIN' THEN RAISE EXCEPTION 'Cannot grant system administrator access' USING ERRCODE='42501'; END IF;
-        IF TG_TABLE_NAME='role' AND lower(trim(data->>'code')) IN ('super_admin','branch_admin') THEN RAISE EXCEPTION 'Protected administrator role' USING ERRCODE='42501'; END IF;
-        owner:=tenant;
-      ELSIF TG_TABLE_NAME='branch' THEN owner:=NEW.id;
-      ELSIF TG_TABLE_NAME='staff' AND upper(regexp_replace(trim(data->>'type'),'[[:space:]-]+','_','g'))='SUPER_ADMIN' THEN owner:=NULL;
-      END IF;
-      FOR r IN SELECT * FROM branch_security.reference_rule WHERE source_table=TG_TABLE_NAME ORDER BY (mode='hint') LOOP
-        value:=CASE WHEN r.json_key='' THEN data->>r.source_column ELSE data->r.source_column->>r.json_key END;
-        IF value IS NULL OR value='' THEN CONTINUE; END IF;
-        IF r.mode='hint' AND owner IS NOT NULL THEN CONTINUE; END IF;
-        EXECUTE format('SELECT scope_branch_id FROM public.%I WHERE %I::text=$1',r.target_table,r.target_column) INTO parent_owner USING value;
-        GET DIAGNOSTICS n=ROW_COUNT;
-        IF tenant IS NOT NULL AND r.mode='enforce' AND n=0 THEN RAISE EXCEPTION 'Reference is outside branch or does not exist' USING ERRCODE='42501'; END IF;
-        IF n>0 AND parent_owner IS NOT NULL THEN
-          IF owner IS NULL THEN owner:=parent_owner;
-          ELSIF r.mode='enforce' AND owner<>parent_owner THEN RAISE EXCEPTION 'Cross-branch reference' USING ERRCODE='42501'; END IF;
-        END IF;
-      END LOOP;
-      IF TG_TABLE_NAME='staff' AND upper(regexp_replace(trim(data->>'type'),'[[:space:]-]+','_','g'))='SUPER_ADMIN' THEN owner:=NULL; END IF;
-      IF tenant IS NOT NULL AND TG_TABLE_NAME='portal_record' THEN
-        value:=data->>'owner_id';
-        IF value IS NOT NULL THEN
-          SELECT id INTO candidate FROM public.student WHERE id::text=value;
-          IF candidate IS NULL THEN SELECT id INTO candidate FROM public.staff WHERE id::text=value; END IF;
-          IF candidate IS NULL THEN SELECT id INTO candidate FROM public."user" WHERE id::text=value; END IF;
-          IF candidate IS NULL THEN RAISE EXCEPTION 'Record owner is outside branch' USING ERRCODE='42501'; END IF;
-        END IF;
-        value:=data->>'parent_id';
-        IF value IS NOT NULL THEN
-          EXECUTE format('SELECT id FROM public.%I WHERE id::text=$1', CASE WHEN data->>'kind' IN ('attendance','report') THEN 'schedule' WHEN data->>'kind'='submission-files' THEN 'homework_submission' ELSE 'portal_record' END) INTO candidate USING value;
-          IF candidate IS NULL THEN RAISE EXCEPTION 'Parent record is outside branch' USING ERRCODE='42501'; END IF;
-        END IF;
-      END IF;
-      IF tenant IS NOT NULL AND TG_TABLE_NAME IN ('portal_record','crm_workspace_record') THEN
-        FOR value IN SELECT jsonb_array_elements_text(COALESCE(data->'content'->'fileIds','[]'::jsonb)) LOOP
-          SELECT id INTO candidate FROM public.file_object WHERE id::text=value;
-          IF candidate IS NULL THEN RAISE EXCEPTION 'File is outside branch' USING ERRCODE='42501'; END IF;
-        END LOOP;
-      END IF;
-      NEW.scope_branch_id:=owner; RETURN NEW;
-    END $$`);
-  const shared = new Set(['permission', 'role', 'role_permission']);
+  for (const t of tables) await applyBranchTableSecurity(q, t);
+  await refreshBranchReadiness(q);
+  await q.query(`GRANT USAGE ON SCHEMA branch_security TO PUBLIC`);
   await q.query(
-    `CREATE OR REPLACE FUNCTION branch_security.enforce_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF branch_security.current_branch() IS NOT NULL AND OLD.scope_branch_id IS DISTINCT FROM branch_security.current_branch() THEN RAISE EXCEPTION 'Shared configuration is read-only' USING ERRCODE='42501'; END IF; RETURN OLD; END $$`,
+    `GRANT SELECT ON branch_security.protected_table,branch_security.reference_rule TO PUBLIC`,
   );
-  for (const t of tables) {
-    const table = `public.${ident(t)}`;
-    const own =
-      t === 'branch'
-        ? `id=branch_security.current_branch()`
-        : `scope_branch_id=branch_security.current_branch()`;
-    const globalRead = shared.has(t)
-      ? ` OR (scope_branch_id IS NULL${t === 'role' ? " AND lower(trim(code)) IN ('teacher','student','branch_admin')" : t === 'role_permission' ? ` AND EXISTS(SELECT 1 FROM public.role r WHERE r.id=role_id)` : ''})`
-      : '';
-    await q.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
-    await q.query(`ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`);
-    for (const action of ['read', 'insert', 'update', 'delete'])
-      await q.query(
-        `DROP POLICY IF EXISTS ${ident('branch_' + action)} ON ${table}`,
-      );
-    await q.query(
-      `CREATE POLICY branch_read ON ${table} FOR SELECT USING (branch_security.current_branch() IS NULL OR (${own})${globalRead})`,
-    );
-    const writable =
-      t === 'permission' ? 'false' : t === 'branch' ? 'false' : own;
-    await q.query(
-      `CREATE POLICY branch_insert ON ${table} FOR INSERT WITH CHECK (branch_security.current_branch() IS NULL OR (${writable}))`,
-    );
-    await q.query(
-      `CREATE POLICY branch_update ON ${table} FOR UPDATE USING (branch_security.current_branch() IS NULL OR (${own})${globalRead}) WITH CHECK (branch_security.current_branch() IS NULL OR (${t === 'permission' ? 'false' : own}))`,
-    );
-    await q.query(
-      `CREATE POLICY branch_delete ON ${table} FOR DELETE USING (branch_security.current_branch() IS NULL OR (${t === 'permission' ? 'false' : own})${globalRead})`,
-    );
-    await q.query(`DROP TRIGGER IF EXISTS branch_scope_write ON ${table}`);
-    await q.query(
-      `CREATE TRIGGER branch_scope_write BEFORE INSERT OR UPDATE ON ${table} FOR EACH ROW EXECUTE FUNCTION branch_security.enforce_write()`,
-    );
-    await q.query(`DROP TRIGGER IF EXISTS branch_scope_delete ON ${table}`);
-    await q.query(
-      `CREATE TRIGGER branch_scope_delete BEFORE DELETE ON ${table} FOR EACH ROW EXECUTE FUNCTION branch_security.enforce_delete()`,
-    );
-  }
+}
+
+export async function refreshBranchReadiness(q: SqlRunner) {
   await q.query(`CREATE OR REPLACE FUNCTION branch_security.ready() RETURNS boolean LANGUAGE sql STABLE AS $$
     SELECT NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND (rolsuper OR rolbypassrls))
       AND EXISTS(SELECT 1 FROM branch_security.protected_table)
       AND NOT EXISTS(SELECT 1 FROM branch_security.protected_table t LEFT JOIN pg_class c ON c.oid=to_regclass('public.'||quote_ident(t.name)) WHERE c.oid IS NULL OR NOT c.relrowsecurity OR NOT c.relforcerowsecurity)
       AND NOT EXISTS(SELECT 1 FROM branch_security.protected_table t WHERE (SELECT count(*) FROM pg_policies p WHERE p.schemaname='public' AND p.tablename=t.name AND p.policyname IN ('branch_read','branch_insert','branch_update','branch_delete'))<>4)
       AND NOT EXISTS(SELECT 1 FROM branch_security.protected_table t WHERE (SELECT count(*) FROM pg_policies p WHERE p.schemaname='public' AND p.tablename=t.name)<>4)
-      AND NOT EXISTS(SELECT 1 FROM branch_security.protected_table t WHERE (SELECT count(*) FROM pg_trigger g WHERE g.tgrelid=to_regclass('public.'||quote_ident(t.name)) AND g.tgname IN ('branch_scope_write','branch_scope_delete') AND g.tgenabled<>'D')<>2)
+      AND NOT EXISTS(SELECT 1 FROM pg_trigger g JOIN branch_security.protected_table t ON g.tgrelid=to_regclass('public.'||quote_ident(t.name)) WHERE NOT g.tgisinternal)
   $$`);
-  await q.query(`GRANT USAGE ON SCHEMA branch_security TO PUBLIC`);
-  await q.query(
-    `GRANT SELECT ON branch_security.protected_table,branch_security.reference_rule TO PUBLIC`,
-  );
 }

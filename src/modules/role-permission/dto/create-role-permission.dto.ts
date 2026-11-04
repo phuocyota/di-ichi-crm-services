@@ -15,4 +15,5 @@ export class CreateRolePermissionDto {
 
 export class UpdateRolePermissionDto extends PartialType(
   CreateRolePermissionDto,
+  { skipNullProperties: false },
 ) {}

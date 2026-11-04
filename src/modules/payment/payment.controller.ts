@@ -18,7 +18,7 @@ import {
 } from '@nestjs/swagger';
 import { User } from 'src/common/decorator/user.decorator';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
-import { Permission } from 'src/crm/permission.decorator';
+import { Permission } from 'src/modules/permission/permission.decorator';
 import { PaymentService } from './payment.service';
 import { CreatePaymentDto, UpdatePaymentDto } from './dto/create-payment.dto';
 import { GetPaymentDto } from './dto/get-payment.dto';

@@ -31,4 +31,6 @@ export class CreateFileObjectDto {
   uploadedBy!: string;
 }
 
-export class UpdateFileObjectDto extends PartialType(CreateFileObjectDto) {}
+export class UpdateFileObjectDto extends PartialType(CreateFileObjectDto, {
+  skipNullProperties: false,
+}) {}

@@ -1,12 +1,12 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { CrmModule } from 'src/crm/crm.module';
+import { ResourceOperationsModule } from 'src/modules/resource-operations.module';
 import { ClassController } from './class.controller';
 import { ClassEntity } from './class.entity';
 import { ClassService } from './class.service';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([ClassEntity]), CrmModule],
+  imports: [TypeOrmModule.forFeature([ClassEntity]), ResourceOperationsModule],
   controllers: [ClassController],
   providers: [ClassService],
   exports: [ClassService],

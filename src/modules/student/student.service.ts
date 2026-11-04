@@ -4,6 +4,7 @@ import { DataSource, Repository, In } from 'typeorm';
 import { UserAccountEntity } from '../user-account/user-account.entity';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { CrmService } from 'src/crm/crm.service';
+import { StudentResourcePolicy } from './student-resource.policy';
 import { StudentEntity } from './student.entity';
 import { CreateStudentDto, UpdateStudentDto } from './dto/create-student.dto';
 import { GetStudentDto } from './dto/get-student.dto';
@@ -15,6 +16,7 @@ export class StudentService {
     readonly studentRepo: Repository<StudentEntity>,
     private readonly crmService: CrmService,
     private readonly dataSource: DataSource,
+    private readonly operations: StudentResourcePolicy,
   ) {}
 
   create(dto: CreateStudentDto, user: JwtPayload) {
@@ -56,7 +58,7 @@ export class StudentService {
   }
 
   createAccount(id: string, email: string, user: JwtPayload) {
-    return this.crmService.createStudentAccount(id, email, user);
+    return this.operations.createStudentAccount(id, email, user);
   }
 
   private async withAccountInfo(students: Record<string, unknown>[]) {

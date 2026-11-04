@@ -28,4 +28,6 @@ export class CreateDocumentDto {
   ownerId!: string;
 }
 
-export class UpdateDocumentDto extends PartialType(CreateDocumentDto) {}
+export class UpdateDocumentDto extends PartialType(CreateDocumentDto, {
+  skipNullProperties: false,
+}) {}

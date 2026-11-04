@@ -18,4 +18,6 @@ export class CreateDepartmentDto {
   status!: string;
 }
 
-export class UpdateDepartmentDto extends PartialType(CreateDepartmentDto) {}
+export class UpdateDepartmentDto extends PartialType(CreateDepartmentDto, {
+  skipNullProperties: false,
+}) {}

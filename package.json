@@ -26,7 +26,8 @@
     "test:branch-db": "node scripts/verify-branch-security.cjs",
     "test:branch-http": "node scripts/verify-branch-http.cjs",
     "test:lesson-library": "node scripts/verify-lesson-library.cjs",
-    "test:lesson-planner": "node scripts/verify-lesson-planner.cjs"
+    "test:lesson-planner": "node scripts/verify-lesson-planner.cjs",
+    "test:shift-report": "node --test --test-reporter=tap -r ts-node/register -r tsconfig-paths/register test/shift-report-foundation.integration.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.1",

@@ -36,4 +36,6 @@ export class CreateDebtScheduleDto {
   note?: string;
 }
 
-export class UpdateDebtScheduleDto extends PartialType(CreateDebtScheduleDto) {}
+export class UpdateDebtScheduleDto extends PartialType(CreateDebtScheduleDto, {
+  skipNullProperties: false,
+}) {}

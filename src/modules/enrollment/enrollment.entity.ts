@@ -1,5 +1,5 @@
 import { Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
-import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 import { StudentEntity } from '../student/student.entity';
 import { ClassEntity } from '../class/class.entity';
 
@@ -8,7 +8,7 @@ import { ClassEntity } from '../class/class.entity';
   unique: true,
   where: 'is_current = true',
 })
-export class EnrollmentEntity extends BaseEntity {
+export class EnrollmentEntity extends BranchScopedEntity {
   @Column({ name: 'student_id', type: 'uuid' })
   studentId!: string;
 

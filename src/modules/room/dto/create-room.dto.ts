@@ -36,4 +36,6 @@ export class CreateRoomDto {
   status!: string;
 }
 
-export class UpdateRoomDto extends PartialType(CreateRoomDto) {}
+export class UpdateRoomDto extends PartialType(CreateRoomDto, {
+  skipNullProperties: false,
+}) {}

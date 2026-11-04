@@ -18,4 +18,6 @@ export class CreateSpecialtyDto {
   status!: string;
 }
 
-export class UpdateSpecialtyDto extends PartialType(CreateSpecialtyDto) {}
+export class UpdateSpecialtyDto extends PartialType(CreateSpecialtyDto, {
+  skipNullProperties: false,
+}) {}

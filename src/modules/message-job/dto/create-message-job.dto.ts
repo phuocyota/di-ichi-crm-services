@@ -29,11 +29,15 @@ export class CreateMessageJobDto {
   status!: MessageJobStatus;
 
   @ApiProperty({ description: 'Trường recipientCount', required: false })
-  @Validator.IsOptional()
+  @Validator.ValidateIf(
+    (_object: unknown, value: unknown) => value !== undefined,
+  )
   @Transformer.Type(() => Number)
   @Validator.IsInt()
   @Validator.Min(0)
   recipientCount?: number;
 }
 
-export class UpdateMessageJobDto extends PartialType(CreateMessageJobDto) {}
+export class UpdateMessageJobDto extends PartialType(CreateMessageJobDto, {
+  skipNullProperties: false,
+}) {}

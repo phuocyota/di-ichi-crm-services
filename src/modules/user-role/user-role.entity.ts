@@ -1,11 +1,11 @@
 import { Column, Entity, Unique, JoinColumn, ManyToOne } from 'typeorm';
-import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 import { UserAccountEntity } from '../user-account/user-account.entity';
 import { RoleEntity } from '../role/role.entity';
 
 @Entity('user_role')
 @Unique('uq_user_role_0', ['userId', 'roleId'])
-export class UserRoleEntity extends BaseEntity {
+export class UserRoleEntity extends BranchScopedEntity {
   @Column({ name: 'user_id', type: 'uuid' })
   userId!: string;
 

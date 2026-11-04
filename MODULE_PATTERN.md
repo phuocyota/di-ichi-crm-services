@@ -5,6 +5,36 @@ Lấy `question-bank` làm mẫu tham khảo.
 
 ---
 
+## Ranh giới nghiệp vụ và CRUD dùng chung
+
+- `src/crm`: CRUD engine và lifecycle contract `ResourcePolicy`.
+- Kiểu/format/required/nullability nằm trong DTO bằng `class-validator`; không viết
+  validator từng field bằng regex/type checks trong CRUD engine.
+- HTTP input validate một lần qua DTO + global `ValidationPipe` trong `main.ts`.
+  CRUD engine không đăng ký DTO registry hoặc gọi validation pipeline lần nữa.
+  Job/import kiểm tra input tại entry point của chính nó trước khi gọi service.
+- Update DTO dùng `PartialType(..., {skipNullProperties:false})`; chỉ nullable
+  field dùng `IsOptional`, default không nullable dùng `ValidateIf` bỏ qua undefined.
+- `src/modules/<resource>`: DTO, entity, API và toàn bộ nghiệp vụ riêng của resource.
+- `src/modules/resource-operations.module.ts`: composition root; cấu hình metadata/entity
+  cho `CrmModule.register()` và đăng ký các policy nghiệp vụ qua Nest providers.
+- Module CRUD import `ResourceOperationsModule` để sử dụng engine đã được cấu hình.
+- Rule riêng dùng `prepareInput`, `beforeCreate`, `beforeUpdate`, `beforeSave`,
+  `afterCreate`, `afterMutation`; không thêm `if (resourceName === ...)` vào engine.
+- Hash/chuẩn hóa đầu vào đặt ở `prepareInput`; các hook kiểm tra/ghi DB dùng
+  `context.manager` để giữ transaction và branch context của request.
+- Luồng nhiều bước như chuyển lịch dự kiến đặt ở service của module tương ứng.
+
+## Ghi dữ liệu không dùng trigger
+
+- Branch/reference guards chạy qua TypeORM subscribers của DataSource ứng dụng.
+- Không tắt listeners hoặc ghi raw SQL cho business mutations; SQL trực tiếp chỉ
+  chịu RLS/FK/CHECK/UNIQUE, không chạy các invariant trong application code.
+- Job/CLI có ghi dữ liệu phải khởi tạo các module/subscriber tương ứng như ứng dụng.
+- Với báo cáo ca: mở transaction, lock/load entity rồi `save`/`remove`; header và
+  revision dùng cùng timestamp, cùng outer transaction. Subscriber kiểm consistency
+  trước outer commit và rollback cả giao dịch nếu không khớp.
+
 ## 📁 Cấu trúc thư mục
 
 ```

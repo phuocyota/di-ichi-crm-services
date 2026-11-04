@@ -1,9 +1,9 @@
 import { Column, Entity, JoinColumn, ManyToOne } from 'typeorm';
-import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 import { MessageJobEntity } from '../message-job/message-job.entity';
 
 @Entity('message_channel')
-export class MessageChannelEntity extends BaseEntity {
+export class MessageChannelEntity extends BranchScopedEntity {
   @Column({ name: 'message_job_id', type: 'uuid' })
   messageJobId!: string;
 

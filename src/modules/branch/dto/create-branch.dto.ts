@@ -23,4 +23,6 @@ export class CreateBranchDto {
   status!: string;
 }
 
-export class UpdateBranchDto extends PartialType(CreateBranchDto) {}
+export class UpdateBranchDto extends PartialType(CreateBranchDto, {
+  skipNullProperties: false,
+}) {}

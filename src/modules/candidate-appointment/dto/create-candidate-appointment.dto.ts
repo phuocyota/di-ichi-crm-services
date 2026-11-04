@@ -51,4 +51,5 @@ export class CreateCandidateAppointmentDto {
 
 export class UpdateCandidateAppointmentDto extends PartialType(
   CreateCandidateAppointmentDto,
+  { skipNullProperties: false },
 ) {}

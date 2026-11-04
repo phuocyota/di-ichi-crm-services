@@ -13,4 +13,6 @@ export class CreatePermissionDto {
   name!: string;
 }
 
-export class UpdatePermissionDto extends PartialType(CreatePermissionDto) {}
+export class UpdatePermissionDto extends PartialType(CreatePermissionDto, {
+  skipNullProperties: false,
+}) {}

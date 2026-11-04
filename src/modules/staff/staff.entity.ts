@@ -1,12 +1,12 @@
 import { Column, Entity, JoinColumn, ManyToOne } from 'typeorm';
-import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 import { BranchEntity } from '../branch/branch.entity';
 import { DepartmentEntity } from '../department/department.entity';
 import { PositionEntity } from '../position/position.entity';
 import { SpecialtyEntity } from '../specialty/specialty.entity';
 
 @Entity('staff')
-export class StaffEntity extends BaseEntity {
+export class StaffEntity extends BranchScopedEntity {
   @Column({ name: 'code', type: 'varchar', unique: true })
   code!: string;
 

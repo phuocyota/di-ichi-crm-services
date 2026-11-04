@@ -6,11 +6,11 @@ import {
   ManyToOne,
   OneToMany,
 } from 'typeorm';
-import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 
 @Entity('library_lesson')
 @Index(['scopeBranchId', 'status'])
-export class LibraryLessonEntity extends BaseEntity {
+export class LibraryLessonEntity extends BranchScopedEntity {
   @Column({ type: 'varchar', length: 300 }) title!: string;
   @Column({ type: 'text', default: '' }) description!: string;
   @Column({ type: 'varchar', default: '' }) subject!: string;
@@ -26,7 +26,7 @@ export class LibraryLessonEntity extends BaseEntity {
 }
 
 @Entity('library_asset')
-export class LibraryAssetEntity extends BaseEntity {
+export class LibraryAssetEntity extends BranchScopedEntity {
   @Column({ name: 'lesson_id', type: 'uuid' }) lessonId!: string;
   @ManyToOne(() => LibraryLessonEntity, (l) => l.assets, {
     onDelete: 'CASCADE',

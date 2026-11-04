@@ -18,4 +18,6 @@ export class CreatePositionDto {
   status!: string;
 }
 
-export class UpdatePositionDto extends PartialType(CreatePositionDto) {}
+export class UpdatePositionDto extends PartialType(CreatePositionDto, {
+  skipNullProperties: false,
+}) {}

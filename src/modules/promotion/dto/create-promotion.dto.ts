@@ -46,4 +46,6 @@ export class CreatePromotionDto {
   status!: string;
 }
 
-export class UpdatePromotionDto extends PartialType(CreatePromotionDto) {}
+export class UpdatePromotionDto extends PartialType(CreatePromotionDto, {
+  skipNullProperties: false,
+}) {}

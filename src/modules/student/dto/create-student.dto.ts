@@ -42,7 +42,9 @@ export class CreateStudentDto {
     description: 'Ngày sinh được suy ra từ năm sinh',
     required: false,
   })
-  @Validator.IsOptional()
+  @Validator.ValidateIf(
+    (_object: unknown, value: unknown) => value !== undefined,
+  )
   @Validator.IsBoolean()
   birthDateEstimated?: boolean;
 
@@ -108,4 +110,6 @@ export class CreateStudentDto {
   deletedAt?: string;
 }
 
-export class UpdateStudentDto extends PartialType(CreateStudentDto) {}
+export class UpdateStudentDto extends PartialType(CreateStudentDto, {
+  skipNullProperties: false,
+}) {}

@@ -23,4 +23,5 @@ export class CreateTransactionScholarshipDto {
 
 export class UpdateTransactionScholarshipDto extends PartialType(
   CreateTransactionScholarshipDto,
+  { skipNullProperties: false },
 ) {}

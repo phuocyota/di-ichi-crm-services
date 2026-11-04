@@ -1,5 +1,5 @@
 import { Check, Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
-import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 import { BranchEntity } from '../branch/branch.entity';
 import { RoomEntity } from '../room/room.entity';
 import { StaffEntity } from '../staff/staff.entity';
@@ -30,7 +30,7 @@ import { StudentEntity } from '../student/student.entity';
   'ck_candidate_appointment_time',
   `"end_at" IS NULL OR "end_at" > "scheduled_at"`,
 )
-export class CandidateAppointmentEntity extends BaseEntity {
+export class CandidateAppointmentEntity extends BranchScopedEntity {
   @Column({ name: 'candidate_id', type: 'uuid', nullable: true })
   candidateId?: string | null;
 

@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { CrmModule } from 'src/crm/crm.module';
+import { ResourceOperationsModule } from 'src/modules/resource-operations.module';
 import { StudentEntity } from '../student/student.entity';
 import { ClassEntity } from '../class/class.entity';
 import { CourseEntity } from '../course/course.entity';
@@ -23,7 +23,7 @@ import { StudentImportService } from './student-import.service';
       CourseEntity,
       StaffEntity,
     ]),
-    CrmModule,
+    ResourceOperationsModule,
   ],
   providers: [StudentImportService],
   exports: [StudentImportService],

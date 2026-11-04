@@ -1,12 +1,15 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { CrmModule } from 'src/crm/crm.module';
+import { ResourceOperationsModule } from 'src/modules/resource-operations.module';
 import { TransactionPromotionController } from './transaction-promotion.controller';
 import { TransactionPromotionEntity } from './transaction-promotion.entity';
 import { TransactionPromotionService } from './transaction-promotion.service';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([TransactionPromotionEntity]), CrmModule],
+  imports: [
+    TypeOrmModule.forFeature([TransactionPromotionEntity]),
+    ResourceOperationsModule,
+  ],
   controllers: [TransactionPromotionController],
   providers: [TransactionPromotionService],
   exports: [TransactionPromotionService],

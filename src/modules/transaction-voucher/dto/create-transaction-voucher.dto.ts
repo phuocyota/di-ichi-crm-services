@@ -23,4 +23,5 @@ export class CreateTransactionVoucherDto {
 
 export class UpdateTransactionVoucherDto extends PartialType(
   CreateTransactionVoucherDto,
+  { skipNullProperties: false },
 ) {}

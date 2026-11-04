@@ -54,4 +54,6 @@ export class CreateUserAccountDto {
   password!: string;
 }
 
-export class UpdateUserAccountDto extends PartialType(CreateUserAccountDto) {}
+export class UpdateUserAccountDto extends PartialType(CreateUserAccountDto, {
+  skipNullProperties: false,
+}) {}

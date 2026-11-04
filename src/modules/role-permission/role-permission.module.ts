@@ -1,12 +1,15 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { CrmModule } from 'src/crm/crm.module';
+import { ResourceOperationsModule } from 'src/modules/resource-operations.module';
 import { RolePermissionController } from './role-permission.controller';
 import { RolePermissionEntity } from './role-permission.entity';
 import { RolePermissionService } from './role-permission.service';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([RolePermissionEntity]), CrmModule],
+  imports: [
+    TypeOrmModule.forFeature([RolePermissionEntity]),
+    ResourceOperationsModule,
+  ],
   controllers: [RolePermissionController],
   providers: [RolePermissionService],
   exports: [RolePermissionService],

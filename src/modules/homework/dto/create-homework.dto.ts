@@ -38,4 +38,6 @@ export class CreateHomeworkDto {
   note?: string;
 }
 
-export class UpdateHomeworkDto extends PartialType(CreateHomeworkDto) {}
+export class UpdateHomeworkDto extends PartialType(CreateHomeworkDto, {
+  skipNullProperties: false,
+}) {}

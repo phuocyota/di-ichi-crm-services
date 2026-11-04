@@ -1,9 +1,9 @@
 import { Column, Entity, JoinColumn, ManyToOne } from 'typeorm';
-import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 import { UserAccountEntity } from '../user-account/user-account.entity';
 
 @Entity('audit_log')
-export class AuditLogEntity extends BaseEntity {
+export class AuditLogEntity extends BranchScopedEntity {
   @Column({ name: 'actor_user_id', type: 'uuid', nullable: true })
   actorUserId?: string | null;
 

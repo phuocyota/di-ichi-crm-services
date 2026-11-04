@@ -38,4 +38,6 @@ export class CreateAuditLogDto {
   note?: string;
 }
 
-export class UpdateAuditLogDto extends PartialType(CreateAuditLogDto) {}
+export class UpdateAuditLogDto extends PartialType(CreateAuditLogDto, {
+  skipNullProperties: false,
+}) {}

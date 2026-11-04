@@ -13,6 +13,8 @@ import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { SuccessResponseInterceptor } from 'src/common/interceptors/success-response.interceptor';
 import { CRM_ENTITIES, CRM_ENTITY_MAP as E } from '../entities';
 import { UserStatus } from '../user-account/user-account.enum';
+import { createResourceServices } from '../../../test/support/create-resource-services';
+import { ScheduleOperationsService } from '../schedule/schedule-operations.service';
 import { WorkspaceController } from './workspace.controller';
 import { WorkspaceService } from './workspace.service';
 import { WorkspaceRecordEntity } from './workspace-record.entity';
@@ -163,6 +165,10 @@ describe('CRM workspace API persistence and aggregation', () => {
       controllers: [WorkspaceController],
       providers: [
         WorkspaceService,
+        {
+          provide: ScheduleOperationsService,
+          useValue: createResourceServices(db).schedules,
+        },
         { provide: DataSource, useValue: db },
         { provide: APP_GUARD, useClass: AuthGuard },
       ],

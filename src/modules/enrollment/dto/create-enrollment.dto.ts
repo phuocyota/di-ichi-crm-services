@@ -34,7 +34,9 @@ export class CreateEnrollmentDto {
   reason?: string;
 
   @ApiProperty({ description: 'Trường isCurrent', required: false })
-  @Validator.IsOptional()
+  @Validator.ValidateIf(
+    (_object: unknown, value: unknown) => value !== undefined,
+  )
   @Transformer.Transform(({ value }: { value: unknown }): unknown =>
     value === 'true' ? true : value === 'false' ? false : value,
   )
@@ -42,4 +44,6 @@ export class CreateEnrollmentDto {
   isCurrent?: boolean;
 }
 
-export class UpdateEnrollmentDto extends PartialType(CreateEnrollmentDto) {}
+export class UpdateEnrollmentDto extends PartialType(CreateEnrollmentDto, {
+  skipNullProperties: false,
+}) {}

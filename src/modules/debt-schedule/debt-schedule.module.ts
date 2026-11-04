@@ -1,12 +1,15 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { CrmModule } from 'src/crm/crm.module';
+import { ResourceOperationsModule } from 'src/modules/resource-operations.module';
 import { DebtScheduleController } from './debt-schedule.controller';
 import { DebtScheduleEntity } from './debt-schedule.entity';
 import { DebtScheduleService } from './debt-schedule.service';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([DebtScheduleEntity]), CrmModule],
+  imports: [
+    TypeOrmModule.forFeature([DebtScheduleEntity]),
+    ResourceOperationsModule,
+  ],
   controllers: [DebtScheduleController],
   providers: [DebtScheduleService],
   exports: [DebtScheduleService],

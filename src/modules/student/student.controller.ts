@@ -25,7 +25,7 @@ import {
 } from '@nestjs/swagger';
 import { User } from 'src/common/decorator/user.decorator';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
-import { Permission } from 'src/crm/permission.decorator';
+import { Permission } from 'src/modules/permission/permission.decorator';
 import { Roles } from 'src/common/decorator/roles.decorator';
 import { RolesGuard } from 'src/common/guard/roles.guard';
 import { UserType } from 'src/common/enum/user-type.enum';

@@ -1,8 +1,8 @@
 import { Column, Entity } from 'typeorm';
-import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 
 @Entity('course')
-export class CourseEntity extends BaseEntity {
+export class CourseEntity extends BranchScopedEntity {
   @Column({ name: 'code', type: 'varchar', unique: true })
   code!: string;
 

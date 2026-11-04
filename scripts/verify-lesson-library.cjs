@@ -18,6 +18,7 @@ const { CRM_ENTITIES, CRM_ENTITY_MAP: E } = require('../src/modules/entities');
 const { installBranchSecurity } = require('../src/database/branch-security');
 const { CreateLessonLibrary1793404800000 } = require('../src/database/migrations/1793404800000-CreateLessonLibrary');
 const { BranchTransactionService } = require('../src/common/branch-scope/branch-transaction.service');
+const { BranchScopeModule } = require('../src/common/branch-scope/branch-scope.module');
 const { BranchScopeInterceptor } = require('../src/common/branch-scope/branch-scope.interceptor');
 const { AuthGuard } = require('../src/common/guard/auth.guard');
 const { SuccessResponseInterceptor } = require('../src/common/interceptors/success-response.interceptor');
@@ -72,14 +73,37 @@ const { LessonLibraryModule } = require('../src/modules/lesson-library/lesson-li
     class TestDatabaseModule {}
     Global()(TestDatabaseModule);
     Module({ providers: [{ provide: DataSource, useValue: db }], exports: [DataSource] })(TestDatabaseModule);
-    const module = await Test.createTestingModule({ imports: [TestDatabaseModule, LessonLibraryModule] }).compile();
+    const module = await Test.createTestingModule({ imports: [TestDatabaseModule, BranchScopeModule, LessonLibraryModule] }).compile();
     // Imported feature modules resolve DataSource from the global DB module in production.
     app = module.createNestApplication();
-    const transactions = new BranchTransactionService(db); transactions.onModuleInit();
+    const transactions = module.get(BranchTransactionService);
     app.useGlobalGuards(new AuthGuard(new Reflector(), db));
     app.useGlobalPipes(new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }));
     app.useGlobalInterceptors(new BranchScopeInterceptor(transactions), new SuccessResponseInterceptor());
     await app.init();
+    // Shared ORM stamping: plain save, bulk insert, isolated branch contexts,
+    // cross-branch rejection, and RLS rejection when ORM validation is bypassed.
+    const courses = db.getRepository(E.course);
+    for (const suffix of ['A', 'B']) {
+      const branchId = fixtures[suffix].branch.id;
+      const entity = await transactions.run(branchId, () => courses.save({ code: 'SCOPE-' + suffix, name: 'Scope', status: 'active' }));
+      assert.equal(entity.scopeBranchId, branchId); checks++;
+      assert.equal((await courses.findOneByOrFail({ id: entity.id })).scopeBranchId, branchId); checks++;
+    }
+    await transactions.run(fixtures.A.branch.id, () => courses.insert([
+      { code: 'SCOPE-BULK-1', name: 'Bulk', status: 'active' },
+      { code: 'SCOPE-BULK-2', name: 'Bulk', status: 'active', scopeBranchId: null },
+    ]));
+    for (const code of ['SCOPE-BULK-1', 'SCOPE-BULK-2']) {
+      assert.equal((await courses.findOneByOrFail({ code })).scopeBranchId, fixtures.A.branch.id); checks++;
+    }
+    await assert.rejects(
+      transactions.run(fixtures.A.branch.id, () => courses.save({ code: 'SCOPE-WRONG', name: 'Wrong', status: 'active', scopeBranchId: fixtures.B.branch.id })),
+      e => e.getStatus?.() === 403,
+    );
+    assert.equal(await courses.countBy({ code: 'SCOPE-WRONG' }), 0); checks++;
+    await assert.rejects(transactions.run(fixtures.A.branch.id, () => courses.createQueryBuilder().insert().values({ code: 'SCOPE-DB', name: 'Bypass', status: 'active' }).callListeners(false).execute()), e => e.driverError?.code === '42501');
+    assert.equal(await courses.countBy({code:'SCOPE-DB'}),0); checks++;
     const http = app.getHttpServer();
     const call = async (method, path, token, body, status = 200) => {
       let r = request(http)[method]('/lesson-library' + path);

@@ -65,4 +65,6 @@ export class CreateScoreDto {
   note?: string;
 }
 
-export class UpdateScoreDto extends PartialType(CreateScoreDto) {}
+export class UpdateScoreDto extends PartialType(CreateScoreDto, {
+  skipNullProperties: false,
+}) {}

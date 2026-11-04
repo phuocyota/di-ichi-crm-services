@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { CrmService } from 'src/crm/crm.service';
+import { ClassOperationsService } from './class-operations.service';
 import { ClassEntity } from './class.entity';
 import {
   CreateClassDto,
@@ -19,19 +20,20 @@ export class ClassService {
     readonly classRepo: Repository<ClassEntity>,
     private readonly crmService: CrmService,
     private readonly dataSource: DataSource,
+    private readonly operations: ClassOperationsService,
   ) {}
 
   create(dto: CreateClassDto, user: JwtPayload) {
     return this.crmService.create('class', { ...dto }, user);
   }
   previewPlan(id: string, user: JwtPayload) {
-    return this.crmService.previewClassPlan(id, user);
+    return this.operations.previewClassPlan(id, user);
   }
   createTeacher(id: string, dto: QuickClassTeacherDto, user: JwtPayload) {
-    return this.crmService.createClassTeacher(id, dto, user);
+    return this.operations.createClassTeacher(id, dto, user);
   }
   convertPlan(id: string, dto: ConvertClassPlanDto, user: JwtPayload) {
-    return this.crmService.convertClassPlan(id, dto, user);
+    return this.operations.convertClassPlan(id, dto, user);
   }
 
   findAll(query: GetClassDto) {

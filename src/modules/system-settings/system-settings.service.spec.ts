@@ -10,7 +10,7 @@ import request from 'supertest';
 import * as jwt from 'jsonwebtoken';
 import { compare } from 'bcryptjs';
 import { CRM_ENTITIES, CRM_ENTITY_MAP as E } from '../entities';
-import { CrmSeedService } from 'src/crm/crm-seed.service';
+import { PermissionSeedService } from 'src/modules/permission/permission-seed.service';
 import { AuthGuard } from 'src/common/guard/auth.guard';
 import { SuccessResponseInterceptor } from 'src/common/interceptors/success-response.interceptor';
 import { UserType } from 'src/common/enum/user-type.enum';
@@ -90,7 +90,7 @@ describe('System Settings real database and HTTP workflow', () => {
     await db.query(
       'CREATE UNIQUE INDEX uq_user_email_normalized ON "user" (LOWER(BTRIM(email)))',
     );
-    await new CrmSeedService(db).onApplicationBootstrap();
+    await new PermissionSeedService(db).onApplicationBootstrap();
     await db.getRepository(E.role).save({ code: 'student', name: 'Học sinh' });
     const branch = await db
       .getRepository(E.branch)

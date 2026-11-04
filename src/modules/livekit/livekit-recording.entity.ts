@@ -1,5 +1,5 @@
 import { Column, Entity, Index, JoinColumn, ManyToOne, Unique } from 'typeorm';
-import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 import { FileObjectEntity } from '../file-object/file-object.entity';
 import { LiveKitRecordingStatus } from './livekit.enum';
 import { LiveKitSessionEntity } from './livekit-session.entity';
@@ -7,7 +7,7 @@ import { LiveKitSessionEntity } from './livekit-session.entity';
 @Entity('livekit_recording')
 @Unique('uq_livekit_recording_egress', ['egressId'])
 @Index('idx_livekit_recording_session_status', ['livekitSessionId', 'status'])
-export class LiveKitRecordingEntity extends BaseEntity {
+export class LiveKitRecordingEntity extends BranchScopedEntity {
   @Column({ name: 'livekit_session_id', type: 'uuid' })
   livekitSessionId!: string;
 

@@ -1,10 +1,11 @@
 import { Injectable, OnApplicationBootstrap } from '@nestjs/common';
 import { DataSource, In } from 'typeorm';
-import { CRM_RESOURCES } from './crm.resources';
+import { CRM_RESOURCES } from '../resource-definitions';
 import { CRM_ENTITY_MAP } from 'src/modules/entities';
+import { SHIFT_REPORT_PERMISSIONS } from '../shift-report/shift-report.permissions';
 
 @Injectable()
-export class CrmSeedService implements OnApplicationBootstrap {
+export class PermissionSeedService implements OnApplicationBootstrap {
   constructor(private readonly dataSource: DataSource) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -22,12 +23,15 @@ export class CrmSeedService implements OnApplicationBootstrap {
       const role = (await roleRepo.findOneByOrFail({
         code: 'super_admin',
       })) as { id: string };
-      const definitions = CRM_RESOURCES.flatMap((resource) =>
-        ['read', 'create', 'update', 'delete'].map((action) => ({
-          code: `${resource.name}.${action}`,
-          name: `${action} ${resource.label}`,
-        })),
-      );
+      const definitions = [
+        ...CRM_RESOURCES.flatMap((resource) =>
+          ['read', 'create', 'update', 'delete'].map((action) => ({
+            code: `${resource.name}.${action}`,
+            name: `${action} ${resource.label}`,
+          })),
+        ),
+        ...SHIFT_REPORT_PERMISSIONS.map((permission) => ({ ...permission })),
+      ];
       await permissionRepo.upsert(definitions, ['code']);
       const permissions = (await permissionRepo.findBy({
         code: In(definitions.map((definition) => definition.code)),

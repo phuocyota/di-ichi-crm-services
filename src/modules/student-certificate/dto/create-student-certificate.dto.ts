@@ -58,4 +58,5 @@ export class CreateStudentCertificateDto {
 
 export class UpdateStudentCertificateDto extends PartialType(
   CreateStudentCertificateDto,
+  { skipNullProperties: false },
 ) {}

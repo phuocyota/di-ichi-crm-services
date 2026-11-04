@@ -55,4 +55,5 @@ export class CreateHomeworkSubmissionDto {
 
 export class UpdateHomeworkSubmissionDto extends PartialType(
   CreateHomeworkSubmissionDto,
+  { skipNullProperties: false },
 ) {}

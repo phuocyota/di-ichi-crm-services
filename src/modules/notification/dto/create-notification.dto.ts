@@ -33,4 +33,6 @@ export class CreateNotificationDto {
   readAt?: string;
 }
 
-export class UpdateNotificationDto extends PartialType(CreateNotificationDto) {}
+export class UpdateNotificationDto extends PartialType(CreateNotificationDto, {
+  skipNullProperties: false,
+}) {}

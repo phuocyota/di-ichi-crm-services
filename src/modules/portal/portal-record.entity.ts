@@ -1,11 +1,11 @@
 import { Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
-import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 import { ClassEntity } from '../class/class.entity';
 import type { PortalContent } from './portal.types';
 
 @Entity('portal_record')
 @Index('idx_portal_record_class_kind', ['classId', 'kind'])
-export class PortalRecordEntity extends BaseEntity {
+export class PortalRecordEntity extends BranchScopedEntity {
   @Column({ name: 'class_id', type: 'uuid', nullable: true }) classId!:
     string | null;
   @ManyToOne(() => ClassEntity, { onDelete: 'CASCADE', nullable: true })

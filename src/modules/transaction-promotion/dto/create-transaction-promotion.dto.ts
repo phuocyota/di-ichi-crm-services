@@ -23,4 +23,5 @@ export class CreateTransactionPromotionDto {
 
 export class UpdateTransactionPromotionDto extends PartialType(
   CreateTransactionPromotionDto,
+  { skipNullProperties: false },
 ) {}

@@ -1,10 +1,10 @@
 import { Column, Entity, JoinColumn, ManyToOne } from 'typeorm';
-import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 import { FinanceTransactionEntity } from '../finance-transaction/finance-transaction.entity';
 import { DebtScheduleStatus } from './debt-schedule.enum';
 
 @Entity('debt_schedule')
-export class DebtScheduleEntity extends BaseEntity {
+export class DebtScheduleEntity extends BranchScopedEntity {
   @Column({ name: 'transaction_id', type: 'uuid' })
   transactionId!: string;
 

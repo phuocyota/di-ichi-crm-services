@@ -1,10 +1,10 @@
 import { Column, Entity, JoinColumn, ManyToOne } from 'typeorm';
-import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 import { MessageJobEntity } from '../message-job/message-job.entity';
 import { MessageDeliveryStatus } from './message-recipient.enum';
 
 @Entity('message_recipient')
-export class MessageRecipientEntity extends BaseEntity {
+export class MessageRecipientEntity extends BranchScopedEntity {
   @Column({ name: 'message_job_id', type: 'uuid' })
   messageJobId!: string;
 

@@ -18,7 +18,7 @@ import {
 } from '@nestjs/swagger';
 import { User } from 'src/common/decorator/user.decorator';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
-import { Permission } from 'src/crm/permission.decorator';
+import { Permission } from 'src/modules/permission/permission.decorator';
 import { ScoreService } from './score.service';
 import { CreateScoreDto, UpdateScoreDto } from './dto/create-score.dto';
 import { GetScoreDto } from './dto/get-score.dto';

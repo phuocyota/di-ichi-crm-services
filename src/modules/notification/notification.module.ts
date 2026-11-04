@@ -1,12 +1,15 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { CrmModule } from 'src/crm/crm.module';
+import { ResourceOperationsModule } from 'src/modules/resource-operations.module';
 import { NotificationController } from './notification.controller';
 import { NotificationEntity } from './notification.entity';
 import { NotificationService } from './notification.service';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([NotificationEntity]), CrmModule],
+  imports: [
+    TypeOrmModule.forFeature([NotificationEntity]),
+    ResourceOperationsModule,
+  ],
   controllers: [NotificationController],
   providers: [NotificationService],
   exports: [NotificationService],

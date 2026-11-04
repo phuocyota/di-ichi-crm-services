@@ -1,5 +1,5 @@
 import { Column, Entity, Unique, JoinColumn, ManyToOne } from 'typeorm';
-import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 import { HomeworkEntity } from '../homework/homework.entity';
 import { StudentEntity } from '../student/student.entity';
 import { UserAccountEntity } from '../user-account/user-account.entity';
@@ -7,7 +7,7 @@ import { HomeworkSubmissionStatus } from './homework-submission.enum';
 
 @Entity('homework_submission')
 @Unique('uq_homework_submission_0', ['homeworkId', 'studentId'])
-export class HomeworkSubmissionEntity extends BaseEntity {
+export class HomeworkSubmissionEntity extends BranchScopedEntity {
   @Column({ name: 'homework_id', type: 'uuid' })
   homeworkId!: string;
 

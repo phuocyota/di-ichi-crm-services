@@ -20,4 +20,5 @@ export class CreateAttendanceRecordDto {
 
 export class UpdateAttendanceRecordDto extends PartialType(
   CreateAttendanceRecordDto,
+  { skipNullProperties: false },
 ) {}

@@ -13,6 +13,10 @@ export class BranchTransactionService implements OnModuleInit {
 
   constructor(private readonly db: DataSource) {}
 
+  get branchId(): string | undefined {
+    return this.current.getStore()?.branchId;
+  }
+
   onModuleInit() {
     this.native = this.db.createQueryRunner.bind(
       this.db,

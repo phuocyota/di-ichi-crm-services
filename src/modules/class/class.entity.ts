@@ -1,10 +1,10 @@
 import { Column, Entity, JoinColumn, ManyToOne } from 'typeorm';
-import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 import { CourseEntity } from '../course/course.entity';
 import type { ClassSchedulePlan } from './class-schedule-plan';
 
 @Entity('class')
-export class ClassEntity extends BaseEntity {
+export class ClassEntity extends BranchScopedEntity {
   @Column({ name: 'planned_schedule', type: 'jsonb', nullable: true })
   plannedSchedule?: ClassSchedulePlan | null;
   @Column({ name: 'code', type: 'varchar', unique: true })

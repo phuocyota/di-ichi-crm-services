@@ -18,7 +18,7 @@ import {
 } from '@nestjs/swagger';
 import { User } from 'src/common/decorator/user.decorator';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
-import { Permission } from 'src/crm/permission.decorator';
+import { Permission } from 'src/modules/permission/permission.decorator';
 import { CreatePotentialCandidateDto } from './dto/create-potential-candidate.dto';
 import { GetPotentialCandidateDto } from './dto/get-potential-candidate.dto';
 import { GetPotentialCandidateOptionsDto } from './dto/get-potential-candidate-options.dto';

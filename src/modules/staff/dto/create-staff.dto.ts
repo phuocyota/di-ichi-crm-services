@@ -115,4 +115,6 @@ export class CreateStaffDto {
   deletedAt?: string;
 }
 
-export class UpdateStaffDto extends PartialType(CreateStaffDto) {}
+export class UpdateStaffDto extends PartialType(CreateStaffDto, {
+  skipNullProperties: false,
+}) {}

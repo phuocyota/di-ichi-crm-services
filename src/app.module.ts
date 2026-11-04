@@ -11,8 +11,8 @@ import { AppService } from './app.service';
 import { AllExceptionsFilter } from './common/filter/all-exceptions.filter';
 import { AuthGuard } from './common/guard/auth.guard';
 import { RequestLoggerMiddleware } from './common/middleware/request-logger-middleware';
-import { CrmModule } from './crm/crm.module';
-import { PermissionGuard } from './crm/permission.guard';
+import { ResourceOperationsModule } from './modules/resource-operations.module';
+import { PermissionGuard } from './modules/permission/permission.guard';
 import { dataSourceOptions } from './database/data-source';
 import { CRM_MODULES } from './modules/modules';
 import { AuthModule } from './modules/auth/auth.module';
@@ -25,6 +25,7 @@ import { PortalModule } from './modules/portal/portal.module';
 import { SystemSettingsModule } from './modules/system-settings/system-settings.module';
 import { WorkspaceModule } from './modules/workspace/workspace.module';
 import { LessonLibraryModule } from './modules/lesson-library/lesson-library.module';
+import { ShiftReportModule } from './modules/shift-report/shift-report.module';
 
 @Module({
   imports: [
@@ -32,7 +33,7 @@ import { LessonLibraryModule } from './modules/lesson-library/lesson-library.mod
     TypeOrmModule.forRoot(dataSourceOptions),
     BranchScopeModule,
     RealtimeModule,
-    CrmModule,
+    ResourceOperationsModule,
     AuthModule,
     DashboardModule,
     PotentialCandidateModule,
@@ -43,6 +44,7 @@ import { LessonLibraryModule } from './modules/lesson-library/lesson-library.mod
     SystemSettingsModule,
     WorkspaceModule,
     LessonLibraryModule,
+    ShiftReportModule,
     ...CRM_MODULES,
   ],
   controllers: [AppController],

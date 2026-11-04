@@ -36,4 +36,6 @@ export class CreateRefundDto {
   status!: string;
 }
 
-export class UpdateRefundDto extends PartialType(CreateRefundDto) {}
+export class UpdateRefundDto extends PartialType(CreateRefundDto, {
+  skipNullProperties: false,
+}) {}

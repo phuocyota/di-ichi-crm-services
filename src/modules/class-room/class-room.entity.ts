@@ -1,11 +1,11 @@
 import { Column, Entity, Unique, JoinColumn, ManyToOne } from 'typeorm';
-import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 import { ClassEntity } from '../class/class.entity';
 import { RoomEntity } from '../room/room.entity';
 
 @Entity('class_room')
 @Unique('uq_class_room_0', ['classId', 'roomId'])
-export class ClassRoomEntity extends BaseEntity {
+export class ClassRoomEntity extends BranchScopedEntity {
   @Column({ name: 'class_id', type: 'uuid' })
   classId!: string;
 

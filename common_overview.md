@@ -1,5 +1,12 @@
 # Tổng quan và hướng dẫn sử dụng `src/common`
 
+> Index kiến trúc và pipeline cập nhật ngày 04/11/2026:
+> [System Documentation](docs/system/SYSTEM_OVERVIEW.md),
+> [Authorization](docs/system/AUTHORIZATION.md) và
+> [Reusability Map](docs/system/REUSABILITY_MAP.md).
+> Khi dùng các helper cũ bên dưới, đối chiếu caller thực tế và technical debt;
+> không mặc định BaseService hoặc AuthorizationMiddleware đang được runtime sử dụng.
+
 ## 1. Mục đích
 
 `src/common` chứa các thành phần dùng chung cho toàn bộ ứng dụng NestJS: entity/DTO nền, xác thực và phân quyền, chuẩn hóa response/lỗi, transaction, mapping dữ liệu, enum, hằng số và tiện ích mảng.

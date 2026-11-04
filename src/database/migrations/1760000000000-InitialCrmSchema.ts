@@ -7,7 +7,7 @@ import {
   TableIndex,
   TableUnique,
 } from 'typeorm';
-import { CRM_RESOURCES } from '../../crm/crm.resources';
+import { CRM_RESOURCES } from '../../modules/resource-definitions';
 
 export class InitialCrmSchema1760000000000 implements MigrationInterface {
   name = 'InitialCrmSchema1760000000000';

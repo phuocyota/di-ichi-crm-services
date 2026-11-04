@@ -44,12 +44,6 @@ export class CreateLessonLibrary1793404800000 implements MigrationInterface {
           await q.query(
             `CREATE POLICY ${name} ON ${table} FOR ${action} ${condition} (branch_security.current_branch() IS NULL OR scope_branch_id=branch_security.current_branch())${action === 'UPDATE' ? ' WITH CHECK (branch_security.current_branch() IS NULL OR scope_branch_id=branch_security.current_branch())' : ''}`,
           );
-        await q.query(
-          `CREATE TRIGGER branch_scope_write BEFORE INSERT OR UPDATE ON ${table} FOR EACH ROW EXECUTE FUNCTION branch_security.enforce_write()`,
-        );
-        await q.query(
-          `CREATE TRIGGER branch_scope_delete BEFORE DELETE ON ${table} FOR EACH ROW EXECUTE FUNCTION branch_security.enforce_delete()`,
-        );
       }
       await q.query(
         `INSERT INTO branch_security.reference_rule(source_table,source_column,target_table) VALUES ('library_asset','lesson_id','library_lesson') ON CONFLICT DO NOTHING`,

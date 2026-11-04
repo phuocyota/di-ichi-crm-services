@@ -11,7 +11,7 @@ import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { CRM_ENTITY_MAP as E } from '../entities';
 import { WorkspaceRecordEntity } from './workspace-record.entity';
 import { WorkspaceRecordDto, WorkspaceNotifyDto } from './workspace.dto';
-import { CrmService } from 'src/crm/crm.service';
+import { ScheduleOperationsService } from '../schedule/schedule-operations.service';
 import { PortalRecordEntity } from '../portal/portal-record.entity';
 import { PortalAttendanceDto } from '../portal/portal.dto';
 import { metrics, Row, Snapshot } from './workspace.metrics';
@@ -97,10 +97,13 @@ const resources = {
 
 @Injectable()
 export class WorkspaceService {
-  constructor(private readonly db: DataSource) {}
+  constructor(
+    private readonly db: DataSource,
+    private readonly schedules: ScheduleOperationsService,
+  ) {}
   async createSchedules(user: JwtPayload, inputs: Row[]) {
     this.admin(user);
-    return new CrmService(this.db).createSchedules(inputs, user);
+    return this.schedules.createSchedules(inputs, user);
   }
   async notify(user: JwtPayload, dto: WorkspaceNotifyDto) {
     this.admin(user);

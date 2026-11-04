@@ -10,7 +10,7 @@ import { User } from 'src/common/decorator/user.decorator';
 import { UserType } from 'src/common/enum/user-type.enum';
 import { RolesGuard } from 'src/common/guard/roles.guard';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
-import { Permission } from 'src/crm/permission.decorator';
+import { Permission } from 'src/modules/permission/permission.decorator';
 import { DashboardService } from './dashboard.service';
 import { CrmDashboardService } from './crm-dashboard.service';
 import { GetCrmDashboardDto } from './dto/crm-dashboard.dto';

@@ -111,4 +111,5 @@ export class CreateClassDto {
 
 export class UpdateClassDto extends PartialType(
   OmitType(CreateClassDto, ['weeklySchedule', 'repeatUntilEnd'] as const),
+  { skipNullProperties: false },
 ) {}

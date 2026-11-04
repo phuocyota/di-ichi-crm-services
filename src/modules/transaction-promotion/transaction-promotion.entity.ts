@@ -1,10 +1,10 @@
 import { Column, Entity, JoinColumn, ManyToOne } from 'typeorm';
-import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 import { FinanceTransactionEntity } from '../finance-transaction/finance-transaction.entity';
 import { PromotionEntity } from '../promotion/promotion.entity';
 
 @Entity('transaction_promotion')
-export class TransactionPromotionEntity extends BaseEntity {
+export class TransactionPromotionEntity extends BranchScopedEntity {
   @Column({ name: 'transaction_id', type: 'uuid' })
   transactionId!: string;
 

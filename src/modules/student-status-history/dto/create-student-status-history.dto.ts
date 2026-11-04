@@ -49,4 +49,5 @@ export class CreateStudentStatusHistoryDto {
 
 export class UpdateStudentStatusHistoryDto extends PartialType(
   CreateStudentStatusHistoryDto,
+  { skipNullProperties: false },
 ) {}

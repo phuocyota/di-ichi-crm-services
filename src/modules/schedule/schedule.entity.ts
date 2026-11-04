@@ -1,5 +1,5 @@
 import { Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
-import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 import { ClassEntity } from '../class/class.entity';
 import { StaffEntity } from '../staff/staff.entity';
 import { RoomEntity } from '../room/room.entity';
@@ -10,7 +10,7 @@ import { UserAccountEntity } from '../user-account/user-account.entity';
 @Entity('schedule')
 @Index('idx_schedule_0', ['teacherId', 'startAt', 'endAt'])
 @Index('idx_schedule_1', ['roomId', 'startAt', 'endAt'])
-export class ScheduleEntity extends BaseEntity {
+export class ScheduleEntity extends BranchScopedEntity {
   @Column({ name: 'class_id', type: 'uuid' })
   classId!: string;
 

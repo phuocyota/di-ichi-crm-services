@@ -58,4 +58,5 @@ export class CreateFinanceTransactionDto {
 
 export class UpdateFinanceTransactionDto extends PartialType(
   CreateFinanceTransactionDto,
+  { skipNullProperties: false },
 ) {}

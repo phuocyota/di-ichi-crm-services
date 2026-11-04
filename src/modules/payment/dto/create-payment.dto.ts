@@ -56,4 +56,6 @@ export class CreatePaymentDto {
   note?: string;
 }
 
-export class UpdatePaymentDto extends PartialType(CreatePaymentDto) {}
+export class UpdatePaymentDto extends PartialType(CreatePaymentDto, {
+  skipNullProperties: false,
+}) {}

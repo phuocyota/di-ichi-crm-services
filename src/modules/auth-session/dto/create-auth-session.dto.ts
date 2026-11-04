@@ -37,4 +37,6 @@ export class CreateAuthSessionDto {
   refreshToken!: string;
 }
 
-export class UpdateAuthSessionDto extends PartialType(CreateAuthSessionDto) {}
+export class UpdateAuthSessionDto extends PartialType(CreateAuthSessionDto, {
+  skipNullProperties: false,
+}) {}

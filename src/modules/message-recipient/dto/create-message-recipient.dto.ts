@@ -40,4 +40,5 @@ export class CreateMessageRecipientDto {
 
 export class UpdateMessageRecipientDto extends PartialType(
   CreateMessageRecipientDto,
+  { skipNullProperties: false },
 ) {}

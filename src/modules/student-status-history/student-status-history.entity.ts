@@ -1,11 +1,11 @@
 import { Column, Entity, JoinColumn, ManyToOne } from 'typeorm';
-import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 import { StudentEntity } from '../student/student.entity';
 import { UserAccountEntity } from '../user-account/user-account.entity';
 import { StudentStatus } from 'src/common/enum/student-status.enum';
 
 @Entity('student_status_history')
-export class StudentStatusHistoryEntity extends BaseEntity {
+export class StudentStatusHistoryEntity extends BranchScopedEntity {
   @Column({ name: 'student_id', type: 'uuid' })
   studentId!: string;
 

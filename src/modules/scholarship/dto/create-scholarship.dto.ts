@@ -46,4 +46,6 @@ export class CreateScholarshipDto {
   status!: string;
 }
 
-export class UpdateScholarshipDto extends PartialType(CreateScholarshipDto) {}
+export class UpdateScholarshipDto extends PartialType(CreateScholarshipDto, {
+  skipNullProperties: false,
+}) {}

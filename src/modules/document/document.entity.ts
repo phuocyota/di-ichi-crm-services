@@ -1,10 +1,10 @@
 import { Column, Entity, JoinColumn, ManyToOne } from 'typeorm';
-import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 import { FileObjectEntity } from '../file-object/file-object.entity';
 import { UserAccountEntity } from '../user-account/user-account.entity';
 
 @Entity('document')
-export class DocumentEntity extends BaseEntity {
+export class DocumentEntity extends BranchScopedEntity {
   @Column({ name: 'file_id', type: 'uuid' })
   fileId!: string;
 

@@ -29,7 +29,9 @@ export class CreateStaffCertificateDto {
   expiresAt?: string;
 
   @ApiProperty({ description: 'Trường noExpiration', required: false })
-  @Validator.IsOptional()
+  @Validator.ValidateIf(
+    (_object: unknown, value: unknown) => value !== undefined,
+  )
   @Transformer.Transform(({ value }: { value: unknown }): unknown =>
     value === 'true' ? true : value === 'false' ? false : value,
   )
@@ -49,4 +51,5 @@ export class CreateStaffCertificateDto {
 
 export class UpdateStaffCertificateDto extends PartialType(
   CreateStaffCertificateDto,
+  { skipNullProperties: false },
 ) {}

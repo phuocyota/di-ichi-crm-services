@@ -18,7 +18,7 @@ import {
 } from '@nestjs/swagger';
 import { User } from 'src/common/decorator/user.decorator';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
-import { Permission } from 'src/crm/permission.decorator';
+import { Permission } from 'src/modules/permission/permission.decorator';
 import { RoomService } from './room.service';
 import { CreateRoomDto, UpdateRoomDto } from './dto/create-room.dto';
 import { GetRoomDto } from './dto/get-room.dto';

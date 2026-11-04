@@ -1,12 +1,12 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { CrmModule } from 'src/crm/crm.module';
+import { ResourceOperationsModule } from 'src/modules/resource-operations.module';
 import { RoleController } from './role.controller';
 import { RoleEntity } from './role.entity';
 import { RoleService } from './role.service';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([RoleEntity]), CrmModule],
+  imports: [TypeOrmModule.forFeature([RoleEntity]), ResourceOperationsModule],
   controllers: [RoleController],
   providers: [RoleService],
   exports: [RoleService],

@@ -5,9 +5,13 @@
 > Nguồn sự thật kỹ thuật: `src/crm/crm.resources.ts`, các entity trong
 > `src/modules/*/*.entity.ts` và migration trong `src/database/migrations`.
 >
-> Schema hiện có **49 bảng**. Tất cả bảng kế thừa các cột chung `id` (UUID,
-> PK), `created_at`, `updated_at`, `created_by` và `updated_by`. Các sơ đồ dưới
-> đây chỉ lặp lại cột audit khi cần làm rõ quan hệ.
+> Cập nhật inventory source ngày 04/11/2026: **58 bảng có ORM entity** và
+> **3 bảng infrastructure** được khai báo trong migrations/helper, chưa xác minh
+> database thực tế. Các entity kế thừa `id` (UUID, PK), `created_at`, `updated_at`,
+> `created_by`, `updated_by` và `scope_branch_id`; bảng infrastructure không
+> kế thừa BaseEntity. Dictionary hiện tại và giới hạn xác minh nằm tại
+> [Database Schema](docs/system/DATABASE_SCHEMA.md). Các sơ đồ bên dưới là
+> tài liệu ERD chuyên đề trước đây, không thay thế inventory đầy đủ hiện tại.
 
 ## 1. ERD lõi: học viên, nhân sự, lớp và lịch học
 

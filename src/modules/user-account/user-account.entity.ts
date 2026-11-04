@@ -1,5 +1,5 @@
 import { Column, Entity, Unique, JoinColumn, ManyToOne, Index } from 'typeorm';
-import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 import { StaffEntity } from '../staff/staff.entity';
 import { StudentEntity } from '../student/student.entity';
 import { UserStatus } from './user-account.enum';
@@ -8,7 +8,7 @@ import { UserStatus } from './user-account.enum';
 @Index('uq_user_email_normalized', { synchronize: false })
 @Unique('uq_user_0', ['staffId'])
 @Unique('uq_user_student', ['studentId'])
-export class UserAccountEntity extends BaseEntity {
+export class UserAccountEntity extends BranchScopedEntity {
   @Column({ name: 'staff_id', type: 'uuid', nullable: true })
   staffId?: string | null;
 

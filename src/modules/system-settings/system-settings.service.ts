@@ -16,7 +16,8 @@ import {
 import { hash } from 'bcryptjs';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { UserType } from 'src/common/enum/user-type.enum';
-import { CRM_RESOURCES } from 'src/crm/crm.resources';
+import { CRM_RESOURCES } from 'src/modules/resource-definitions';
+import { SHIFT_REPORT_PERMISSION_GROUPS } from '../shift-report/shift-report.permissions';
 import { CRM_ENTITY_MAP as E } from '../entities';
 import { UserStatus } from '../user-account/user-account.enum';
 import { SettingsEmployeeDto, SettingsRoleDto } from './system-settings.dto';
@@ -144,7 +145,10 @@ export class SystemSettingsService {
       positions,
       specialties,
       auditLogs,
-      modules: CRM_RESOURCES.map((r) => ({ key: r.name, label: r.label })),
+      modules: [
+        ...CRM_RESOURCES.map((r) => ({ key: r.name, label: r.label })),
+        ...SHIFT_REPORT_PERMISSION_GROUPS,
+      ],
       currentUserId: user.userId,
     };
   }

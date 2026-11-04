@@ -48,4 +48,6 @@ export class CreateVoucherDto {
   status!: string;
 }
 
-export class UpdateVoucherDto extends PartialType(CreateVoucherDto) {}
+export class UpdateVoucherDto extends PartialType(CreateVoucherDto, {
+  skipNullProperties: false,
+}) {}

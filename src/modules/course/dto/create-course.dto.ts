@@ -52,4 +52,6 @@ export class CreateCourseDto {
   status!: string;
 }
 
-export class UpdateCourseDto extends PartialType(CreateCourseDto) {}
+export class UpdateCourseDto extends PartialType(CreateCourseDto, {
+  skipNullProperties: false,
+}) {}

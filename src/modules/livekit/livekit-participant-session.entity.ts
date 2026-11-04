@@ -1,5 +1,5 @@
 import { Column, Entity, Index, JoinColumn, ManyToOne, Unique } from 'typeorm';
-import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 import { UserAccountEntity } from '../user-account/user-account.entity';
 import { LiveKitSessionEntity } from './livekit-session.entity';
 
@@ -11,7 +11,7 @@ import { LiveKitSessionEntity } from './livekit-session.entity';
 ])
 @Index('idx_livekit_participant_session_user', ['userId', 'joinedAt'])
 @Unique('uq_livekit_participant_sid', ['livekitParticipantSid'])
-export class LiveKitParticipantSessionEntity extends BaseEntity {
+export class LiveKitParticipantSessionEntity extends BranchScopedEntity {
   @Column({ name: 'livekit_session_id', type: 'uuid' })
   livekitSessionId!: string;
 

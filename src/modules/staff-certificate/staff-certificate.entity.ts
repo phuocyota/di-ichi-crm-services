@@ -1,10 +1,10 @@
 import { Column, Entity, JoinColumn, ManyToOne } from 'typeorm';
-import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 import { StaffEntity } from '../staff/staff.entity';
 import { FileObjectEntity } from '../file-object/file-object.entity';
 
 @Entity('staff_certificate')
-export class StaffCertificateEntity extends BaseEntity {
+export class StaffCertificateEntity extends BranchScopedEntity {
   @Column({ name: 'staff_id', type: 'uuid' })
   staffId!: string;
 

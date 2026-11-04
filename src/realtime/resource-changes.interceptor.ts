@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { mergeMap, Observable } from 'rxjs';
 import { DataSource } from 'typeorm';
-import { CRM_RESOURCES } from 'src/crm/crm.resources';
+import { CRM_RESOURCES } from 'src/modules/resource-definitions';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { RESOURCE_CHANGES_CHANNEL } from './realtime-events.service';
 const resources = new Set([

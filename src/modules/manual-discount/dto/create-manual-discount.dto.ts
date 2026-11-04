@@ -28,4 +28,5 @@ export class CreateManualDiscountDto {
 
 export class UpdateManualDiscountDto extends PartialType(
   CreateManualDiscountDto,
+  { skipNullProperties: false },
 ) {}

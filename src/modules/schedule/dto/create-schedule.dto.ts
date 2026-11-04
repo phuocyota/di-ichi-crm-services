@@ -63,4 +63,6 @@ export class CreateScheduleDto {
   cancelledAt?: string;
 }
 
-export class UpdateScheduleDto extends PartialType(CreateScheduleDto) {}
+export class UpdateScheduleDto extends PartialType(CreateScheduleDto, {
+  skipNullProperties: false,
+}) {}

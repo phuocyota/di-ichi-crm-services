@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const root = resolve(import.meta.dirname, '..');
-const { CRM_RESOURCES } = require(resolve(root, 'src/crm/crm.resources.ts'));
+const { CRM_RESOURCES } = require(resolve(root, 'src/modules/resource-definitions.ts'));
 const outputRoot = resolve(root, 'src/modules');
 const commonFields = new Set([
   'id',
@@ -83,7 +83,7 @@ const relationName = (property) => {
 
 const validatorDecorators = (column, optional) => {
   const lines = [];
-  if (optional) lines.push('  @Validator.IsOptional()');
+  if (optional) lines.push(column.nullable ? '  @Validator.IsOptional()' : '  @Validator.ValidateIf((_object: unknown, value: unknown) => value !== undefined)');
   if (column.type === 'enum')
     lines.push(`  @Validator.IsEnum(${column.enumName})`);
   else if (column.values)
@@ -108,6 +108,8 @@ const validatorDecorators = (column, optional) => {
       "  @Transformer.Transform(({ value }: { value: unknown }): unknown => value === 'true' ? true : value === 'false' ? false : value)",
       '  @Validator.IsBoolean()',
     );
+  else if (column.type === 'time')
+    lines.push('  @Validator.IsString()', '  @Validator.Matches(/^([01]\\d|2[0-3]):[0-5]\\d(:[0-5]\\d)?$/)');
   else if (['date', 'timestamptz'].includes(column.type))
     lines.push('  @Validator.IsDateString()');
   else if (column.type === 'jsonb') lines.push('  @Validator.IsObject()');
@@ -236,7 +238,7 @@ for (const resource of CRM_RESOURCES) {
   }
   writeFileSync(
     resolve(dtoDir, `create-${resource.route}.dto.ts`),
-    `${createFields.some((field) => field.includes('@Transformer.')) ? "import * as Transformer from 'class-transformer';\n" : ''}import * as Validator from 'class-validator';\nimport { ApiProperty, PartialType } from '@nestjs/swagger';\n${dtoEnumImport}\nexport class Create${className}Dto {\n${createFields.join('\n\n')}\n}\n\nexport class Update${className}Dto extends PartialType(Create${className}Dto) {}\n`,
+    `${createFields.some((field) => field.includes('@Transformer.')) ? "import * as Transformer from 'class-transformer';\n" : ''}import * as Validator from 'class-validator';\nimport { ApiProperty, PartialType } from '@nestjs/swagger';\n${dtoEnumImport}\nexport class Create${className}Dto {\n${createFields.join('\n\n')}\n}\n\nexport class Update${className}Dto extends PartialType(Create${className}Dto, { skipNullProperties: false }) {}\n`,
   );
 
   const responseFields = resource.columns
@@ -270,12 +272,12 @@ for (const resource of CRM_RESOURCES) {
 
   writeFileSync(
     resolve(dir, `${resource.route}.controller.ts`),
-    `import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';\nimport { ApiBearerAuth, ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';\nimport { User } from 'src/common/decorator/user.decorator';\nimport type { JwtPayload } from 'src/common/interface/jwt-payload.interface';\nimport { Permission } from 'src/crm/permission.decorator';\nimport { ${className}Service } from './${resource.route}.service';\nimport { Create${className}Dto, Update${className}Dto } from './dto/create-${resource.route}.dto';\nimport { Get${className}Dto } from './dto/get-${resource.route}.dto';\nimport { ${className}ListResponseDto, ${className}ResponseDto } from './dto/${resource.route}.dto';\n\n@ApiTags('${resource.label}')\n@ApiBearerAuth('access-token')\n@Controller('${resource.route}')\nexport class ${className}Controller {\n  constructor(private readonly ${resource.name}Service: ${className}Service) {}\n\n  @Post()\n  @Permission('${resource.name}.create')\n  @ApiOperation({ summary: 'Tạo ${resource.label}' })\n  @ApiCreatedResponse({ type: ${className}ResponseDto })\n  create(@Body() dto: Create${className}Dto, @User() user: JwtPayload) {\n    return this.${resource.name}Service.create(dto, user);\n  }\n\n  @Get()\n  @Permission('${resource.name}.read')\n  @ApiOperation({ summary: 'Lấy danh sách ${resource.label}' })\n  @ApiOkResponse({ type: ${className}ListResponseDto })\n  findAll(@Query() query: Get${className}Dto) {\n    return this.${resource.name}Service.findAll(query);\n  }\n\n  @Get(':id')\n  @Permission('${resource.name}.read')\n  @ApiOperation({ summary: 'Lấy chi tiết ${resource.label}' })\n  @ApiOkResponse({ type: ${className}ResponseDto })\n  findOne(@Param('id', ParseUUIDPipe) id: string) {\n    return this.${resource.name}Service.findOne(id);\n  }\n\n  @Patch(':id')\n  @Permission('${resource.name}.update')\n  @ApiOperation({ summary: 'Cập nhật ${resource.label}' })\n  @ApiOkResponse({ type: ${className}ResponseDto })\n  update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: Update${className}Dto, @User() user: JwtPayload) {\n    return this.${resource.name}Service.update(id, dto, user);\n  }\n\n  @Delete(':id')\n  @Permission('${resource.name}.delete')\n  @ApiOperation({ summary: 'Xóa ${resource.label}' })\n  @ApiOkResponse({ type: ${className}ResponseDto })\n  remove(@Param('id', ParseUUIDPipe) id: string) {\n    return this.${resource.name}Service.remove(id);\n  }\n}\n`,
+    `import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';\nimport { ApiBearerAuth, ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';\nimport { User } from 'src/common/decorator/user.decorator';\nimport type { JwtPayload } from 'src/common/interface/jwt-payload.interface';\nimport { Permission } from 'src/modules/permission/permission.decorator';\nimport { ${className}Service } from './${resource.route}.service';\nimport { Create${className}Dto, Update${className}Dto } from './dto/create-${resource.route}.dto';\nimport { Get${className}Dto } from './dto/get-${resource.route}.dto';\nimport { ${className}ListResponseDto, ${className}ResponseDto } from './dto/${resource.route}.dto';\n\n@ApiTags('${resource.label}')\n@ApiBearerAuth('access-token')\n@Controller('${resource.route}')\nexport class ${className}Controller {\n  constructor(private readonly ${resource.name}Service: ${className}Service) {}\n\n  @Post()\n  @Permission('${resource.name}.create')\n  @ApiOperation({ summary: 'Tạo ${resource.label}' })\n  @ApiCreatedResponse({ type: ${className}ResponseDto })\n  create(@Body() dto: Create${className}Dto, @User() user: JwtPayload) {\n    return this.${resource.name}Service.create(dto, user);\n  }\n\n  @Get()\n  @Permission('${resource.name}.read')\n  @ApiOperation({ summary: 'Lấy danh sách ${resource.label}' })\n  @ApiOkResponse({ type: ${className}ListResponseDto })\n  findAll(@Query() query: Get${className}Dto) {\n    return this.${resource.name}Service.findAll(query);\n  }\n\n  @Get(':id')\n  @Permission('${resource.name}.read')\n  @ApiOperation({ summary: 'Lấy chi tiết ${resource.label}' })\n  @ApiOkResponse({ type: ${className}ResponseDto })\n  findOne(@Param('id', ParseUUIDPipe) id: string) {\n    return this.${resource.name}Service.findOne(id);\n  }\n\n  @Patch(':id')\n  @Permission('${resource.name}.update')\n  @ApiOperation({ summary: 'Cập nhật ${resource.label}' })\n  @ApiOkResponse({ type: ${className}ResponseDto })\n  update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: Update${className}Dto, @User() user: JwtPayload) {\n    return this.${resource.name}Service.update(id, dto, user);\n  }\n\n  @Delete(':id')\n  @Permission('${resource.name}.delete')\n  @ApiOperation({ summary: 'Xóa ${resource.label}' })\n  @ApiOkResponse({ type: ${className}ResponseDto })\n  remove(@Param('id', ParseUUIDPipe) id: string) {\n    return this.${resource.name}Service.remove(id);\n  }\n}\n`,
   );
 
   writeFileSync(
     resolve(dir, `${resource.route}.module.ts`),
-    `import { Module } from '@nestjs/common';\nimport { TypeOrmModule } from '@nestjs/typeorm';\nimport { CrmModule } from 'src/crm/crm.module';\nimport { ${className}Controller } from './${resource.route}.controller';\nimport { ${entityName} } from './${resource.route}.entity';\nimport { ${className}Service } from './${resource.route}.service';\n\n@Module({\n  imports: [TypeOrmModule.forFeature([${entityName}]), CrmModule],\n  controllers: [${className}Controller],\n  providers: [${className}Service],\n  exports: [${className}Service],\n})\nexport class ${className}Module {}\n`,
+    `import { Module } from '@nestjs/common';\nimport { TypeOrmModule } from '@nestjs/typeorm';\nimport { ResourceOperationsModule } from 'src/modules/resource-operations.module';\nimport { ${className}Controller } from './${resource.route}.controller';\nimport { ${entityName} } from './${resource.route}.entity';\nimport { ${className}Service } from './${resource.route}.service';\n\n@Module({\n  imports: [TypeOrmModule.forFeature([${entityName}]), ResourceOperationsModule],\n  controllers: [${className}Controller],\n  providers: [${className}Service],\n  exports: [${className}Service],\n})\nexport class ${className}Module {}\n`,
   );
 }
 

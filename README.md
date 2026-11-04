@@ -27,12 +27,30 @@
 
 ## Di-Ichi CRM
 
-Ứng dụng cung cấp CRUD cho 49 resource CRM. Mỗi resource có thư mục riêng tại
+Ứng dụng cung cấp CRUD cho 50 resource CRM. Mỗi resource có thư mục riêng tại
 `src/modules`, gồm entity, DTO, service, controller và module theo
-`MODULE_PATTERN.md`. Registry `src/crm/crm.resources.ts` giữ metadata chung cho
-migration và các nghiệp vụ liên bảng. Mỗi resource có các endpoint `POST`,
+`MODULE_PATTERN.md`. Registry `src/modules/resource-definitions.ts` giữ metadata
+resource cho migration và CRUD. `src/crm` chỉ chứa engine CRUD và lifecycle hooks. HTTP input được validate tại
+DTO qua global `ValidationPipe`/`class-validator`; các policy/service nghiệp vụ nằm tại module sở hữu
+(`class`, `schedule`, `student`, `staff`, `user-account`, `finance-transaction`, ...).
+`ResourceOperationsModule` cấu hình engine và đăng ký các policy. Các hook ghi dữ
+liệu chạy trong cùng transaction với CRUD; không thêm rule riêng theo resource
+vào `CrmService`. Mỗi resource có các endpoint `POST`,
 `GET`, `GET /:id`, `PATCH /:id` và `DELETE /:id`; tài liệu OpenAPI nằm tại
 `/swagger` khi ứng dụng chạy.
+
+Toàn bộ trigger nghiệp vụ đã chuyển sang application code. `BranchWriteGuard`
+kiểm tra branch/reference; `PortalReferenceSubscriber` kiểm tra owner/file JSON;
+`ShiftReportIntegritySubscriber` kiểm tra bất biến, transition và consistency trước
+outer commit. Ghi dữ liệu dùng TypeORM có subscriber: báo cáo ca bắt buộc transaction
+và load + `save`/`remove`; không dùng raw SQL hoặc `callListeners(false)` cho business
+writes. SQL trực tiếp không chạy business guards. RLS và FK/CHECK/UNIQUE vẫn nằm
+ở PostgreSQL; trigger nội bộ của foreign key được giữ nguyên.
+
+Migration `ReplaceApplicationTriggers1793923200000` gỡ trigger cũ và cập nhật RLS
+readiness. `./deploy.sh` tự dừng workers trước migration này, rồi khởi động code mới;
+lần chuyển đổi có maintenance downtime để tránh worker cũ ghi khi DB đã gỡ trigger.
+Không có thay đổi nào được áp dụng lên DB production chỉ bằng việc sửa source.
 
 Sao chép `.env.example` thành `.env` và cấu hình PostgreSQL trước khi khởi
 động. TypeORM dùng `synchronize: false`; lệnh deploy build ứng dụng, chạy
@@ -51,6 +69,14 @@ npm run generate:crud
 
 Role `super_admin` và các permission theo mẫu `resource.action` được tự động
 seed khi ứng dụng khởi động.
+
+### System Documentation
+
+Bắt đầu tại [System Overview](docs/system/SYSTEM_OVERVIEW.md): kiến trúc,
+65 module, 58 entity, 355 HTTP endpoint, database dictionary, business flows,
+authorization, integrations, reuse map và technical debt. Số liệu này được
+đối chiếu từ source ngày 04/11/2026; chưa xác minh schema/deployment thực tế.
+Phạm vi kiểm chứng chi tiết ở [Verification](docs/system/VERIFICATION.md).
 
 ### Deploy API và Socket.IO
 

@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { CrmModule } from 'src/crm/crm.module';
+import { ResourceOperationsModule } from 'src/modules/resource-operations.module';
 import { TransactionScholarshipController } from './transaction-scholarship.controller';
 import { TransactionScholarshipEntity } from './transaction-scholarship.entity';
 import { TransactionScholarshipService } from './transaction-scholarship.service';
@@ -8,7 +8,7 @@ import { TransactionScholarshipService } from './transaction-scholarship.service
 @Module({
   imports: [
     TypeOrmModule.forFeature([TransactionScholarshipEntity]),
-    CrmModule,
+    ResourceOperationsModule,
   ],
   controllers: [TransactionScholarshipController],
   providers: [TransactionScholarshipService],

@@ -1,5 +1,5 @@
 import { Column, Entity, Unique, JoinColumn, ManyToOne } from 'typeorm';
-import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 import { PaymentEntity } from '../payment/payment.entity';
 import { FinanceTransactionEntity } from '../finance-transaction/finance-transaction.entity';
 import { UserAccountEntity } from '../user-account/user-account.entity';
@@ -7,7 +7,7 @@ import { ReceiptStatus } from './receipt.enum';
 
 @Entity('receipt')
 @Unique('uq_receipt_0', ['paymentId'])
-export class ReceiptEntity extends BaseEntity {
+export class ReceiptEntity extends BranchScopedEntity {
   @Column({ name: 'code', type: 'varchar', unique: true })
   code!: string;
 

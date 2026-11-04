@@ -1,12 +1,12 @@
 import { Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
-import { BaseEntity } from 'src/common/sql/base.entity';
+import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 import { BranchEntity } from '../branch/branch.entity';
 import { UserAccountEntity } from '../user-account/user-account.entity';
 import { StudentStatus } from 'src/common/enum/student-status.enum';
 
 @Entity('student')
 @Index('idx_student_assigned_sale_user', ['assignedSaleUserId'])
-export class StudentEntity extends BaseEntity {
+export class StudentEntity extends BranchScopedEntity {
   @Column({ name: 'code', type: 'varchar', unique: true })
   code!: string;
 

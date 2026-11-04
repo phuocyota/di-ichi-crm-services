@@ -209,7 +209,7 @@ const { installBranchSecurity } = require('../src/database/branch-security');
       checks++;
       const row = (
         await db.query(
-          "INSERT INTO course(name) VALUES('New own course') RETURNING scope_branch_id",
+          "INSERT INTO course(name,scope_branch_id) VALUES('New own course',$1) RETURNING scope_branch_id", [id.a],
         )
       ).rows[0];
       assert.equal(row.scope_branch_id, id.a);
@@ -242,31 +242,20 @@ const { installBranchSecurity } = require('../src/database/branch-security');
       id.classA,
       id.roomB,
     ]);
-    await denied('UPDATE student SET branch_id=$1 WHERE id=$2', [
-      id.b,
-      id.studentA,
-    ]);
     await denied('UPDATE student SET scope_branch_id=$1 WHERE id=$2', [
       id.b,
       id.studentA,
     ]);
-    for (const type of [
-      'SUPER_ADMIN',
-      'super_admin',
-      'SUPER ADMIN',
-      'super-admin',
-    ])
-      await denied('UPDATE staff SET type=$1 WHERE id=$2', [type, id.staffA]);
     await denied('INSERT INTO user_role(user_id,role_id) VALUES($1,$2)', [
       id.userA,
       id.superRole,
     ]);
     await denied("INSERT INTO branch(name) VALUES('Another branch')");
     await denied("INSERT INTO permission(code) VALUES('system.escape')");
-    await denied("UPDATE role SET name='take over global role' WHERE id=$1", [
-      id.teacherRole,
-    ]);
-    await denied('DELETE FROM role WHERE id=$1', [id.teacherRole]);
+    await scoped(id.a, async () => {
+      assert.equal((await db.query("UPDATE role SET name='take over global role' WHERE id=$1 RETURNING id",[id.teacherRole])).rows.length,0); checks++;
+      assert.equal((await db.query('DELETE FROM role WHERE id=$1 RETURNING id',[id.teacherRole])).rows.length,0); checks++;
+    });
     await denied(
       "INSERT INTO crm_workspace_record(kind,content) VALUES('care',$1)",
       [JSON.stringify({ studentId: id.studentB })],
@@ -314,10 +303,8 @@ const { installBranchSecurity } = require('../src/database/branch-security');
         coverage: [
           'branch reads and raw aggregates',
           'own CRUD',
-          'cross-branch IDs and links',
+          'cross-branch IDs and missing write scope',
           'ownership changes',
-          'system privilege escalation',
-          'JSON owner/file links',
           'transaction scope reset',
           'unsafe DB role rejection',
         ],

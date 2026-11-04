@@ -1,11 +1,11 @@
-﻿import { ForbiddenException } from '@nestjs/common';
-import { DataSource, EntityManager } from 'typeorm';
+import { ForbiddenException } from '@nestjs/common';
 import { UserType } from 'src/common/enum/user-type.enum';
-import { StudentEntity } from 'src/modules/student/student.entity';
-import { UserRoleEntity } from 'src/modules/user-role/user-role.entity';
-import { UserAccountEntity } from 'src/modules/user-account/user-account.entity';
 import { RoleEntity } from 'src/modules/role/role.entity';
-import { CrmService } from './crm.service';
+import { StudentEntity } from 'src/modules/student/student.entity';
+import { UserAccountEntity } from 'src/modules/user-account/user-account.entity';
+import { UserRoleEntity } from 'src/modules/user-role/user-role.entity';
+import { DataSource, EntityManager } from 'typeorm';
+import { createResourceServices } from '../../../test/support/create-resource-services';
 
 const adminId = '11111111-1111-4111-8111-111111111111';
 const saleId = '22222222-2222-4222-8222-222222222222';
@@ -50,6 +50,7 @@ function setup() {
           ? userRepo
           : entity === RoleEntity
             ? {
+                findOneBy: jest.fn().mockResolvedValue(null),
                 upsert: jest.fn(),
                 findOneByOrFail: () =>
                   Promise.resolve({
@@ -68,7 +69,8 @@ function setup() {
     student,
     studentRepo,
     transaction,
-    service: new CrmService({ transaction } as unknown as DataSource),
+    service: createResourceServices({ transaction } as unknown as DataSource)
+      .crm,
   };
 }
 describe('Student Sale persistence through CRM write path', () => {

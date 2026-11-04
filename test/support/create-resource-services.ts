@@ -1,0 +1,34 @@
+import { DataSource } from 'typeorm';
+import { CrmService } from '../../src/crm/crm.service';
+import { AuditLogCleanup } from '../../src/modules/audit-log/resource-cleanup';
+import { AuthSessionResourcePolicy } from '../../src/modules/auth-session/auth-session-resource.policy';
+import { ClassOperationsService } from '../../src/modules/class/class-operations.service';
+import { CRM_ENTITY_MAP } from '../../src/modules/entities';
+import { FinanceResourcePolicy } from '../../src/modules/finance-transaction/finance-resource.policy';
+import { MessageRecipientCleanup } from '../../src/modules/message-recipient/resource-cleanup';
+import { ReceiptResourcePolicy } from '../../src/modules/receipt/receipt-resource.policy';
+import { CRM_RESOURCES } from '../../src/modules/resource-definitions';
+import { registerResourceValidation } from '../../src/modules/resource-validation';
+import { ScheduleOperationsService } from '../../src/modules/schedule/schedule-operations.service';
+import { ScoreResourcePolicy } from '../../src/modules/score/score-resource.policy';
+import { StaffResourcePolicy } from '../../src/modules/staff/staff-resource.policy';
+import { StudentResourcePolicy } from '../../src/modules/student/student-resource.policy';
+import { AccountProvisioningService } from '../../src/modules/user-account/account-provisioning.service';
+import { UserAccountResourcePolicy } from '../../src/modules/user-account/user-account-resource.policy';
+export function createResourceServices(db: DataSource) {
+  const crm = new CrmService(db, CRM_RESOURCES, CRM_ENTITY_MAP);
+  const accounts = new AccountProvisioningService();
+  const schedules = new ScheduleOperationsService(crm);
+  const classes = new ClassOperationsService(crm, accounts, schedules);
+  const students = new StudentResourcePolicy(crm, accounts);
+  new StaffResourcePolicy(crm, accounts);
+  new UserAccountResourcePolicy(crm, accounts);
+  new AuthSessionResourcePolicy(crm);
+  new FinanceResourcePolicy(crm);
+  new ScoreResourcePolicy(crm);
+  new ReceiptResourcePolicy(crm);
+  new AuditLogCleanup(crm);
+  new MessageRecipientCleanup(crm);
+  registerResourceValidation(crm);
+  return { crm, accounts, schedules, classes, students };
+}

@@ -3,6 +3,7 @@
 require('ts-node/register');
 require('tsconfig-paths/register');
 require('reflect-metadata');
+const { BranchScopeModule } = require('../src/common/branch-scope/branch-scope.module');
 const { PGlite } = require('@electric-sql/pglite');
 const { PGLiteSocketServer } = require('@electric-sql/pglite-socket');
 const { DataSource } = require('typeorm');
@@ -21,7 +22,7 @@ const {
   BranchScopeInterceptor,
 } = require('../src/common/branch-scope/branch-scope.interceptor');
 const { AuthGuard } = require('../src/common/guard/auth.guard');
-const { PermissionGuard } = require('../src/crm/permission.guard');
+const { PermissionGuard } = require('../src/modules/permission/permission.guard');
 const {
   AllExceptionsFilter,
 } = require('../src/common/filter/all-exceptions.filter');
@@ -217,6 +218,7 @@ const {
     })(TestDatabase);
     const imports = [
       TestDatabase,
+      BranchScopeModule,
       ...[
         'student',
         'class',
@@ -234,7 +236,6 @@ const {
     const module = await Test.createTestingModule({
       imports,
       providers: [
-        BranchTransactionService,
         { provide: APP_GUARD, useClass: AuthGuard },
         { provide: APP_GUARD, useClass: PermissionGuard },
         { provide: APP_INTERCEPTOR, useClass: BranchScopeInterceptor },
@@ -757,7 +758,7 @@ const {
       await db
         .getRepository(E.userAccount)
         .countBy({ staffId: teacherRequestId }),
-      0,
+      1,
     );
     assert.ok(
       !(await get('/workspace/schedule-alerts')).body.data.some(

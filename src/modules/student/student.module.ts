@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { CrmModule } from 'src/crm/crm.module';
+import { ResourceOperationsModule } from 'src/modules/resource-operations.module';
 import { StudentController } from './student.controller';
 import { StudentEntity } from './student.entity';
 import { StudentOperationsService } from './student-operations.service';
@@ -11,7 +11,7 @@ import { StudentImportModule } from '../student-import/student-import.module';
 @Module({
   imports: [
     TypeOrmModule.forFeature([StudentEntity]),
-    CrmModule,
+    ResourceOperationsModule,
     StudentImportModule,
   ],
   controllers: [StudentController],
