@@ -7,11 +7,12 @@ import {
 import {
   AccessToken,
   RoomServiceClient,
-  type Room,
-  type ParticipantInfo,
-  WebhookReceiver,
   TwirpError,
+  WebhookReceiver,
+  type ParticipantInfo,
+  type Room,
 } from 'livekit-server-sdk';
+import { BaseService } from 'src/common/sql/base.service';
 import type {
   LiveKitParticipantPermissions,
   LiveKitParticipantTokenOptions,
@@ -26,7 +27,7 @@ interface LiveKitCredentials {
 }
 
 @Injectable()
-export class LiveKitService {
+export class LiveKitService extends BaseService {
   private readonly logger = new Logger(LiveKitService.name);
 
   getPublicUrl() {

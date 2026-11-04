@@ -1,40 +1,34 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import {
+  BaseService,
+  CrudPage,
+  ResourceCrudArguments,
+} from 'src/common/sql/base.service';
 import { CrmService } from 'src/crm/crm.service';
-import { MessageRecipientEntity } from './message-recipient.entity';
+import { Repository } from 'typeorm';
 import {
   CreateMessageRecipientDto,
   UpdateMessageRecipientDto,
 } from './dto/create-message-recipient.dto';
 import { GetMessageRecipientDto } from './dto/get-message-recipient.dto';
+import { MessageRecipientEntity } from './message-recipient.entity';
 
 @Injectable()
-export class MessageRecipientService {
+export class MessageRecipientService extends BaseService<
+  Record<string, unknown>,
+  CrudPage<Record<string, unknown>>,
+  ResourceCrudArguments<
+    CreateMessageRecipientDto,
+    UpdateMessageRecipientDto,
+    GetMessageRecipientDto
+  >
+> {
   constructor(
     @InjectRepository(MessageRecipientEntity)
     readonly messageRecipientRepo: Repository<MessageRecipientEntity>,
-    private readonly crmService: CrmService,
-  ) {}
-
-  create(dto: CreateMessageRecipientDto, user: JwtPayload) {
-    return this.crmService.create('messageRecipient', { ...dto }, user);
-  }
-
-  findAll(query: GetMessageRecipientDto) {
-    return this.crmService.findAll('messageRecipient', { ...query });
-  }
-
-  findOne(id: string) {
-    return this.crmService.findOne('messageRecipient', id);
-  }
-
-  update(id: string, dto: UpdateMessageRecipientDto, user: JwtPayload) {
-    return this.crmService.update('messageRecipient', id, { ...dto }, user);
-  }
-
-  remove(id: string) {
-    return this.crmService.remove('messageRecipient', id);
+    crmService: CrmService,
+  ) {
+    super({ resource: 'messageRecipient', engine: crmService });
   }
 }

@@ -5,7 +5,7 @@
 > [Authorization](docs/system/AUTHORIZATION.md) và
 > [Reusability Map](docs/system/REUSABILITY_MAP.md).
 > Khi dùng các helper cũ bên dưới, đối chiếu caller thực tế và technical debt;
-> không mặc định BaseService hoặc AuthorizationMiddleware đang được runtime sử dụng.
+> BaseService là contract CRUD bắt buộc cho các service; transaction helper rời đã được gộp về TypeORM/BaseService.
 
 ## 1. Mục đích
 
@@ -31,7 +31,7 @@ src/common/
 ├── interceptors/   Log response và bọc response thành công
 ├── interface/      Kiểu JwtPayload
 ├── middleware/     Log request; middleware auth cũ
-├── sql/            BaseEntity và BaseService
+├── sql/            BaseEntity, BaseService và branch scope metadata
 └── utils/          Mapping DTO và so sánh mảng
 ```
 
@@ -161,9 +161,9 @@ Nếu không có `@Roles()` thì `RolesGuard` cho qua. Nếu user không tồn t
 
 Các vai trò hiện có: `ADMIN`, `TEACHER`, `STUDENT`, `KINH_DOANH`.
 
-### 4.4 `AuthorizationMiddleware`
+### 4.4 Luồng xác thực
 
-`authorization.middleware.ts` cũng xác thực JWT nhưng **hiện không được đăng ký** trong `AppModule`; ứng dụng đang dùng `AuthGuard`. Không nên đăng ký đồng thời cả hai vì sẽ xác thực lặp, và hai implementation còn khác nhau về fallback của `JWT_SECRET`.
+Ứng dụng dùng `AuthGuard`. AuthorizationMiddleware cũ không có registration/caller và đã được xoá để tránh hai implementation xác thực JWT khác nhau.
 
 ## 5. Entity, DTO và service nền
 
@@ -200,54 +200,25 @@ export class SubjectResponseDto extends BaseDto {
 
 `MaxCodeResponseDto` mô tả response `{ maxCode: number }` cho Swagger.
 
-### 5.3 `BaseService<T>`
+### 5.3 BaseService
 
-Kế thừa service này khi entity đã kế thừa `BaseEntity`:
+Mọi class service kế thừa `BaseService`. Resource service cấu hình `{resource, engine}`
+để dùng chung CRUD qua CrmService và giữ các resource policy. Service con chỉ viết
+nghiệp vụ riêng hoặc override CRUD khi cần authorization/response riêng.
 
-```ts
-@Injectable()
-export class TeacherService extends BaseService<TeacherEntity> {
-  constructor(
-    @InjectRepository(TeacherEntity)
-    teacherRepository: Repository<TeacherEntity>,
-  ) {
-    super(teacherRepository);
-  }
+BaseService hỗ trợ repository trực tiếp cho entity ngoài registry. Service hạ tầng
+chưa cấu hình persistence vẫn có CRUD contract, gọi method chưa triển khai sẽ báo
+501. Đây là lớp nền dùng chung có chủ đích, không coi là code thừa vì chưa có caller.
 
-  protected getEntityName(): string {
-    return 'Giáo viên';
-  }
-}
-```
-
-Các method có sẵn:
-
-| Method | Hành vi |
-| --- | --- |
-| `findAll()` | Lấy tất cả bản ghi bằng `repo.find()` |
-| `findById(id)` | Trả entity hoặc `null` |
-| `findOne(id)` | Trả entity; không có thì ném 404 |
-| `findByIds(ids)` | Tìm theo `In(ids)`; ném 404 chỉ khi không tìm thấy bản ghi nào |
-| `create(dto, user, manager?)` | Gán `createdBy = user.userId`, có thể dùng repository từ transaction manager |
-| `update(id, dto, user)` | Gán DTO và `updatedBy`, sau đó save |
-| `delete(id, user)` | Hiện chỉ cập nhật `updatedBy` rồi save |
-| `hardDelete(id)` | Xóa vật lý bằng `repo.remove()` |
-
-Nên override `getEntityName()` để thông báo 404 có tên đúng. Lưu ý `findByIds()` không bảo đảm tìm đủ toàn bộ ID được truyền vào; nếu nghiệp vụ yêu cầu đủ, cần tự so sánh số lượng hoặc tập ID.
-
-Hai điểm quan trọng của implementation hiện tại:
-
-1. `delete()` được chú thích là soft delete nhưng **không đổi `status` thành `DELETED`**. Muốn soft delete thực sự, service con phải tự gán status hoặc dùng cơ chế soft-delete của TypeORM.
-2. `BaseService.runInTransaction(callback)` không truyền transaction manager vào callback, và các method dùng repository gốc sẽ không tự tham gia `QueryRunner` vừa tạo. Với nghiệp vụ nhiều thao tác, hãy dùng helper ở `database/transaction.utils.ts` bên dưới.
+`runInTransaction` truyền EntityManager vào callback; delete/hardDelete đi qua remove
+của service để giữ các override về quyền và nghiệp vụ, không tự giả định soft-delete.
 
 ## 6. Transaction
 
-Helper được khuyến nghị:
+Dùng transaction API của TypeORM:
 
 ```ts
-import { runInTransaction } from 'src/common/database/transaction.utils';
-
-return runInTransaction(this.entityManager, async (manager) => {
+return this.dataSource.transaction(async (manager) => {
   const subjectRepo = manager.getRepository(SubjectEntity);
   const gradeRepo = manager.getRepository(GradeEntity);
 
@@ -260,7 +231,7 @@ return runInTransaction(this.entityManager, async (manager) => {
 
 Quy tắc bắt buộc: mọi truy vấn cần nằm trong transaction phải chạy qua `manager` được callback cung cấp, hoặc repository lấy từ `manager`. Không dùng repository inject sẵn bên trong callback.
 
-Helper sẽ `commit` khi callback thành công, `rollback` khi callback ném lỗi và luôn `release` query runner.
+TypeORM quản lý commit/rollback và vòng đời query runner của transaction.
 
 ## 7. Phân trang
 
@@ -435,7 +406,7 @@ Không nên trả message nội bộ nhạy cảm qua `Error.message`, vì lỗi
 5. Với phân quyền, dùng đủ cả `@UseGuards(RolesGuard)` và `@Roles(...)`.
 6. Lấy danh tính qua `@User()` và truyền `JwtPayload` xuống service khi cần audit/quyền sở hữu.
 7. Dùng `ERROR_MESSAGES`/`ENTITY_NAMES` cho lỗi dùng chung.
-8. Nghiệp vụ nhiều thao tác DB dùng `database/runInTransaction` và chỉ truy vấn qua callback `manager`.
+8. Nghiệp vụ nhiều thao tác DB dùng `DataSource.transaction` và chỉ truy vấn qua callback `manager`.
 9. Chỉ dùng auto mapper khi chấp nhận quy tắc chuyển chuỗi số/date và shallow copy.
 10. Kiểm tra response cuối cùng đã được global interceptor bọc thêm một lớp.
 
@@ -443,7 +414,6 @@ Không nên trả message nội bộ nhạy cảm qua `Error.message`, vì lỗi
 
 ```ts
 import { BaseEntity } from 'src/common/sql/base.entity';
-import { BaseService } from 'src/common/sql/base.service';
 import { BaseDto } from 'src/common/dto/base.dto';
 import {
   PaginationRequestDto,
@@ -459,7 +429,6 @@ import {
   ERROR_MESSAGES,
   ENTITY_NAMES,
 } from 'src/common/constant/error-messages.constant';
-import { runInTransaction } from 'src/common/database/transaction.utils';
 import { autoMapToDto, autoMapListToDto } from 'src/common/utils/auto-map.util';
 import { diffArray } from 'src/common/utils/array-diff.utils';
 ```

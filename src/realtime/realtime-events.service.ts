@@ -4,10 +4,11 @@ import {
   OnModuleDestroy,
   OnModuleInit,
 } from '@nestjs/common';
+import { isUUID } from 'class-validator';
 import { Client } from 'pg';
 import { Subject } from 'rxjs';
+import { BaseService } from 'src/common/sql/base.service';
 import { DataSource } from 'typeorm';
-import { isUUID } from 'class-validator';
 
 export const LESSON_PROGRESS_CHANNEL = 'diichi_lesson_progress';
 export const CLASSROOM_CHANGES_CHANNEL = 'diichi_classroom_changes';
@@ -32,7 +33,10 @@ export interface LessonProgressChange {
 }
 
 @Injectable()
-export class RealtimeEvents implements OnModuleInit, OnModuleDestroy {
+export class RealtimeEvents
+  extends BaseService
+  implements OnModuleInit, OnModuleDestroy
+{
   readonly classroom = new Subject<ClassroomChange>();
   readonly resources = new Subject<ResourceChange>();
   readonly changes = new Subject<LessonProgressChange>();
@@ -43,7 +47,9 @@ export class RealtimeEvents implements OnModuleInit, OnModuleDestroy {
   private timer?: ReturnType<typeof setTimeout>;
   private stopped = false;
   private retryMs = 1000;
-  constructor(private readonly db: DataSource) {}
+  constructor(private readonly db: DataSource) {
+    super();
+  }
 
   async publishClassroom(change: ClassroomChange) {
     await this.db.query('SELECT pg_notify($1, $2)', [

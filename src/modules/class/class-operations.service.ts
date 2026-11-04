@@ -9,6 +9,7 @@ import { hash } from 'bcryptjs';
 import { createHash } from 'node:crypto';
 import { isAdministrator } from 'src/common/branch-scope/administrator';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import { BaseService } from 'src/common/sql/base.service';
 import { CrmService } from 'src/crm/crm.service';
 import type {
   MutationContext,
@@ -31,13 +32,18 @@ import type {
   QuickClassTeacherDto,
 } from './dto/create-class.dto';
 @Injectable()
-export class ClassOperationsService implements ResourcePolicy {
+export class ClassOperationsService
+  extends BaseService
+  implements ResourcePolicy
+{
   readonly lockOnUpdate = true;
   constructor(
     private readonly crm: CrmService,
     private readonly accounts: AccountProvisioningService,
     private readonly schedules: ScheduleOperationsService,
   ) {
+    super();
+
     crm.registerPolicy('class', this);
   }
   prepareInput(body: Payload, partial: boolean, state: Payload): Payload {
@@ -157,6 +163,7 @@ export class ClassOperationsService implements ResourcePolicy {
         throw new BadRequestException('Cơ sở của lớp không hoạt động');
       const repo = manager.getRepository(CRM_ENTITY_MAP.staff);
       let teacher = await repo.findOneBy({ id: dto.requestId });
+      const isNewTeacher = !teacher;
       const name = dto.name.trim(),
         code = dto.code?.trim();
       if (!name) throw new BadRequestException('Nhập họ tên giáo viên');
@@ -196,12 +203,12 @@ export class ClassOperationsService implements ResourcePolicy {
         .getRepository(CRM_ENTITY_MAP.userAccount)
         .findOneBy({ staffId: teacher.id });
       if (!account) {
-        await this.accounts.assertAccountEmailAvailable(manager, email);
-        await this.accounts.createLinkedTeacherAccount(
+        if (!isNewTeacher)
+          await this.accounts.assertAccountEmailAvailable(manager, email);
+        await this.accounts.createLinkedAccount(
           manager,
-          teacher.id,
-          email,
-          passwordHash,
+          { staffId: teacher.id },
+          { email, passwordHash },
           user,
           branchId,
         );
@@ -328,7 +335,6 @@ export class ClassOperationsService implements ResourcePolicy {
             'Chọn phòng đang hoạt động tại cơ sở của lớp',
           );
       }
-      const definition = this.crm.getDefinition('schedule');
       const schedules = manager.getRepository(CRM_ENTITY_MAP.schedule);
       let created = 0;
       for (const slot of preview.sessions) {
@@ -342,11 +348,7 @@ export class ClassOperationsService implements ResourcePolicy {
           endAt: slot.endAt,
           status: 'upcoming',
         };
-        await this.schedules.ensureScheduleAvailable(
-          manager,
-          definition,
-          payload,
-        );
+        await this.schedules.assertScheduleAvailable(manager, payload);
         const entity = schedules.create({
           ...payload,
           scopeBranchId: branchId,

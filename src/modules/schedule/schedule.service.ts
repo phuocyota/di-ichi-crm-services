@@ -1,9 +1,13 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository, SelectQueryBuilder } from 'typeorm';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import {
+  BaseService,
+  CrudPage,
+  ResourceCrudArguments,
+} from 'src/common/sql/base.service';
 import { CrmService } from 'src/crm/crm.service';
-import { ScheduleEntity } from './schedule.entity';
+import { DataSource, Repository, SelectQueryBuilder } from 'typeorm';
 import {
   CreateScheduleDto,
   UpdateScheduleDto,
@@ -11,27 +15,22 @@ import {
 import { GetScheduleDto } from './dto/get-schedule.dto';
 import { ScheduleSummaryQueryDto } from './dto/schedule-summary-query.dto';
 import { ScheduleSummaryResponseDto } from './dto/schedule-summary.dto';
+import { ScheduleEntity } from './schedule.entity';
 import { ScheduleStatus } from './schedule.enum';
 
 @Injectable()
-export class ScheduleService {
+export class ScheduleService extends BaseService<
+  Record<string, unknown>,
+  CrudPage<Record<string, unknown>>,
+  ResourceCrudArguments<CreateScheduleDto, UpdateScheduleDto, GetScheduleDto>
+> {
   constructor(
     @InjectRepository(ScheduleEntity)
     readonly scheduleRepo: Repository<ScheduleEntity>,
-    private readonly crmService: CrmService,
+    crmService: CrmService,
     private readonly dataSource: DataSource,
-  ) {}
-
-  create(dto: CreateScheduleDto, user: JwtPayload) {
-    return this.crmService.create('schedule', { ...dto }, user);
-  }
-
-  findAll(query: GetScheduleDto) {
-    return this.crmService.findAll('schedule', { ...query });
-  }
-
-  findOne(id: string) {
-    return this.crmService.findOne('schedule', id);
+  ) {
+    super({ resource: 'schedule', engine: crmService });
   }
 
   async getSummary(
@@ -262,19 +261,14 @@ export class ScheduleService {
 
   async update(id: string, dto: UpdateScheduleDto, user: JwtPayload) {
     const current = await this.scheduleRepo.findOne({ where: { id } });
-    const result = await this.crmService.update(
-      'schedule',
-      id,
-      { ...dto },
-      user,
-    );
+    const result = await super.update(id, { ...dto }, user);
     if (current && this.invalidatesTeacherConfirmation(current, dto)) {
       await this.scheduleRepo.update(id, {
         teacherConfirmedAt: null,
         teacherConfirmedBy: null,
         livekitRoomCreatedAt: null,
       });
-      return this.crmService.findOne('schedule', id);
+      return super.findOne(id);
     }
     return result;
   }
@@ -303,9 +297,5 @@ export class ScheduleService {
       changed('endAt') ||
       changed('status')
     );
-  }
-
-  remove(id: string) {
-    return this.crmService.remove('schedule', id);
   }
 }

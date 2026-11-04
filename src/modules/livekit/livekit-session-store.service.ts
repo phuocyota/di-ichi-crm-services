@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { BaseService } from 'src/common/sql/base.service';
 import { In, IsNull, Repository } from 'typeorm';
 import { LiveKitSessionEntity } from './livekit-session.entity';
 import { LiveKitSessionStatus } from './livekit.enum';
@@ -13,11 +14,13 @@ interface MarkRoomActiveOptions {
 }
 
 @Injectable()
-export class LiveKitSessionStoreService {
+export class LiveKitSessionStoreService extends BaseService {
   constructor(
     @InjectRepository(LiveKitSessionEntity)
     private readonly sessionRepo: Repository<LiveKitSessionEntity>,
-  ) {}
+  ) {
+    super();
+  }
 
   async markRoomActive(options: MarkRoomActiveOptions) {
     const existing = await this.sessionRepo.findOneBy({

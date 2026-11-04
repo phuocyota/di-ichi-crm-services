@@ -1,30 +1,33 @@
-import { isAdministrator } from 'src/common/branch-scope/administrator';
 import {
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { DataSource, In, IsNull } from 'typeorm';
+import { isAdministrator } from 'src/common/branch-scope/administrator';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
-import { UserAccountEntity } from '../user-account/user-account.entity';
-import { StudentEntity } from './student.entity';
-import { StudentGuardianEntity } from '../student-guardian/student-guardian.entity';
-import { EnrollmentEntity } from '../enrollment/enrollment.entity';
-import { ClassStaffEntity } from '../class-staff/class-staff.entity';
+import { BaseService } from 'src/common/sql/base.service';
+import { DataSource, In, IsNull } from 'typeorm';
 import { AttendanceRecordEntity } from '../attendance-record/attendance-record.entity';
-import { ScoreEntity } from '../score/score.entity';
-import { HomeworkSubmissionEntity } from '../homework-submission/homework-submission.entity';
-import { FinanceTransactionEntity } from '../finance-transaction/finance-transaction.entity';
-import { PaymentEntity } from '../payment/payment.entity';
-import { DebtScheduleEntity } from '../debt-schedule/debt-schedule.entity';
-import { StudentStatusHistoryEntity } from '../student-status-history/student-status-history.entity';
-import { StudentCertificateEntity } from '../student-certificate/student-certificate.entity';
 import { AuditLogEntity } from '../audit-log/audit-log.entity';
+import { ClassStaffEntity } from '../class-staff/class-staff.entity';
+import { DebtScheduleEntity } from '../debt-schedule/debt-schedule.entity';
+import { EnrollmentEntity } from '../enrollment/enrollment.entity';
+import { FinanceTransactionEntity } from '../finance-transaction/finance-transaction.entity';
+import { HomeworkSubmissionEntity } from '../homework-submission/homework-submission.entity';
+import { PaymentEntity } from '../payment/payment.entity';
+import { ScoreEntity } from '../score/score.entity';
+import { StudentCertificateEntity } from '../student-certificate/student-certificate.entity';
+import { StudentGuardianEntity } from '../student-guardian/student-guardian.entity';
+import { StudentStatusHistoryEntity } from '../student-status-history/student-status-history.entity';
+import { UserAccountEntity } from '../user-account/user-account.entity';
 import { StudentProfileQueryDto } from './dto/student-operations.dto';
+import { StudentEntity } from './student.entity';
 
 @Injectable()
-export class StudentProfileService {
-  constructor(private readonly dataSource: DataSource) {}
+export class StudentProfileService extends BaseService {
+  constructor(private readonly dataSource: DataSource) {
+    super();
+  }
 
   async getProfile(
     id: string,

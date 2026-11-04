@@ -6,21 +6,22 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource } from 'typeorm';
+import { isEmail } from 'class-validator';
+import { StudentStatus } from 'src/common/enum/student-status.enum';
 import { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import { BaseService } from 'src/common/sql/base.service';
 import { CrmService } from 'src/crm/crm.service';
-import { StudentEntity } from '../student/student.entity';
+import { DataSource } from 'typeorm';
 import { ClassEntity } from '../class/class.entity';
 import { CourseEntity } from '../course/course.entity';
 import { StaffEntity } from '../staff/staff.entity';
-import { StudentStatus } from 'src/common/enum/student-status.enum';
-import { isEmail } from 'class-validator';
-import { parseExcel, RawStudentRow } from './excel-parser.util';
+import { StudentEntity } from '../student/student.entity';
 import {
   ImportCreatedDto,
   ImportSkippedDto,
   ImportStudentResponseDto,
 } from './dto/import-student.dto';
+import { parseExcel, RawStudentRow } from './excel-parser.util';
 
 interface ClassMap {
   byCode: Map<string, { id: string; startDate: string; courseId: string }>;
@@ -35,13 +36,15 @@ interface StaffMap {
 }
 
 @Injectable()
-export class StudentImportService {
+export class StudentImportService extends BaseService {
   private readonly logger = new Logger(StudentImportService.name);
 
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly crmService: CrmService,
-  ) {}
+  ) {
+    super();
+  }
 
   async import(
     file: Buffer,

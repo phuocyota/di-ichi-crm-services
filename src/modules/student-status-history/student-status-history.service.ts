@@ -1,40 +1,34 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import {
+  BaseService,
+  CrudPage,
+  ResourceCrudArguments,
+} from 'src/common/sql/base.service';
 import { CrmService } from 'src/crm/crm.service';
-import { StudentStatusHistoryEntity } from './student-status-history.entity';
+import { Repository } from 'typeorm';
 import {
   CreateStudentStatusHistoryDto,
   UpdateStudentStatusHistoryDto,
 } from './dto/create-student-status-history.dto';
 import { GetStudentStatusHistoryDto } from './dto/get-student-status-history.dto';
+import { StudentStatusHistoryEntity } from './student-status-history.entity';
 
 @Injectable()
-export class StudentStatusHistoryService {
+export class StudentStatusHistoryService extends BaseService<
+  Record<string, unknown>,
+  CrudPage<Record<string, unknown>>,
+  ResourceCrudArguments<
+    CreateStudentStatusHistoryDto,
+    UpdateStudentStatusHistoryDto,
+    GetStudentStatusHistoryDto
+  >
+> {
   constructor(
     @InjectRepository(StudentStatusHistoryEntity)
     readonly studentStatusHistoryRepo: Repository<StudentStatusHistoryEntity>,
-    private readonly crmService: CrmService,
-  ) {}
-
-  create(dto: CreateStudentStatusHistoryDto, user: JwtPayload) {
-    return this.crmService.create('studentStatusHistory', { ...dto }, user);
-  }
-
-  findAll(query: GetStudentStatusHistoryDto) {
-    return this.crmService.findAll('studentStatusHistory', { ...query });
-  }
-
-  findOne(id: string) {
-    return this.crmService.findOne('studentStatusHistory', id);
-  }
-
-  update(id: string, dto: UpdateStudentStatusHistoryDto, user: JwtPayload) {
-    return this.crmService.update('studentStatusHistory', id, { ...dto }, user);
-  }
-
-  remove(id: string) {
-    return this.crmService.remove('studentStatusHistory', id);
+    crmService: CrmService,
+  ) {
+    super({ resource: 'studentStatusHistory', engine: crmService });
   }
 }

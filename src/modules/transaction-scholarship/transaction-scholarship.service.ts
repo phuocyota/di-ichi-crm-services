@@ -1,45 +1,34 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import {
+  BaseService,
+  CrudPage,
+  ResourceCrudArguments,
+} from 'src/common/sql/base.service';
 import { CrmService } from 'src/crm/crm.service';
-import { TransactionScholarshipEntity } from './transaction-scholarship.entity';
+import { Repository } from 'typeorm';
 import {
   CreateTransactionScholarshipDto,
   UpdateTransactionScholarshipDto,
 } from './dto/create-transaction-scholarship.dto';
 import { GetTransactionScholarshipDto } from './dto/get-transaction-scholarship.dto';
+import { TransactionScholarshipEntity } from './transaction-scholarship.entity';
 
 @Injectable()
-export class TransactionScholarshipService {
+export class TransactionScholarshipService extends BaseService<
+  Record<string, unknown>,
+  CrudPage<Record<string, unknown>>,
+  ResourceCrudArguments<
+    CreateTransactionScholarshipDto,
+    UpdateTransactionScholarshipDto,
+    GetTransactionScholarshipDto
+  >
+> {
   constructor(
     @InjectRepository(TransactionScholarshipEntity)
     readonly transactionScholarshipRepo: Repository<TransactionScholarshipEntity>,
-    private readonly crmService: CrmService,
-  ) {}
-
-  create(dto: CreateTransactionScholarshipDto, user: JwtPayload) {
-    return this.crmService.create('transactionScholarship', { ...dto }, user);
-  }
-
-  findAll(query: GetTransactionScholarshipDto) {
-    return this.crmService.findAll('transactionScholarship', { ...query });
-  }
-
-  findOne(id: string) {
-    return this.crmService.findOne('transactionScholarship', id);
-  }
-
-  update(id: string, dto: UpdateTransactionScholarshipDto, user: JwtPayload) {
-    return this.crmService.update(
-      'transactionScholarship',
-      id,
-      { ...dto },
-      user,
-    );
-  }
-
-  remove(id: string) {
-    return this.crmService.remove('transactionScholarship', id);
+    crmService: CrmService,
+  ) {
+    super({ resource: 'transactionScholarship', engine: crmService });
   }
 }

@@ -7,28 +7,31 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { compare, hash } from 'bcryptjs';
-import { ChangeStudentPasswordDto } from './dto/change-student-password.dto';
 import { randomUUID } from 'crypto';
 import * as jwt from 'jsonwebtoken';
-import { Repository } from 'typeorm';
 import { ERROR_MESSAGES } from 'src/common/constant/error-messages.constant';
+import { StudentStatus } from 'src/common/enum/student-status.enum';
 import { UserType } from 'src/common/enum/user-type.enum';
 import { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import { BaseService } from 'src/common/sql/base.service';
+import { Repository } from 'typeorm';
+import { BranchEntity } from '../branch/branch.entity';
 import { UserAccountEntity } from '../user-account/user-account.entity';
 import { UserStatus } from '../user-account/user-account.enum';
 import { UserRoleEntity } from '../user-role/user-role.entity';
+import { ChangeStudentPasswordDto } from './dto/change-student-password.dto';
 import { LoginDto } from './dto/login.dto';
-import { BranchEntity } from '../branch/branch.entity';
-import { StudentStatus } from 'src/common/enum/student-status.enum';
 
 @Injectable()
-export class AuthService {
+export class AuthService extends BaseService {
   constructor(
     @InjectRepository(UserAccountEntity)
     private readonly userRepo: Repository<UserAccountEntity>,
     @InjectRepository(UserRoleEntity)
     private readonly userRoleRepo: Repository<UserRoleEntity>,
-  ) {}
+  ) {
+    super();
+  }
 
   async securityCapabilities() {
     try {

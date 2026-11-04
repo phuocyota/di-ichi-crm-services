@@ -4,23 +4,24 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { DataSource, In, IsNull } from 'typeorm';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
-import { resolve, extname } from 'node:path';
+import { extname, resolve } from 'node:path';
 import { isAdministrator } from 'src/common/branch-scope/administrator';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
-import { PortalService } from '../portal/portal.service';
+import { BaseService } from 'src/common/sql/base.service';
+import { DataSource, In, IsNull } from 'typeorm';
 import { ClassEntity } from '../class/class.entity';
-import {
-  LibraryAssetEntity,
-  LibraryLessonEntity,
-} from './lesson-library.entity';
+import { PortalService } from '../portal/portal.service';
 import {
   LibraryLessonDto,
   LibraryLinkDto,
   LibraryQueryDto,
 } from './lesson-library.dto';
+import {
+  LibraryAssetEntity,
+  LibraryLessonEntity,
+} from './lesson-library.entity';
 
 export interface LibraryUpload {
   buffer: Buffer;
@@ -46,11 +47,13 @@ const formats: Record<string, [string, string]> = {
 };
 
 @Injectable()
-export class LessonLibraryService {
+export class LessonLibraryService extends BaseService {
   constructor(
     private readonly db: DataSource,
     private readonly portal: PortalService,
-  ) {}
+  ) {
+    super();
+  }
   private branch(u: JwtPayload) {
     if (!u.branchId)
       throw new ForbiddenException('Tài khoản chưa có chi nhánh');

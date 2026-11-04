@@ -25,8 +25,9 @@ export class StaffResourcePolicy implements ResourcePolicy {
   ): Promise<Payload> {
     if (partial || String(body.type).trim().toUpperCase() !== 'TEACHER')
       return body;
+    const email = this.accounts.accountEmail(body.email);
     state.passwordHash = await hash(TEACHER_INITIAL_PASSWORD, 12);
-    return { ...body, email: this.accounts.accountEmail(body.email) };
+    return { ...body, email };
   }
   async beforeCreate(ctx: MutationContext) {
     if (!ctx.state.passwordHash) return;
@@ -37,11 +38,10 @@ export class StaffResourcePolicy implements ResourcePolicy {
   }
   async afterCreate(ctx: MutationContext) {
     if (typeof ctx.state.passwordHash !== 'string') return;
-    await this.accounts.createLinkedTeacherAccount(
+    await this.accounts.createLinkedAccount(
       ctx.manager,
-      String(ctx.record.id),
-      String(ctx.data.email),
-      ctx.state.passwordHash,
+      { staffId: String(ctx.record.id) },
+      { email: String(ctx.data.email), passwordHash: ctx.state.passwordHash },
       ctx.user,
       String(ctx.data.branchId),
     );

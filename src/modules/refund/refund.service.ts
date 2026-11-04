@@ -1,37 +1,27 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import {
+  BaseService,
+  CrudPage,
+  ResourceCrudArguments,
+} from 'src/common/sql/base.service';
 import { CrmService } from 'src/crm/crm.service';
-import { RefundEntity } from './refund.entity';
+import { Repository } from 'typeorm';
 import { CreateRefundDto, UpdateRefundDto } from './dto/create-refund.dto';
 import { GetRefundDto } from './dto/get-refund.dto';
+import { RefundEntity } from './refund.entity';
 
 @Injectable()
-export class RefundService {
+export class RefundService extends BaseService<
+  Record<string, unknown>,
+  CrudPage<Record<string, unknown>>,
+  ResourceCrudArguments<CreateRefundDto, UpdateRefundDto, GetRefundDto>
+> {
   constructor(
     @InjectRepository(RefundEntity)
     readonly refundRepo: Repository<RefundEntity>,
-    private readonly crmService: CrmService,
-  ) {}
-
-  create(dto: CreateRefundDto, user: JwtPayload) {
-    return this.crmService.create('refund', { ...dto }, user);
-  }
-
-  findAll(query: GetRefundDto) {
-    return this.crmService.findAll('refund', { ...query });
-  }
-
-  findOne(id: string) {
-    return this.crmService.findOne('refund', id);
-  }
-
-  update(id: string, dto: UpdateRefundDto, user: JwtPayload) {
-    return this.crmService.update('refund', id, { ...dto }, user);
-  }
-
-  remove(id: string) {
-    return this.crmService.remove('refund', id);
+    crmService: CrmService,
+  ) {
+    super({ resource: 'refund', engine: crmService });
   }
 }

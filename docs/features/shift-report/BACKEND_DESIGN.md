@@ -104,7 +104,7 @@ Query scope được build server-side rồi AND với filter; `staffId`, `depar
 
 ## 5. Transaction và concurrency
 
-Non-super HTTP đã được BranchScopeInterceptor bao transaction; feature dùng DataSource.transaction/manager để gom domain writes, chịu nested savepoint hiện hữu. SUPER_ADMIN không có outer transaction; mỗi command phải tự dùng DataSource.transaction với explicit branch predicates/validation. Không dùng BaseService.runInTransaction.
+Non-super HTTP đã được BranchScopeInterceptor bao transaction; feature dùng DataSource.transaction/manager để gom domain writes, chịu nested savepoint hiện hữu. SUPER_ADMIN không có outer transaction; mỗi command phải tự dùng DataSource.transaction với explicit branch predicates/validation. Dùng callback manager của TypeORM; BaseService.runInTransaction hiện truyền callback manager đúng transaction.
 
 Global SUPER_ADMIN user/staff rows có thể scope null. Không tự gọi BranchTransactionService.run(selectedBranch) cho super-admin rồi giả actor FK luôn accessible. Giữ unscoped trusted transaction như source, bảo đảm mọi resource query có selected branch và validate references; feature event phải dùng report.scopeBranchId, không lấy token home branch. E05/E06/E14.
 

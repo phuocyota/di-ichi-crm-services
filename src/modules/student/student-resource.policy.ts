@@ -42,7 +42,6 @@ export class StudentResourcePolicy implements ResourcePolicy {
   }
   async beforeCreate(ctx: MutationContext) {
     const { manager, data, user } = ctx;
-    data.email = this.accounts.accountEmail(data.email);
     data.assignedSaleUserId = await resolveStudentSale(
       manager,
       user,
@@ -56,20 +55,21 @@ export class StudentResourcePolicy implements ResourcePolicy {
     );
   }
   afterCreate(ctx: MutationContext) {
-    return this.accounts.createLinkedStudentAccount(
+    return this.accounts.createLinkedAccount(
       ctx.manager,
-      String(ctx.record.id),
-      String(ctx.data.email),
-      String(ctx.state.passwordHash),
-      ctx.user.userId,
-      ctx.user.branchId,
+      { studentId: String(ctx.record.id) },
+      {
+        email: String(ctx.data.email),
+        passwordHash: String(ctx.state.passwordHash),
+      },
+      ctx.user,
     );
   }
   async beforeUpdate(ctx: MutationContext) {
     const { manager, data, user, record, id } = ctx;
     if (record.deletedAt) throw new NotFoundException('Học viên không tồn tại');
     if (data.email !== undefined) {
-      const email = this.accounts.accountEmail(data.email);
+      const email = data.email as string;
       const account = await manager
         .getRepository(CRM_ENTITY_MAP.userAccount)
         .findOneBy({ studentId: id });
@@ -132,13 +132,11 @@ export class StudentResourcePolicy implements ResourcePolicy {
       )
         throw new ConflictException('Học viên đã có tài khoản đăng nhập');
       await this.accounts.assertAccountEmailAvailable(manager, email);
-      const account = await this.accounts.createLinkedStudentAccount(
+      const account = await this.accounts.createLinkedAccount(
         manager,
-        studentId,
-        email,
-        passwordHash,
-        user.userId,
-        user.branchId,
+        { studentId },
+        { email, passwordHash },
+        user,
       );
       await students.update(studentId, { email, updatedBy: user.userId });
       return {

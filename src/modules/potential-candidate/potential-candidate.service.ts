@@ -1,4 +1,3 @@
-import { isAdministrator } from 'src/common/branch-scope/administrator';
 import {
   BadRequestException,
   ConflictException,
@@ -7,6 +6,13 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { isAdministrator } from 'src/common/branch-scope/administrator';
+import { StudentStatus } from 'src/common/enum/student-status.enum';
+import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import { BaseService } from 'src/common/sql/base.service';
+import { StudentGuardianEntity } from 'src/modules/student-guardian/student-guardian.entity';
+import { StudentEntity } from 'src/modules/student/student.entity';
+import { UserAccountEntity } from 'src/modules/user-account/user-account.entity';
 import {
   Brackets,
   DataSource,
@@ -14,22 +20,17 @@ import {
   IsNull,
   QueryFailedError,
 } from 'typeorm';
-import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
-import { StudentGuardianEntity } from 'src/modules/student-guardian/student-guardian.entity';
-import { StudentEntity } from 'src/modules/student/student.entity';
 import { resolveStudentSale } from '../student/student-sale.helper';
-import { StudentStatus } from 'src/common/enum/student-status.enum';
-import { UserAccountEntity } from 'src/modules/user-account/user-account.entity';
 import {
   CreatePotentialCandidateDto,
   PRIMARY_GUARDIANS,
 } from './dto/create-potential-candidate.dto';
+import { GetPotentialCandidateOptionsDto } from './dto/get-potential-candidate-options.dto';
 import {
   GetPotentialCandidateDto,
   SortOrder,
 } from './dto/get-potential-candidate.dto';
 import { UpdatePotentialCandidateDto } from './dto/update-potential-candidate.dto';
-import { GetPotentialCandidateOptionsDto } from './dto/get-potential-candidate-options.dto';
 
 const MAX_CODE_RETRIES = 3;
 
@@ -43,8 +44,10 @@ interface GuardianInput {
 }
 
 @Injectable()
-export class PotentialCandidateService {
-  constructor(private readonly dataSource: DataSource) {}
+export class PotentialCandidateService extends BaseService {
+  constructor(private readonly dataSource: DataSource) {
+    super();
+  }
 
   async getSummary(user: JwtPayload) {
     const queryBuilder = this.dataSource

@@ -1,34 +1,36 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
-import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import {
+  BaseService,
+  CrudPage,
+  ResourceCrudArguments,
+} from 'src/common/sql/base.service';
 import { CrmService } from 'src/crm/crm.service';
-import { StudentGuardianEntity } from './student-guardian.entity';
+import { DataSource, Repository } from 'typeorm';
 import {
   CreateStudentGuardianDto,
   UpdateStudentGuardianDto,
 } from './dto/create-student-guardian.dto';
 import { GetStudentGuardianDto } from './dto/get-student-guardian.dto';
+import { StudentGuardianEntity } from './student-guardian.entity';
 
 @Injectable()
-export class StudentGuardianService {
+export class StudentGuardianService extends BaseService<
+  Record<string, unknown>,
+  CrudPage<Record<string, unknown>>,
+  ResourceCrudArguments<
+    CreateStudentGuardianDto,
+    UpdateStudentGuardianDto,
+    GetStudentGuardianDto
+  >
+> {
   constructor(
     @InjectRepository(StudentGuardianEntity)
     readonly studentGuardianRepo: Repository<StudentGuardianEntity>,
-    private readonly crmService: CrmService,
+    crmService: CrmService,
     private readonly dataSource: DataSource,
-  ) {}
-
-  create(dto: CreateStudentGuardianDto, user: JwtPayload) {
-    return this.crmService.create('studentGuardian', { ...dto }, user);
-  }
-
-  findAll(query: GetStudentGuardianDto) {
-    return this.crmService.findAll('studentGuardian', { ...query });
-  }
-
-  findOne(id: string) {
-    return this.crmService.findOne('studentGuardian', id);
+  ) {
+    super({ resource: 'studentGuardian', engine: crmService });
   }
 
   async getSummary() {
@@ -207,13 +209,5 @@ export class StudentGuardianService {
         failed: 'Thất bại',
       }[status] ?? status
     );
-  }
-
-  update(id: string, dto: UpdateStudentGuardianDto, user: JwtPayload) {
-    return this.crmService.update('studentGuardian', id, { ...dto }, user);
-  }
-
-  remove(id: string) {
-    return this.crmService.remove('studentGuardian', id);
   }
 }

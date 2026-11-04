@@ -5,14 +5,15 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { DataSource, In, IsNull } from 'typeorm';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
-import { PortalService } from './portal.service';
-import { PortalRecordEntity } from './portal-record.entity';
-import { LessonPlanDto } from './lesson-plan.dto';
+import { BaseService } from 'src/common/sql/base.service';
+import { DataSource, In, IsNull } from 'typeorm';
 import { FileObjectEntity } from '../file-object/file-object.entity';
+import { LessonPlanDto } from './lesson-plan.dto';
 import { summarizeLesson } from './lesson-progress';
 import { LESSON_PROGRESS_CHANNEL } from './lesson-progress.events';
+import { PortalRecordEntity } from './portal-record.entity';
+import { PortalService } from './portal.service';
 
 const defaultAppearance = () => ({
   background: 'paper',
@@ -27,11 +28,13 @@ const defaultAppearance = () => ({
 });
 
 @Injectable()
-export class LessonPlanService {
+export class LessonPlanService extends BaseService {
   constructor(
     private readonly db: DataSource,
     private readonly portal: PortalService,
-  ) {}
+  ) {
+    super();
+  }
   private async context(u: JwtPayload) {
     const ctx = await this.portal.context(u);
     if (ctx.student)

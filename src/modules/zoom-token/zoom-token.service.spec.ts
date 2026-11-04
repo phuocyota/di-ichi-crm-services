@@ -18,8 +18,8 @@ describe('ZoomTokenService', () => {
     delete process.env.ZOOM_VIDEO_SDK_SECRET;
   });
 
-  it('tạo Video SDK JWT đúng claims và không trả secret', () => {
-    const result = service.create({
+  it('tạo Video SDK JWT đúng claims và không trả secret', async () => {
+    const result = await service.create({
       sessionName: 'lop-hoc-ielts-01',
       role: 0,
       userIdentity: 'student-01',

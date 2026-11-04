@@ -3,7 +3,9 @@
 require('ts-node/register');
 require('tsconfig-paths/register');
 require('reflect-metadata');
-const { BranchScopeModule } = require('../src/common/branch-scope/branch-scope.module');
+const {
+  BranchScopeModule,
+} = require('../src/common/branch-scope/branch-scope.module');
 const { PGlite } = require('@electric-sql/pglite');
 const { PGLiteSocketServer } = require('@electric-sql/pglite-socket');
 const { DataSource } = require('typeorm');
@@ -22,7 +24,9 @@ const {
   BranchScopeInterceptor,
 } = require('../src/common/branch-scope/branch-scope.interceptor');
 const { AuthGuard } = require('../src/common/guard/auth.guard');
-const { PermissionGuard } = require('../src/modules/permission/permission.guard');
+const {
+  PermissionGuard,
+} = require('../src/modules/permission/permission.guard');
 const {
   AllExceptionsFilter,
 } = require('../src/common/filter/all-exceptions.filter');
@@ -252,6 +256,29 @@ const {
     );
     app.useGlobalInterceptors(new SuccessResponseInterceptor());
     await app.init();
+    // BaseService transactions must roll back writes performed through their callback manager.
+    const {
+      StudentService,
+    } = require('../src/modules/student/student.service');
+    const inherited = app.get(StudentService);
+    await assert.rejects(
+      inherited.runInTransaction(async (manager) => {
+        await manager
+          .getRepository(E.course)
+          .save({
+            code: 'BASE-ROLLBACK',
+            name: 'Rollback probe',
+            status: 'active',
+          });
+        throw new Error('base rollback probe');
+      }),
+      /base rollback probe/,
+    );
+    assert.equal(
+      await db.getRepository(E.course).countBy({ code: 'BASE-ROLLBACK' }),
+      0,
+    );
+    checks++;
     const http = app.getHttpServer();
     const login = async (email) => {
       const r = await request(http)
@@ -536,11 +563,33 @@ const {
         .status,
       403,
     );
-    const converted = await convert(
-      plannedId,
-      a,
-      conversionPreview.body.data.planKey,
+    // A multi-session conversion locks each shared resource once, before the loop.
+    const logQuery = db.logger.logQuery;
+    let resourceLocks = 0,
+      converted;
+    db.logger.logQuery = function (query, ...args) {
+      if (
+        /FOR UPDATE\b/.test(query) &&
+        /FROM (?:"public"\.)?"(?:staff|room|class)"/.test(query)
+      )
+        resourceLocks++;
+      return Reflect.apply(logQuery, this, [query, ...args]);
+    };
+    try {
+      converted = await convert(
+        plannedId,
+        a,
+        conversionPreview.body.data.planKey,
+      );
+    } finally {
+      db.logger.logQuery = logQuery;
+    }
+    assert.equal(
+      resourceLocks,
+      2,
+      'teacher and class must each be locked once when no room is selected',
     );
+    checks++;
     assert.equal(converted.status, 201, JSON.stringify(converted.body));
     assert.equal(converted.body.data.created, 2);
     assert.equal(

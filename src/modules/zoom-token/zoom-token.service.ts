@@ -1,12 +1,13 @@
 import { Injectable, InternalServerErrorException } from '@nestjs/common';
 import * as jwt from 'jsonwebtoken';
+import { BaseService } from 'src/common/sql/base.service';
 import { CreateZoomTokenDto } from './dto/create-zoom-token.dto';
 
 const TOKEN_LIFETIME_SECONDS = 2 * 60 * 60;
 const CLOCK_SKEW_SECONDS = 30;
 
 @Injectable()
-export class ZoomTokenService {
+export class ZoomTokenService extends BaseService {
   create(dto: CreateZoomTokenDto) {
     const sdkKey = process.env.ZOOM_VIDEO_SDK_KEY?.trim();
     const sdkSecret = process.env.ZOOM_VIDEO_SDK_SECRET?.trim();
@@ -34,10 +35,10 @@ export class ZoomTokenService {
       },
     );
 
-    return {
+    return Promise.resolve({
       token,
       sdkKey,
       expiresAt: new Date(exp * 1000).toISOString(),
-    };
+    });
   }
 }

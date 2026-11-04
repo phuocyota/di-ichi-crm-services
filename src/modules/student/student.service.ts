@@ -1,35 +1,37 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository, In } from 'typeorm';
-import { UserAccountEntity } from '../user-account/user-account.entity';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import {
+  BaseService,
+  CrudPage,
+  ResourceCrudArguments,
+} from 'src/common/sql/base.service';
 import { CrmService } from 'src/crm/crm.service';
-import { StudentResourcePolicy } from './student-resource.policy';
-import { StudentEntity } from './student.entity';
+import { DataSource, In, Repository } from 'typeorm';
+import { UserAccountEntity } from '../user-account/user-account.entity';
 import { CreateStudentDto, UpdateStudentDto } from './dto/create-student.dto';
 import { GetStudentDto } from './dto/get-student.dto';
+import { StudentResourcePolicy } from './student-resource.policy';
+import { StudentEntity } from './student.entity';
 
 @Injectable()
-export class StudentService {
+export class StudentService extends BaseService<
+  Record<string, unknown>,
+  CrudPage<Record<string, unknown>>,
+  ResourceCrudArguments<CreateStudentDto, UpdateStudentDto, GetStudentDto>
+> {
   constructor(
     @InjectRepository(StudentEntity)
     readonly studentRepo: Repository<StudentEntity>,
-    private readonly crmService: CrmService,
+    crmService: CrmService,
     private readonly dataSource: DataSource,
     private readonly operations: StudentResourcePolicy,
-  ) {}
-
-  create(dto: CreateStudentDto, user: JwtPayload) {
-    return this.crmService.create('student', { ...dto }, user);
+  ) {
+    super({ resource: 'student', engine: crmService });
   }
 
   assignSale(id: string, saleUserId: string | null, user: JwtPayload) {
-    return this.crmService.update(
-      'student',
-      id,
-      { assignedSaleUserId: saleUserId },
-      user,
-    );
+    return super.update(id, { assignedSaleUserId: saleUserId }, user);
   }
 
   getSaleOptions(branchId: string) {
@@ -48,12 +50,12 @@ export class StudentService {
   }
 
   async findAll(query: GetStudentDto) {
-    const page = await this.crmService.findAll('student', { ...query });
+    const page = await super.findAll({ ...query });
     return { ...page, data: await this.withAccountInfo(page.data) };
   }
 
   async findOne(id: string) {
-    const student = await this.crmService.findOne('student', id);
+    const student = await super.findOne(id);
     return (await this.withAccountInfo([student]))[0];
   }
 
@@ -206,13 +208,5 @@ export class StudentService {
         })),
       },
     };
-  }
-
-  update(id: string, dto: UpdateStudentDto, user: JwtPayload) {
-    return this.crmService.update('student', id, { ...dto }, user);
-  }
-
-  remove(id: string) {
-    return this.crmService.remove('student', id);
   }
 }

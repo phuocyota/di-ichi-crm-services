@@ -1,4 +1,3 @@
-import { isAdministrator } from 'src/common/branch-scope/administrator';
 import {
   BadRequestException,
   ConflictException,
@@ -6,17 +5,19 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { DataSource, In, IsNull } from 'typeorm';
+import { isUUID } from 'class-validator';
+import { isAdministrator } from 'src/common/branch-scope/administrator';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import { BaseService } from 'src/common/sql/base.service';
+import { DataSource, In, IsNull } from 'typeorm';
 import { CRM_ENTITY_MAP as E } from '../entities';
-import { WorkspaceRecordEntity } from './workspace-record.entity';
-import { WorkspaceRecordDto, WorkspaceNotifyDto } from './workspace.dto';
-import { ScheduleOperationsService } from '../schedule/schedule-operations.service';
 import { PortalRecordEntity } from '../portal/portal-record.entity';
 import { PortalAttendanceDto } from '../portal/portal.dto';
-import { metrics, Row, Snapshot } from './workspace.metrics';
-import { isUUID } from 'class-validator';
+import { ScheduleOperationsService } from '../schedule/schedule-operations.service';
 import { ScheduleStatus } from '../schedule/schedule.enum';
+import { WorkspaceRecordEntity } from './workspace-record.entity';
+import { WorkspaceNotifyDto, WorkspaceRecordDto } from './workspace.dto';
+import { metrics, Row, Snapshot } from './workspace.metrics';
 
 const resources = {
   finance: [
@@ -96,11 +97,13 @@ const resources = {
 } as const;
 
 @Injectable()
-export class WorkspaceService {
+export class WorkspaceService extends BaseService {
   constructor(
     private readonly db: DataSource,
     private readonly schedules: ScheduleOperationsService,
-  ) {}
+  ) {
+    super();
+  }
   async createSchedules(user: JwtPayload, inputs: Row[]) {
     this.admin(user);
     return this.schedules.createSchedules(inputs, user);

@@ -29,7 +29,7 @@ Global AuthGuard + PermissionGuard → branch transaction/RLS → resource/workf
 
 ## 4. Module summary
 
-**66 NestJS module**, gồm 62 trong src/modules và 4 module composition/hạ tầng. Tất cả reachable từ AppModule; **50 CRUD resource** trong CRM_RESOURCES/CRM_MODULES. Có **75 class trong service files**, trong đó BaseService là abstract utility chưa có production subclass; con số này không đồng nghĩa 75 provider active. Có 64 HTTP controller. Module graph tĩnh không thấy cycle.
+**66 NestJS module**, gồm 62 trong src/modules và 4 module composition/hạ tầng. Tất cả reachable từ AppModule; **50 CRUD resource** trong CRM_RESOURCES/CRM_MODULES. Snapshot audit ban đầu ghi nhận **75 class trong service files**; BaseService hiện được dùng làm lớp nền cho toàn bộ service. Con số snapshot không đồng nghĩa số provider active hiện tại. Có 64 HTTP controller. Module graph tĩnh không thấy cycle.
 
 Trạng thái: 58 COMPLETE theo phạm vi capability triển khai, 8 PARTIAL có giới hạn cụ thể (AuthSession, MessageJob/Channel/Recipient, QrPayment, StudentImport, ZoomToken và ShiftReport foundation). COMPLETE không chứng nhận đầy đủ roadmap hoặc production. [Từng module, entity, DTO, service, dependency và consumer](MODULE_INVENTORY.md).
 
@@ -63,7 +63,7 @@ PostgreSQL persistence/RLS/NOTIFY/Socket adapter; LiveKit SDK + signed webhook; 
 
 ## 10. Reusable components
 
-Reuse AuthGuard/Permission/Roles/User, BranchTransactionService, CrmService/registry/entities, StudentOperations và Sale helper, Portal.context/scope, lesson progress grading/publication, schedule preview/convert, finance ledger/recalc, notification và realtime invalidation. BaseService/AuthorizationMiddleware cũ cần đánh giá trước khi reuse.
+Reuse AuthGuard/Permission/Roles/User, BranchTransactionService, CrmService/registry/entities, StudentOperations và Sale helper, Portal.context/scope, lesson progress grading/publication, schedule preview/convert, finance ledger/recalc, notification và realtime invalidation. BaseService được giữ làm contract chung cho mọi service; transaction.utils và AuthorizationMiddleware cũ đã được xoá sau khi xác nhận không có caller.
 
 [Capability → component → reuse strategy](REUSABILITY_MAP.md).
 

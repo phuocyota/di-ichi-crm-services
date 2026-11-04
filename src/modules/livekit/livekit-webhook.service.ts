@@ -1,11 +1,12 @@
 import { Injectable, Optional } from '@nestjs/common';
-import { RealtimeEvents } from 'src/realtime/realtime-events.service';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
   EgressStatus,
   type EgressInfo,
   type WebhookEvent,
 } from 'livekit-server-sdk';
+import { BaseService } from 'src/common/sql/base.service';
+import { RealtimeEvents } from 'src/realtime/realtime-events.service';
 import { IsNull, QueryFailedError, Repository } from 'typeorm';
 import { UserAccountEntity } from '../user-account/user-account.entity';
 import { LiveKitParticipantSessionEntity } from './livekit-participant-session.entity';
@@ -15,7 +16,7 @@ import { LiveKitSessionEntity } from './livekit-session.entity';
 import { LiveKitRecordingStatus } from './livekit.enum';
 
 @Injectable()
-export class LiveKitWebhookService {
+export class LiveKitWebhookService extends BaseService {
   constructor(
     @InjectRepository(LiveKitSessionEntity)
     private readonly sessionRepo: Repository<LiveKitSessionEntity>,
@@ -27,7 +28,9 @@ export class LiveKitWebhookService {
     private readonly userRepo: Repository<UserAccountEntity>,
     private readonly sessionStore: LiveKitSessionStoreService,
     @Optional() private readonly realtime?: RealtimeEvents,
-  ) {}
+  ) {
+    super();
+  }
 
   async handle(event: WebhookEvent) {
     switch (event.event) {

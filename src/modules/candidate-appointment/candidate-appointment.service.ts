@@ -1,4 +1,3 @@
-import { isAdministrator } from 'src/common/branch-scope/administrator';
 import {
   BadRequestException,
   ConflictException,
@@ -7,11 +6,13 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Brackets, IsNull, Repository } from 'typeorm';
+import { isAdministrator } from 'src/common/branch-scope/administrator';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import { BaseService } from 'src/common/sql/base.service';
+import { Brackets, IsNull, Repository } from 'typeorm';
 import { BranchEntity } from '../branch/branch.entity';
-import { StudentEntity } from '../student/student.entity';
 import { StudentGuardianEntity } from '../student-guardian/student-guardian.entity';
+import { StudentEntity } from '../student/student.entity';
 import { UserAccountEntity } from '../user-account/user-account.entity';
 import { CandidateAppointmentEntity } from './candidate-appointment.entity';
 import {
@@ -25,11 +26,13 @@ interface CandidateMetadata {
 }
 
 @Injectable()
-export class CandidateAppointmentService {
+export class CandidateAppointmentService extends BaseService {
   constructor(
     @InjectRepository(CandidateAppointmentEntity)
     readonly appointmentRepo: Repository<CandidateAppointmentEntity>,
-  ) {}
+  ) {
+    super();
+  }
 
   async create(dto: CreateCandidateAppointmentDto, user: JwtPayload) {
     await this.ensureBranchAccess(dto.branchId, user);

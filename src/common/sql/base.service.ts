@@ -1,137 +1,167 @@
-import { NotFoundException } from '@nestjs/common';
 import {
+  BadRequestException,
+  NotFoundException,
+  NotImplementedException,
+} from '@nestjs/common';
+import type {
   DeepPartial,
   EntityManager,
+  FindManyOptions,
   FindOptionsWhere,
-  In,
   Repository,
 } from 'typeorm';
-import { JwtPayload } from '../interface/jwt-payload.interface.js';
-import { BaseEntity } from './base.entity.js';
-import { ERROR_MESSAGES } from '../constant/error-messages.constant.js';
-
-export abstract class BaseService<T extends BaseEntity> {
-  constructor(protected readonly repo: Repository<T>) {}
-
-  /**
-   * Chạy một hàm trong transaction
-   * Nếu chưa có transaction, tạo mới; nếu đã có, chỉ execute hàm
-   */
-  public async runInTransaction<R>(callback: () => Promise<R>): Promise<R> {
-    // Lấy QueryRunner từ connection
-    const queryRunner = this.repo.manager.connection.createQueryRunner();
-
-    // Kết nối đến database
-    await queryRunner.connect();
-
-    // Bắt đầu transaction
-    await queryRunner.startTransaction();
-
-    try {
-      // Thực thi callback
-      const result = await callback();
-
-      // Commit transaction nếu thành công
-      await queryRunner.commitTransaction();
-
-      return result;
-    } catch (error) {
-      // Rollback transaction nếu có lỗi
-      await queryRunner.rollbackTransaction();
-
-      // Ném lỗi ra ngoài
-      throw error;
-    } finally {
-      // Giải phóng QueryRunner
-      await queryRunner.release();
-    }
-  }
-
-  async findAll(): Promise<T[]> {
-    return this.repo.find();
-  }
-
-  async findById(id: string): Promise<T | null> {
-    return this.repo.findOne({
-      where: {
-        id,
-      } as FindOptionsWhere<T>,
-    });
-  }
-
-  async findOne(id: string): Promise<T> {
-    const item = await this.findById(id);
-
-    if (!item) {
-      throw new NotFoundException(
-        ERROR_MESSAGES.NOT_FOUND(this.getEntityName()),
-      );
-    }
-    return item;
-  }
-
-  async findByIds(ids: string[]): Promise<T[]> {
-    const items = await this.repo.findBy({
-      id: In(ids),
-    } as FindOptionsWhere<T>);
-    if (!items || items.length === 0) {
-      throw new NotFoundException(
-        ERROR_MESSAGES.NOT_FOUND(this.getEntityName()),
-      );
-    }
-    return items;
-  }
-
-  async create(
-    dto: DeepPartial<T>,
+import type { JwtPayload } from '../interface/jwt-payload.interface';
+export interface CrudPage<T> {
+  page: number;
+  size: number;
+  total: number;
+  data: T[];
+}
+type Row = Record<string, unknown>;
+export interface CrudArguments {
+  create: unknown[];
+  findAll: unknown[];
+  findOne: unknown[];
+  update: unknown[];
+  remove: unknown[];
+}
+/** DTO signatures for entity services; infrastructure can override its own signatures. */
+export interface ResourceCrudArguments<
+  Create,
+  Update,
+  Query,
+> extends CrudArguments {
+  create: [dto: Create, user: JwtPayload];
+  findAll: [query?: Query];
+  findOne: [id: string];
+  update: [id: string, dto: Update, user: JwtPayload];
+  remove: [id: string];
+}
+/** Persistence engine contract, independent of a concrete CRM implementation. */
+export interface CrudEngine {
+  create(resource: string, body: Row, user: JwtPayload): Promise<Row>;
+  findAll(resource: string, query: Row): Promise<CrudPage<Row>>;
+  findOne(resource: string, id: string): Promise<Row>;
+  update(
+    resource: string,
+    id: string,
+    body: Row,
     user: JwtPayload,
-    manager?: EntityManager,
-  ): Promise<T> {
-    const repo = manager ? manager.getRepository(this.repo.target) : this.repo;
+  ): Promise<Row>;
+  remove(resource: string, id: string): Promise<Row>;
+  execute<R>(work: (manager: EntityManager) => Promise<R>): Promise<R>;
+}
+interface ResourceBinding {
+  resource: string;
+  engine: CrudEngine;
+}
 
-    const item = repo.create({
-      ...dto,
-      createdBy: user.userId,
-    });
-
-    return repo.save(item);
+/** Common CRUD contract for every service. Entity services bind their repository/engine. */
+export abstract class BaseService<
+  Entity extends object = object,
+  List = unknown,
+  Args extends CrudArguments = CrudArguments,
+> {
+  protected readonly baseRepository?: Repository<Entity>;
+  private readonly baseBinding?: ResourceBinding;
+  constructor(source?: Repository<Entity> | ResourceBinding) {
+    if (source && 'engine' in source) this.baseBinding = source;
+    else this.baseRepository = source;
   }
 
-  async update(id: string, dto: DeepPartial<T>, user: JwtPayload): Promise<T> {
-    const item = await this.findOne(id);
-    Object.assign(item, dto, { updatedBy: user.userId });
-    return this.repo.save(item);
-  }
-
-  /**
-   * Soft delete - chuyển status sang DELETED thay vì xóa thực sự
-   */
-  async delete(id: string, user: JwtPayload): Promise<T> {
-    const item = await this.findOne(id);
-    item.updatedBy = user.userId;
-    return await this.repo.save(item);
-  }
-
-  /**
-   * Hard delete - xóa thực sự khỏi database
-   */
-  async hardDelete(id: string): Promise<T> {
-    const item = await this.repo.findOne({
-      where: { id } as FindOptionsWhere<T>,
-    });
-    if (!item) {
-      throw new NotFoundException(
-        ERROR_MESSAGES.NOT_FOUND(this.getEntityName()),
+  private repository(method: string): Repository<Entity> {
+    if (!this.baseRepository)
+      throw new NotImplementedException(
+        `${this.constructor.name} chưa cấu hình CRUD cho ${method}`,
       );
+    return this.baseRepository;
+  }
+  create(...args: Args['create']): Promise<Entity> {
+    const [dto, user, manager] = args as [Row, JwtPayload, EntityManager?];
+    if (this.baseBinding)
+      return this.baseBinding.engine.create(
+        this.baseBinding.resource,
+        { ...dto },
+        user,
+      ) as Promise<Entity>;
+    const original = this.repository('create');
+    const repo = manager ? manager.getRepository(original.target) : original;
+    return repo.save(
+      repo.create({ ...dto, createdBy: user.userId } as DeepPartial<Entity>),
+    );
+  }
+  findAll(...args: Args['findAll']): Promise<List> {
+    if (this.baseBinding)
+      return this.baseBinding.engine.findAll(this.baseBinding.resource, {
+        ...(args[0] as Row),
+      }) as Promise<List>;
+    return this.repository('findAll').find(
+      args[0] as FindManyOptions<Entity> | undefined,
+    ) as Promise<List>;
+  }
+  async findOne(...args: Args['findOne']): Promise<Entity> {
+    const [id] = args as [string];
+    if (this.baseBinding)
+      return this.baseBinding.engine.findOne(
+        this.baseBinding.resource,
+        id,
+      ) as Promise<Entity>;
+    const repo = this.repository('findOne');
+    if (typeof id !== 'string' || !id.trim())
+      throw new BadRequestException('id là bắt buộc');
+    const row = await repo.findOne({
+      where: { id } as unknown as FindOptionsWhere<Entity>,
+    });
+    if (!row)
+      throw new NotFoundException(`${repo.metadata.name} không tồn tại`);
+    return row;
+  }
+  async findById(...args: Args['findOne']): Promise<Entity | null> {
+    try {
+      return await this.findOne(...args);
+    } catch (error) {
+      if (error instanceof NotFoundException) return null;
+      throw error;
     }
-    await this.repo.remove(item);
-    return item;
+  }
+  async findByIds(ids: string[], ...context: unknown[]): Promise<Entity[]> {
+    return Promise.all(
+      ids.map((id) => this.findOne(...([id, ...context] as Args['findOne']))),
+    );
+  }
+  async update(...args: Args['update']): Promise<Entity> {
+    const [id, dto, user] = args as [string, Row, JwtPayload];
+    if (this.baseBinding)
+      return this.baseBinding.engine.update(
+        this.baseBinding.resource,
+        id,
+        { ...dto },
+        user,
+      ) as Promise<Entity>;
+    const repo = this.repository('update');
+    const row = await this.findOne(...([id, user] as Args['findOne']));
+    Object.assign(row, dto, { updatedBy: user.userId });
+    return repo.save(row);
+  }
+  async remove(...args: Args['remove']): Promise<unknown> {
+    const [id] = args as [string];
+    if (this.baseBinding)
+      return this.baseBinding.engine.remove(this.baseBinding.resource, id);
+    const repo = this.repository('remove');
+    return repo.remove(await this.findOne(...args));
+  }
+  /** Aliases dispatch through overrides so specialized authorization/deletion rules are retained. */
+  delete(...args: Args['remove']): Promise<unknown> {
+    return this.remove(...args);
+  }
+  hardDelete(...args: Args['remove']): Promise<unknown> {
+    return this.remove(...args);
   }
 
-  /**
-   * Override this method to customize entity name in error messages
-   */
-  protected getEntityName(): string {
-    return 'Item';
+  runInTransaction<R>(
+    work: (manager: EntityManager) => Promise<R>,
+  ): Promise<R> {
+    if (this.baseBinding) return this.baseBinding.engine.execute(work);
+    return this.repository('runInTransaction').manager.transaction(work);
   }
 }

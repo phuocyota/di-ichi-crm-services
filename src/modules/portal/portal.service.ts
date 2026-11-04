@@ -4,47 +4,50 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { DataSource, In, IsNull, Not } from 'typeorm';
+import { isUUID } from 'class-validator';
 import { randomUUID } from 'crypto';
 import { mkdir, readFile, writeFile } from 'fs/promises';
 import { resolve } from 'path';
-import { isUUID } from 'class-validator';
-import { UserType } from 'src/common/enum/user-type.enum';
 import { StudentStatus } from 'src/common/enum/student-status.enum';
-import { UserStatus } from '../user-account/user-account.enum';
-import type { PortalContent } from './portal.types';
+import { UserType } from 'src/common/enum/user-type.enum';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
-import { UserAccountEntity } from '../user-account/user-account.entity';
+import { BaseService } from 'src/common/sql/base.service';
+import { DataSource, In, IsNull, Not } from 'typeorm';
+import { AttendanceRecordEntity } from '../attendance-record/attendance-record.entity';
+import { ClassDocumentEntity } from '../class-document/class-document.entity';
 import { ClassStaffEntity } from '../class-staff/class-staff.entity';
-import { EnrollmentEntity } from '../enrollment/enrollment.entity';
 import { ClassEntity } from '../class/class.entity';
 import { CourseEntity } from '../course/course.entity';
-import { StudentEntity } from '../student/student.entity';
-import { ScheduleEntity } from '../schedule/schedule.entity';
-import { HomeworkEntity } from '../homework/homework.entity';
-import { HomeworkStatus } from '../homework/homework.enum';
+import { DocumentEntity } from '../document/document.entity';
+import { EnrollmentEntity } from '../enrollment/enrollment.entity';
+import { FileObjectEntity } from '../file-object/file-object.entity';
 import { HomeworkSubmissionEntity } from '../homework-submission/homework-submission.entity';
 import { HomeworkSubmissionStatus } from '../homework-submission/homework-submission.enum';
+import { HomeworkEntity } from '../homework/homework.entity';
+import { HomeworkStatus } from '../homework/homework.enum';
+import { NotificationEntity } from '../notification/notification.entity';
+import { ScheduleEntity } from '../schedule/schedule.entity';
+import { CreateScoreDto } from '../score/dto/create-score.dto';
 import { ScoreEntity } from '../score/score.entity';
 import { StudentCertificateEntity } from '../student-certificate/student-certificate.entity';
-import { ClassDocumentEntity } from '../class-document/class-document.entity';
-import { DocumentEntity } from '../document/document.entity';
-import { FileObjectEntity } from '../file-object/file-object.entity';
-import { NotificationEntity } from '../notification/notification.entity';
-import { AttendanceRecordEntity } from '../attendance-record/attendance-record.entity';
+import { StudentEntity } from '../student/student.entity';
+import { UserAccountEntity } from '../user-account/user-account.entity';
+import { UserStatus } from '../user-account/user-account.enum';
 import { PortalRecordEntity } from './portal-record.entity';
 import {
-  PortalRecordDto,
-  PortalHomeworkDto,
-  PortalSubmissionDto,
-  PortalGradeDto,
   PortalAttendanceDto,
+  PortalGradeDto,
+  PortalHomeworkDto,
+  PortalRecordDto,
+  PortalSubmissionDto,
 } from './portal.dto';
-import { CreateScoreDto } from '../score/dto/create-score.dto';
+import type { PortalContent } from './portal.types';
 
 @Injectable()
-export class PortalService {
-  constructor(private readonly db: DataSource) {}
+export class PortalService extends BaseService {
+  constructor(private readonly db: DataSource) {
+    super();
+  }
   repo<T extends object>(entity: new () => T) {
     return this.db.getRepository(entity);
   }

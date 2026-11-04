@@ -4,8 +4,8 @@ import {
   Injectable,
 } from '@nestjs/common';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import { BaseService } from 'src/common/sql/base.service';
 import { CrmService } from 'src/crm/crm.service';
-import type { CrmResourceDefinition } from 'src/crm/crm.types';
 import type {
   MutationContext,
   Payload,
@@ -14,19 +14,23 @@ import type {
 import { EntityManager } from 'typeorm';
 import { CRM_ENTITY_MAP } from '../entities';
 @Injectable()
-export class ScheduleOperationsService implements ResourcePolicy {
+export class ScheduleOperationsService
+  extends BaseService
+  implements ResourcePolicy
+{
   readonly readOnlyFields = [
     'teacherConfirmedAt',
     'teacherConfirmedBy',
     'livekitRoomCreatedAt',
   ];
   constructor(private readonly crm: CrmService) {
+    super();
+
     crm.registerPolicy('schedule', this);
   }
   beforeSave(ctx: MutationContext) {
     return this.ensureScheduleAvailable(
       ctx.manager,
-      ctx.definition,
       ctx.data,
       ctx.id,
       ctx.record,
@@ -81,13 +85,21 @@ export class ScheduleOperationsService implements ResourcePolicy {
 
   async ensureScheduleAvailable(
     manager: EntityManager,
-    definition: CrmResourceDefinition,
     data: Payload,
     ignoredId?: string,
     existing: Payload = {},
   ) {
-    if (definition.name !== 'schedule') return;
     await this.lockScheduleResources(manager, { ...existing, ...data });
+    return this.assertScheduleAvailable(manager, data, ignoredId, existing);
+  }
+
+  /** Caller must hold the teacher/room/class locks in lockScheduleResources order. */
+  async assertScheduleAvailable(
+    manager: EntityManager,
+    data: Payload,
+    ignoredId?: string,
+    existing: Payload = {},
+  ) {
     const teacherId = data.teacherId ?? existing.teacherId;
     const roomId = data.roomId ?? existing.roomId;
     const startAt = data.startAt ?? existing.startAt;

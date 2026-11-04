@@ -5,18 +5,21 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { DataSource, In } from 'typeorm';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
-import { PortalService } from './portal.service';
-import { PortalRecordEntity } from './portal-record.entity';
+import { BaseService } from 'src/common/sql/base.service';
+import { DataSource, In } from 'typeorm';
 import { ElearningVisitDto } from './lesson-plan.dto';
+import { PortalRecordEntity } from './portal-record.entity';
+import { PortalService } from './portal.service';
 
 @Injectable()
-export class ElearningService {
+export class ElearningService extends BaseService {
   constructor(
     private readonly db: DataSource,
     private readonly portal: PortalService,
-  ) {}
+  ) {
+    super();
+  }
   async publish(u: JwtPayload, id: string, revision: number) {
     const ctx = await this.portal.context(u);
     if (ctx.student) throw new ForbiddenException();

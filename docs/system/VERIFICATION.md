@@ -13,7 +13,7 @@ Ngày phân tích: 04/11/2026. Phạm vi: checkout hiện tại, không phải c
 | HTTP controllers | 64 | @Controller production và registration trong module reachable |
 | HTTP endpoint | 355 | Kết hợp literal @Controller + HTTP method decorator; 355 cặp method/full route duy nhất |
 | DTO class | 374 | Class declarations trong file/path DTO; bao cả request/response và PartialType subclasses |
-| Class trong service files | 75 | .service.ts; gồm abstract BaseService, không đồng nghĩa provider active |
+| Class trong service files | 75 (snapshot audit) | BaseService hiện là contract chung; đây không phải số provider active hiện tại |
 | ORM entity | 58 | @Entity production, 58 table names duy nhất; đối chiếu từng tên với CRM_ENTITIES, không thiếu |
 | CRUD resources/modules | 50/50 | CRM_RESOURCES và CRM_MODULES; không dùng số 49 cũ trong README/ERD |
 | Migration files | 32 | src/database/migrations; chưa query ledger, không kết luận đã apply |

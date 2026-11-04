@@ -1,32 +1,30 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
-import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import {
+  BaseService,
+  CrudPage,
+  ResourceCrudArguments,
+} from 'src/common/sql/base.service';
 import { CrmService } from 'src/crm/crm.service';
-import { StaffEntity } from './staff.entity';
+import { DataSource, Repository } from 'typeorm';
 import { CreateStaffDto, UpdateStaffDto } from './dto/create-staff.dto';
 import { GetStaffDto } from './dto/get-staff.dto';
 import { StaffSummaryResponseDto } from './dto/staff-summary.dto';
+import { StaffEntity } from './staff.entity';
 
 @Injectable()
-export class StaffService {
+export class StaffService extends BaseService<
+  Record<string, unknown>,
+  CrudPage<Record<string, unknown>>,
+  ResourceCrudArguments<CreateStaffDto, UpdateStaffDto, GetStaffDto>
+> {
   constructor(
     @InjectRepository(StaffEntity)
     readonly staffRepo: Repository<StaffEntity>,
-    private readonly crmService: CrmService,
+    crmService: CrmService,
     private readonly dataSource: DataSource,
-  ) {}
-
-  create(dto: CreateStaffDto, user: JwtPayload) {
-    return this.crmService.create('staff', { ...dto }, user);
-  }
-
-  findAll(query: GetStaffDto) {
-    return this.crmService.findAll('staff', { ...query });
-  }
-
-  findOne(id: string) {
-    return this.crmService.findOne('staff', id);
+  ) {
+    super({ resource: 'staff', engine: crmService });
   }
 
   async getSummary(): Promise<StaffSummaryResponseDto> {
@@ -136,13 +134,5 @@ export class StaffService {
       },
       staffsNeedAttention: attentionRows,
     };
-  }
-
-  update(id: string, dto: UpdateStaffDto, user: JwtPayload) {
-    return this.crmService.update('staff', id, { ...dto }, user);
-  }
-
-  remove(id: string) {
-    return this.crmService.remove('staff', id);
   }
 }

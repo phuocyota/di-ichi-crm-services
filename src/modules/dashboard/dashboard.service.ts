@@ -1,11 +1,12 @@
-import { isAdministrator } from 'src/common/branch-scope/administrator';
 import {
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { isAdministrator } from 'src/common/branch-scope/administrator';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import { BaseService } from 'src/common/sql/base.service';
+import { DataSource } from 'typeorm';
 import { GetOverviewDashboardDto } from './dto/overview-dashboard.dto';
 
 interface CandidateOverviewRow {
@@ -88,8 +89,10 @@ interface WidgetRow {
 }
 
 @Injectable()
-export class DashboardService {
-  constructor(private readonly dataSource: DataSource) {}
+export class DashboardService extends BaseService {
+  constructor(private readonly dataSource: DataSource) {
+    super();
+  }
 
   async getOverview(query: GetOverviewDashboardDto, user: JwtPayload) {
     await this.ensureBranchAccess(query.branchId, user);

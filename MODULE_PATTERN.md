@@ -5,6 +5,34 @@ Lấy `question-bank` làm mẫu tham khảo.
 
 ---
 
+## BaseService bắt buộc
+
+Tất cả class service, bao gồm hạ tầng, kế thừa `BaseService` tại
+`src/common/sql/base.service.ts`. Service quản lý resource cấu hình engine trong
+constructor để kế thừa CRUD; chỉ override method có nghiệp vụ riêng.
+
+```ts
+export class CourseService extends BaseService<
+  Record<string, unknown>,
+  CrudPage<Record<string, unknown>>,
+  ResourceCrudArguments<CreateCourseDto, UpdateCourseDto, GetCourseDto>
+> {
+  constructor(crmService: CrmService) {
+    super({resource: 'course', engine: crmService});
+  }
+}
+```
+
+`BaseService` cung cấp create/findAll/findOne/update/remove, các alias delete/hardDelete,
+findById/findByIds và runInTransaction. Method kế thừa của resource vẫn chạy qua
+CrmService để giữ policy, audit và transaction. Service mới có thể truyền
+`Repository<TEntity>` trực tiếp khi không dùng resource engine. Callback transaction
+nhận đúng `EntityManager`; mọi query trong giao dịch phải dùng manager đó.
+
+Service hạ tầng gọi `super()` và vẫn kế thừa contract CRUD. Method chưa có binding
+báo 501 rõ ràng; không tự gán một bảng hoặc tự mở endpoint. Service chuyên biệt có thể
+override chữ ký CRUD theo nghiệp vụ. Generator và test kiến trúc giữ quy ước kế thừa.
+
 ## Ranh giới nghiệp vụ và CRUD dùng chung
 
 - `src/crm`: CRUD engine và lifecycle contract `ResourcePolicy`.
@@ -159,119 +187,35 @@ export class {ModuleName}ListResponseDto extends PaginationResponseDto<{ModuleNa
 ## 3. Service (`{module-name}.service.ts`)
 
 ```typescript
-import { Injectable, NotFoundException, ConflictException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { BaseService, CrudPage, ResourceCrudArguments } from 'src/common/sql/base.service';
+import { CrmService } from 'src/crm/crm.service';
 import { {ModuleName}Entity } from './{module-name}.entity';
 import { Create{ModuleName}Dto, Update{ModuleName}Dto } from './dto/create-{module-name}.dto';
-import { RelatedService } from 'src/related/related.service';
-import { ERROR_MESSAGES, ENTITY_NAMES } from 'src/common/constant/error-messages.constant';
-import { PaginationResponseDto } from 'src/common/dto/pagination.dto';
-import { {ModuleName}ResponseDto } from './dto/{module-name}.dto';
-import { autoMapListToDto } from 'src/common/utils/auto-map.util';
+import { Get{ModuleName}Dto } from './dto/get-{module-name}.dto';
 
 @Injectable()
-export class {ModuleName}Service {
+export class {ModuleName}Service extends BaseService<
+  Record<string, unknown>,
+  CrudPage<Record<string, unknown>>,
+  ResourceCrudArguments<Create{ModuleName}Dto, Update{ModuleName}Dto, Get{ModuleName}Dto>
+> {
   constructor(
     @InjectRepository({ModuleName}Entity)
-    private readonly {moduleName}Repo: Repository<{ModuleName}Entity>,
-    private readonly relatedService: RelatedService,  // Inject service, không inject repository
-  ) {}
-
-  // CREATE
-  async create(dto: Create{ModuleName}Dto): Promise<{ModuleName}Entity> {
-    // Validate related entity exists
-    const related = await this.relatedService.findOne(dto.relatedId);
-
-    const record = this.{moduleName}Repo.create({
-      fieldName: dto.fieldName,
-      related: related,  // Gán entity object, không gán ID
-    });
-    return this.{moduleName}Repo.save(record);
-  }
-
-  // READ ALL (with pagination & filters)
-  async findAll(
-    page = 1,
-    size = 10,
-    filter1?: string,
-    filter2?: string,
-  ): Promise<PaginationResponseDto<{ModuleName}ResponseDto>> {
-    const skip = (page - 1) * size;
-
-    const qb = this.{moduleName}Repo
-      .createQueryBuilder('alias')
-      .leftJoinAndSelect('alias.related', 'related');
-
-    if (filter1) {
-      qb.andWhere('alias.column_name = :filter1', { filter1 });
-    }
-
-    if (filter2) {
-      qb.andWhere('alias.field ILIKE :filter2', { filter2: `%${filter2}%` });
-    }
-
-    qb.orderBy('alias.createdAt', 'DESC');
-    qb.skip(skip).take(size);
-
-    const [data, total] = await qb.getManyAndCount();
-
-    return {
-      data: autoMapListToDto({ModuleName}ResponseDto, data),
-      page,
-      size,
-      total,
-    };
-  }
-
-  // READ ONE
-  async findOne(id: string): Promise<{ModuleName}Entity> {
-    const record = await this.{moduleName}Repo.findOne({
-      where: { id },
-      relations: ['related'],
-    });
-    if (!record) {
-      throw new NotFoundException(
-        ERROR_MESSAGES.NOT_FOUND_WITH_ID(
-          ENTITY_NAMES.{MODULE_NAME} ?? '{ModuleName}',
-          id,
-        ),
-      );
-    }
-    return record;
-  }
-
-  // UPDATE
-  async update(id: string, dto: Update{ModuleName}Dto): Promise<{ModuleName}Entity> {
-    const record = await this.findOne(id);
-
-    if (dto.relatedId) {
-      const related = await this.relatedService.findOne(dto.relatedId);
-      record.related = related;
-    }
-
-    if (dto.fieldName !== undefined) {
-      record.fieldName = dto.fieldName;
-    }
-
-    return this.{moduleName}Repo.save(record);
-  }
-
-  // DELETE
-  async remove(id: string): Promise<void> {
-    const record = await this.findOne(id);
-    await this.{moduleName}Repo.remove(record);
+    readonly {moduleName}Repo: Repository<{ModuleName}Entity>,
+    crmService: CrmService,
+  ) {
+    super({resource:'{resourceName}',engine:crmService});
   }
 }
 ```
 
-**Quy tắc:**
-
-- Repository đặt tên: `{moduleName}Repo`
-- Inject Service của module liên quan, **KHÔNG inject Repository**
-- Sử dụng `ERROR_MESSAGES` và `ENTITY_NAMES` cho thông báo lỗi
-- QueryBuilder cho `findAll` với pagination
-- Luôn check `!== undefined` khi update optional fields
+CRUD được kế thừa; không chép lại các method chỉ gọi CrmService. Override khi có
+nghiệp vụ riêng, gọi `super.create/findAll/findOne/update/remove` để giữ pipeline.
+Kiểu/format đầu vào đặt ở DTO. Object authorization và rule nghiệp vụ đặt trong
+service/policy tương ứng. Mọi query của transaction phải dùng callback manager.
 
 ---
 

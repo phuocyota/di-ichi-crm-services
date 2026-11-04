@@ -257,15 +257,15 @@ Không refactor/sửa lỗi trong lần phân tích. HIGH/MEDIUM/LOW phản ánh
 
 ## TD-17 — LOW — Utility cũ dễ gây hiểu nhầm transaction/soft delete
 
-**Vị trí/bằng chứng:** [src/common/sql/base.service.ts](../../src/common/sql/base.service.ts); [src/common/middleware/authorization.middleware.ts](../../src/common/middleware/authorization.middleware.ts).
+**Vị trí/bằng chứng:** [BaseService](../../src/common/sql/base.service.ts) (đã khôi phục làm contract chung); `AuthorizationMiddleware` (đã xoá vì không được đăng ký).
 
-**Nguyên nhân:** BaseService.runInTransaction callback không nhận manager; delete chỉ cập nhật updatedBy. Không tìm thấy production class extends BaseService; AuthorizationMiddleware không được AppModule apply.
+**Nguyên nhân:** Implementation BaseService cũ không truyền manager và delete chỉ cập nhật updatedBy; các điểm này đã được sửa khi chuẩn hoá lớp nền. AuthorizationMiddleware không được AppModule apply.
 
-**Ảnh hưởng:** Chưa thấy active business path dùng các utility này, nhưng feature mới reuse theo comment có thể sai transaction/delete/auth.
+**Ảnh hưởng trước khi sửa:** Các helper cũ dễ gây hiểu nhầm transaction/delete/auth. BaseService hiện là lớp nền bắt buộc; callback manager và các alias xoá đã được chuẩn hoá.
 
-**Đề xuất:** Đánh dấu legacy/deprecated sau khi kiểm toàn bộ consumers; tài liệu hướng developer tới AuthGuard và workflow transaction hiện tại.
+**Đã xử lý:** Khôi phục và chuẩn hoá BaseService làm lớp nền dùng chung; xoá transaction.utils và AuthorizationMiddleware rời không có caller. Dùng AuthGuard và TypeORM transaction API hiện tại.
 
-**Mức kiểm chứng:** Không có caller/registration trong production source đã quét; không khẳng định ngoài repo không dùng.
+**Mức kiểm chứng:** Test kiến trúc kiểm tra mọi service kế thừa BaseService; integration test xác minh CRUD, RLS và rollback qua callback manager.
 
 <a id="td-18"></a>
 

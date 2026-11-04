@@ -1,17 +1,23 @@
 import { ForbiddenException, Injectable, OnModuleInit } from '@nestjs/common';
-import { AsyncLocalStorage } from 'node:async_hooks';
-import { DataSource, QueryRunner } from 'typeorm';
 import { isUUID } from 'class-validator';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { BaseService } from 'src/common/sql/base.service';
+import { DataSource, QueryRunner } from 'typeorm';
 
 @Injectable()
-export class BranchTransactionService implements OnModuleInit {
+export class BranchTransactionService
+  extends BaseService
+  implements OnModuleInit
+{
   private readonly current = new AsyncLocalStorage<{
     branchId: string;
     runner: QueryRunner;
   }>();
   private native!: DataSource['createQueryRunner'];
 
-  constructor(private readonly db: DataSource) {}
+  constructor(private readonly db: DataSource) {
+    super();
+  }
 
   get branchId(): string | undefined {
     return this.current.getStore()?.branchId;

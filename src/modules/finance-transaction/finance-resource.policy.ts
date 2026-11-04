@@ -7,18 +7,18 @@ import type {
 } from 'src/crm/resource-policy';
 import { EntityManager } from 'typeorm';
 import { CRM_ENTITY_MAP } from '../entities';
+const FINANCE_CHILDREN = new Set([
+  'payment',
+  'refund',
+  'transactionPromotion',
+  'transactionVoucher',
+  'transactionScholarship',
+  'manualDiscount',
+]);
 @Injectable()
 export class FinanceResourcePolicy implements ResourcePolicy {
   constructor(crm: CrmService) {
-    for (const resource of [
-      'financeTransaction',
-      'payment',
-      'refund',
-      'transactionPromotion',
-      'transactionVoucher',
-      'transactionScholarship',
-      'manualDiscount',
-    ])
+    for (const resource of ['financeTransaction', ...FINANCE_CHILDREN])
       crm.registerPolicy(resource, this);
     crm.registerPolicy('financeTransaction', {
       readOnlyFields: [
@@ -47,17 +47,9 @@ export class FinanceResourcePolicy implements ResourcePolicy {
     record: Payload,
     previous?: Payload,
   ) {
-    const children = new Set([
-      'payment',
-      'refund',
-      'transactionPromotion',
-      'transactionVoucher',
-      'transactionScholarship',
-      'manualDiscount',
-    ]);
     if (resource === 'financeTransaction') {
       await this.recalculateFinance(manager, String(record.id));
-    } else if (children.has(resource)) {
+    } else if (FINANCE_CHILDREN.has(resource)) {
       const ids = new Set(
         [record.transactionId, previous?.transactionId]
           .filter(Boolean)

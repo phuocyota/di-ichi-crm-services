@@ -32,7 +32,6 @@ export class UserAccountResourcePolicy implements ResourcePolicy {
     return body;
   }
   async beforeCreate(ctx: MutationContext) {
-    ctx.data.email = this.accounts.accountEmail(ctx.data.email);
     await this.accounts.assertAccountEmailAvailable(
       ctx.manager,
       String(ctx.data.email),
@@ -41,7 +40,7 @@ export class UserAccountResourcePolicy implements ResourcePolicy {
   async beforeUpdate(ctx: MutationContext) {
     const { manager, data, record, id, user } = ctx;
     if (data.email !== undefined) {
-      const email = this.accounts.accountEmail(data.email);
+      const email = data.email as string;
       await this.accounts.assertAccountEmailAvailable(manager, email, id);
       if (typeof record.studentId === 'string')
         await manager

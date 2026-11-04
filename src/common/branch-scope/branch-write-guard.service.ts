@@ -1,5 +1,6 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import { BaseService } from 'src/common/sql/base.service';
 import type { EntityManager, EntityMetadata } from 'typeorm';
 import { BranchTransactionService } from './branch-transaction.service';
 
@@ -22,8 +23,10 @@ const staffType = (value: unknown) =>
 
 /** Application equivalent of the former branch_scope_write trigger. */
 @Injectable()
-export class BranchWriteGuard {
-  constructor(private readonly transactions: BranchTransactionService) {}
+export class BranchWriteGuard extends BaseService {
+  constructor(private readonly transactions: BranchTransactionService) {
+    super();
+  }
 
   private async currentBranch(manager: EntityManager): Promise<string | null> {
     if (this.transactions.branchId) return this.transactions.branchId;

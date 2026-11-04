@@ -1,8 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import {
+  BaseService,
+  CrudPage,
+  ResourceCrudArguments,
+} from 'src/common/sql/base.service';
 import { CrmService } from 'src/crm/crm.service';
+import { Repository } from 'typeorm';
 import { DocumentEntity } from './document.entity';
 import {
   CreateDocumentDto,
@@ -11,30 +15,16 @@ import {
 import { GetDocumentDto } from './dto/get-document.dto';
 
 @Injectable()
-export class DocumentService {
+export class DocumentService extends BaseService<
+  Record<string, unknown>,
+  CrudPage<Record<string, unknown>>,
+  ResourceCrudArguments<CreateDocumentDto, UpdateDocumentDto, GetDocumentDto>
+> {
   constructor(
     @InjectRepository(DocumentEntity)
     readonly documentRepo: Repository<DocumentEntity>,
-    private readonly crmService: CrmService,
-  ) {}
-
-  create(dto: CreateDocumentDto, user: JwtPayload) {
-    return this.crmService.create('document', { ...dto }, user);
-  }
-
-  findAll(query: GetDocumentDto) {
-    return this.crmService.findAll('document', { ...query });
-  }
-
-  findOne(id: string) {
-    return this.crmService.findOne('document', id);
-  }
-
-  update(id: string, dto: UpdateDocumentDto, user: JwtPayload) {
-    return this.crmService.update('document', id, { ...dto }, user);
-  }
-
-  remove(id: string) {
-    return this.crmService.remove('document', id);
+    crmService: CrmService,
+  ) {
+    super({ resource: 'document', engine: crmService });
   }
 }

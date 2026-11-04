@@ -1,12 +1,18 @@
 import { Injectable, OnApplicationBootstrap } from '@nestjs/common';
+import { BaseService } from 'src/common/sql/base.service';
+import { CRM_ENTITY_MAP } from 'src/modules/entities';
 import { DataSource, In } from 'typeorm';
 import { CRM_RESOURCES } from '../resource-definitions';
-import { CRM_ENTITY_MAP } from 'src/modules/entities';
 import { SHIFT_REPORT_PERMISSIONS } from '../shift-report/shift-report.permissions';
 
 @Injectable()
-export class PermissionSeedService implements OnApplicationBootstrap {
-  constructor(private readonly dataSource: DataSource) {}
+export class PermissionSeedService
+  extends BaseService
+  implements OnApplicationBootstrap
+{
+  constructor(private readonly dataSource: DataSource) {
+    super();
+  }
 
   async onApplicationBootstrap(): Promise<void> {
     await this.dataSource.transaction(async (manager) => {

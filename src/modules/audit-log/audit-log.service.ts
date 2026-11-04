@@ -1,8 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import {
+  BaseService,
+  CrudPage,
+  ResourceCrudArguments,
+} from 'src/common/sql/base.service';
 import { CrmService } from 'src/crm/crm.service';
+import { Repository } from 'typeorm';
 import { AuditLogEntity } from './audit-log.entity';
 import {
   CreateAuditLogDto,
@@ -11,30 +15,16 @@ import {
 import { GetAuditLogDto } from './dto/get-audit-log.dto';
 
 @Injectable()
-export class AuditLogService {
+export class AuditLogService extends BaseService<
+  Record<string, unknown>,
+  CrudPage<Record<string, unknown>>,
+  ResourceCrudArguments<CreateAuditLogDto, UpdateAuditLogDto, GetAuditLogDto>
+> {
   constructor(
     @InjectRepository(AuditLogEntity)
     readonly auditLogRepo: Repository<AuditLogEntity>,
-    private readonly crmService: CrmService,
-  ) {}
-
-  create(dto: CreateAuditLogDto, user: JwtPayload) {
-    return this.crmService.create('auditLog', { ...dto }, user);
-  }
-
-  findAll(query: GetAuditLogDto) {
-    return this.crmService.findAll('auditLog', { ...query });
-  }
-
-  findOne(id: string) {
-    return this.crmService.findOne('auditLog', id);
-  }
-
-  update(id: string, dto: UpdateAuditLogDto, user: JwtPayload) {
-    return this.crmService.update('auditLog', id, { ...dto }, user);
-  }
-
-  remove(id: string) {
-    return this.crmService.remove('auditLog', id);
+    crmService: CrmService,
+  ) {
+    super({ resource: 'auditLog', engine: crmService });
   }
 }

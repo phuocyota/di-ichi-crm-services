@@ -1,8 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import {
+  BaseService,
+  CrudPage,
+  ResourceCrudArguments,
+} from 'src/common/sql/base.service';
 import { CrmService } from 'src/crm/crm.service';
+import { Repository } from 'typeorm';
 import { ClassWeeklyScheduleEntity } from './class-weekly-schedule.entity';
 import {
   CreateClassWeeklyScheduleDto,
@@ -11,30 +15,20 @@ import {
 import { GetClassWeeklyScheduleDto } from './dto/get-class-weekly-schedule.dto';
 
 @Injectable()
-export class ClassWeeklyScheduleService {
+export class ClassWeeklyScheduleService extends BaseService<
+  Record<string, unknown>,
+  CrudPage<Record<string, unknown>>,
+  ResourceCrudArguments<
+    CreateClassWeeklyScheduleDto,
+    UpdateClassWeeklyScheduleDto,
+    GetClassWeeklyScheduleDto
+  >
+> {
   constructor(
     @InjectRepository(ClassWeeklyScheduleEntity)
     readonly classWeeklyScheduleRepo: Repository<ClassWeeklyScheduleEntity>,
-    private readonly crmService: CrmService,
-  ) {}
-
-  create(dto: CreateClassWeeklyScheduleDto, user: JwtPayload) {
-    return this.crmService.create('classWeeklySchedule', { ...dto }, user);
-  }
-
-  findAll(query: GetClassWeeklyScheduleDto) {
-    return this.crmService.findAll('classWeeklySchedule', { ...query });
-  }
-
-  findOne(id: string) {
-    return this.crmService.findOne('classWeeklySchedule', id);
-  }
-
-  update(id: string, dto: UpdateClassWeeklyScheduleDto, user: JwtPayload) {
-    return this.crmService.update('classWeeklySchedule', id, { ...dto }, user);
-  }
-
-  remove(id: string) {
-    return this.crmService.remove('classWeeklySchedule', id);
+    crmService: CrmService,
+  ) {
+    super({ resource: 'classWeeklySchedule', engine: crmService });
   }
 }

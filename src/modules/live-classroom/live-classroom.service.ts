@@ -5,19 +5,20 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { TrackSource } from 'livekit-server-sdk';
 import { isUUID } from 'class-validator';
-import { In, Repository } from 'typeorm';
-import { UserStatus } from '../user-account/user-account.enum';
+import { TrackSource } from 'livekit-server-sdk';
 import { UserType } from 'src/common/enum/user-type.enum';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import { BaseService } from 'src/common/sql/base.service';
+import { In, Repository } from 'typeorm';
 import { ClassStaffEntity } from '../class-staff/class-staff.entity';
 import { EnrollmentEntity } from '../enrollment/enrollment.entity';
+import { LiveKitSessionStoreService } from '../livekit/livekit-session-store.service';
+import { LiveKitService } from '../livekit/livekit.service';
 import { ScheduleEntity } from '../schedule/schedule.entity';
 import { ScheduleStatus } from '../schedule/schedule.enum';
 import { UserAccountEntity } from '../user-account/user-account.entity';
-import { LiveKitSessionStoreService } from '../livekit/livekit-session-store.service';
-import { LiveKitService } from '../livekit/livekit.service';
+import { UserStatus } from '../user-account/user-account.enum';
 import { ClassroomParticipantPermissionEntity } from './classroom-participant-permission.entity';
 import { OnlineScheduleQueryDto } from './dto/online-schedule-query.dto';
 import { UpdateClassroomPermissionDto } from './dto/update-classroom-permission.dto';
@@ -40,7 +41,7 @@ const STUDENT_PERMISSIONS: ClassroomPermissions = {
 };
 
 @Injectable()
-export class LiveClassroomService {
+export class LiveClassroomService extends BaseService {
   constructor(
     @InjectRepository(ScheduleEntity)
     private readonly scheduleRepo: Repository<ScheduleEntity>,
@@ -54,7 +55,9 @@ export class LiveClassroomService {
     private readonly permissionRepo: Repository<ClassroomParticipantPermissionEntity>,
     private readonly liveKitService: LiveKitService,
     private readonly liveKitSessionStore: LiveKitSessionStoreService,
-  ) {}
+  ) {
+    super();
+  }
 
   async join(scheduleId: string, user: JwtPayload) {
     const { schedule, actor } = await this.authorizeSchedule(scheduleId, user);

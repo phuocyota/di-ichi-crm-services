@@ -1,7 +1,8 @@
-import { isAdministrator } from 'src/common/branch-scope/administrator';
 import { ForbiddenException, Injectable } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { isAdministrator } from 'src/common/branch-scope/administrator';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import { BaseService } from 'src/common/sql/base.service';
+import { DataSource } from 'typeorm';
 import { GetCrmDashboardDto } from './dto/crm-dashboard.dto';
 
 type LeadRow = {
@@ -17,8 +18,10 @@ type LeadRow = {
 
 // Sale ownership is explicit; the creator is retained for auditing only.
 @Injectable()
-export class CrmDashboardService {
-  constructor(private readonly dataSource: DataSource) {}
+export class CrmDashboardService extends BaseService {
+  constructor(private readonly dataSource: DataSource) {
+    super();
+  }
 
   async getDashboard(query: GetCrmDashboardDto, user: JwtPayload) {
     const admin = isAdministrator(user.userType);

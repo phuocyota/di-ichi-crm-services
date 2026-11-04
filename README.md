@@ -39,6 +39,11 @@ vào `CrmService`. Mỗi resource có các endpoint `POST`,
 `GET`, `GET /:id`, `PATCH /:id` và `DELETE /:id`; tài liệu OpenAPI nằm tại
 `/swagger` khi ứng dụng chạy.
 
+Mọi service kế thừa `BaseService`. Các resource service kế thừa CRUD và chỉ giữ
+nghiệp vụ riêng; CrmService là persistence engine chung. Service hạ tầng chưa gắn
+repository/resource nhận 501 khi gọi CRUD chưa cấu hình. Không tự tạo endpoint CRUD
+cho các service này. Xem `MODULE_PATTERN.md` cho contract và transaction manager.
+
 Toàn bộ trigger nghiệp vụ đã chuyển sang application code. `BranchWriteGuard`
 kiểm tra branch/reference; `PortalReferenceSubscriber` kiểm tra owner/file JSON;
 `ShiftReportIntegritySubscriber` kiểm tra bất biến, transition và consistency trước

@@ -64,11 +64,9 @@ Ngày phân tích: 04/11/2026. Mục tiêu: tra capability hiện hữu trước
 
 ## Thành phần cần đánh giá trước khi reuse
 
-`BaseService` có code nhưng không tìm thấy production class extends nó. `runInTransaction` mở QueryRunner nhưng callback không nhận manager; `delete` chỉ cập nhật updatedBy dù comment nói soft-delete. Xem như utility cũ cần review, không phải base chuẩn cho workflow mới. [BaseService](../../src/common/sql/base.service.ts).
-
-`AuthorizationMiddleware` không được AppModule apply; thiếu DB checks/tokenVersion so với AuthGuard. Không reuse làm authentication chính. [Middleware](../../src/common/middleware/authorization.middleware.ts).
-
-`transaction.utils.ts` có helper transaction riêng: kiểm caller và manager propagation trước khi dùng; các workflow hiện hữu đang dùng DataSource.transaction/BranchTransactionService. Không suy ra mọi helper có cùng nested-scope behavior. [Transaction utils](../../src/common/database/transaction.utils.ts).
+BaseService được giữ làm contract chung cho mọi service; transaction.utils và AuthorizationMiddleware cũ đã được xoá sau khi
+xác nhận không có caller runtime. Dùng CrmService/resource policy cho CRUD,
+DataSource.transaction với callback manager cho transaction, AuthGuard cho xác thực.
 
 `scripts/generate-crud.mjs` là code generator có ghi source; không chạy để “đồng bộ tài liệu”. Đọc custom module hiện hữu trước, nhất là Student/Class/Schedule/UserAccount. Script audit/verify/demo/cleanup có tên dễ gây nhầm; cần đọc hành vi trước khi chạy trên DB. [Generator](../../scripts/generate-crud.mjs), [scripts directory](../../scripts).
 

@@ -1,4 +1,3 @@
-import { isAdministrator } from 'src/common/branch-scope/administrator';
 import {
   BadRequestException,
   ConflictException,
@@ -6,6 +5,12 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { hash } from 'bcryptjs';
+import { isAdministrator } from 'src/common/branch-scope/administrator';
+import { UserType } from 'src/common/enum/user-type.enum';
+import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import { BaseService } from 'src/common/sql/base.service';
+import { CRM_RESOURCES } from 'src/modules/resource-definitions';
 import {
   DataSource,
   EntityManager,
@@ -13,20 +18,18 @@ import {
   IsNull,
   QueryFailedError,
 } from 'typeorm';
-import { hash } from 'bcryptjs';
-import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
-import { UserType } from 'src/common/enum/user-type.enum';
-import { CRM_RESOURCES } from 'src/modules/resource-definitions';
-import { SHIFT_REPORT_PERMISSION_GROUPS } from '../shift-report/shift-report.permissions';
 import { CRM_ENTITY_MAP as E } from '../entities';
+import { SHIFT_REPORT_PERMISSION_GROUPS } from '../shift-report/shift-report.permissions';
 import { UserStatus } from '../user-account/user-account.enum';
 import { SettingsEmployeeDto, SettingsRoleDto } from './system-settings.dto';
 
 const reserved = (code: string) =>
   ['super_admin', 'branch_admin', 'student'].includes(code.toLowerCase());
 @Injectable()
-export class SystemSettingsService {
-  constructor(private readonly db: DataSource) {}
+export class SystemSettingsService extends BaseService {
+  constructor(private readonly db: DataSource) {
+    super();
+  }
   private admin(user: JwtPayload) {
     if (!isAdministrator(user.userType))
       throw new ForbiddenException('Cài đặt hệ thống dành cho admin');

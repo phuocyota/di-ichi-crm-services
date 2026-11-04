@@ -1,4 +1,3 @@
-import { isAdministrator } from 'src/common/branch-scope/administrator';
 import {
   BadRequestException,
   ConflictException,
@@ -6,23 +5,27 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { DataSource, EntityManager, IsNull } from 'typeorm';
+import { isAdministrator } from 'src/common/branch-scope/administrator';
 import { StudentStatus } from 'src/common/enum/student-status.enum';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
-import { StudentEntity } from './student.entity';
-import { EnrollmentEntity } from '../enrollment/enrollment.entity';
-import { ClassEntity } from '../class/class.entity';
-import { StudentStatusHistoryEntity } from '../student-status-history/student-status-history.entity';
+import { BaseService } from 'src/common/sql/base.service';
+import { DataSource, EntityManager, IsNull } from 'typeorm';
 import { AuditLogEntity } from '../audit-log/audit-log.entity';
+import { ClassEntity } from '../class/class.entity';
+import { EnrollmentEntity } from '../enrollment/enrollment.entity';
+import { StudentStatusHistoryEntity } from '../student-status-history/student-status-history.entity';
 import {
+  ExtendStudentEnrollmentDto,
   StudentStatusActionDto,
   TransferStudentClassDto,
-  ExtendStudentEnrollmentDto,
 } from './dto/student-operations.dto';
+import { StudentEntity } from './student.entity';
 
 @Injectable()
-export class StudentOperationsService {
-  constructor(private readonly dataSource: DataSource) {}
+export class StudentOperationsService extends BaseService {
+  constructor(private readonly dataSource: DataSource) {
+    super();
+  }
 
   private requireAdmin(user: JwtPayload) {
     if (!isAdministrator(user.userType))

@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import { BaseService } from 'src/common/sql/base.service';
 import {
   Brackets,
   DataSource,
@@ -19,14 +20,14 @@ import { CrmResourceDefinition } from './crm.types';
 import {
   CRM_DEFINITIONS,
   CRM_ENTITIES,
-  MutationResult,
   MutationContext,
+  MutationResult,
   Payload,
   ResourceCleanup,
   ResourcePolicy,
 } from './resource-policy';
 @Injectable()
-export class CrmService {
+export class CrmService extends BaseService {
   private readonly definitions: Map<string, CrmResourceDefinition>;
   private readonly policies = new Map<string, ResourcePolicy[]>();
   private readonly cleanups: ResourceCleanup[] = [];
@@ -36,6 +37,8 @@ export class CrmService {
     @Inject(CRM_ENTITIES)
     private readonly targets: Record<string, EntityTarget<ObjectLiteral>>,
   ) {
+    super();
+
     this.definitions = new Map(definitions.map((d) => [d.name, d]));
   }
   get manager() {

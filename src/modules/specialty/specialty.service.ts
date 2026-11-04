@@ -1,40 +1,30 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import {
+  BaseService,
+  CrudPage,
+  ResourceCrudArguments,
+} from 'src/common/sql/base.service';
 import { CrmService } from 'src/crm/crm.service';
-import { SpecialtyEntity } from './specialty.entity';
+import { Repository } from 'typeorm';
 import {
   CreateSpecialtyDto,
   UpdateSpecialtyDto,
 } from './dto/create-specialty.dto';
 import { GetSpecialtyDto } from './dto/get-specialty.dto';
+import { SpecialtyEntity } from './specialty.entity';
 
 @Injectable()
-export class SpecialtyService {
+export class SpecialtyService extends BaseService<
+  Record<string, unknown>,
+  CrudPage<Record<string, unknown>>,
+  ResourceCrudArguments<CreateSpecialtyDto, UpdateSpecialtyDto, GetSpecialtyDto>
+> {
   constructor(
     @InjectRepository(SpecialtyEntity)
     readonly specialtyRepo: Repository<SpecialtyEntity>,
-    private readonly crmService: CrmService,
-  ) {}
-
-  create(dto: CreateSpecialtyDto, user: JwtPayload) {
-    return this.crmService.create('specialty', { ...dto }, user);
-  }
-
-  findAll(query: GetSpecialtyDto) {
-    return this.crmService.findAll('specialty', { ...query });
-  }
-
-  findOne(id: string) {
-    return this.crmService.findOne('specialty', id);
-  }
-
-  update(id: string, dto: UpdateSpecialtyDto, user: JwtPayload) {
-    return this.crmService.update('specialty', id, { ...dto }, user);
-  }
-
-  remove(id: string) {
-    return this.crmService.remove('specialty', id);
+    crmService: CrmService,
+  ) {
+    super({ resource: 'specialty', engine: crmService });
   }
 }

@@ -1,40 +1,34 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import {
+  BaseService,
+  CrudPage,
+  ResourceCrudArguments,
+} from 'src/common/sql/base.service';
 import { CrmService } from 'src/crm/crm.service';
-import { RolePermissionEntity } from './role-permission.entity';
+import { Repository } from 'typeorm';
 import {
   CreateRolePermissionDto,
   UpdateRolePermissionDto,
 } from './dto/create-role-permission.dto';
 import { GetRolePermissionDto } from './dto/get-role-permission.dto';
+import { RolePermissionEntity } from './role-permission.entity';
 
 @Injectable()
-export class RolePermissionService {
+export class RolePermissionService extends BaseService<
+  Record<string, unknown>,
+  CrudPage<Record<string, unknown>>,
+  ResourceCrudArguments<
+    CreateRolePermissionDto,
+    UpdateRolePermissionDto,
+    GetRolePermissionDto
+  >
+> {
   constructor(
     @InjectRepository(RolePermissionEntity)
     readonly rolePermissionRepo: Repository<RolePermissionEntity>,
-    private readonly crmService: CrmService,
-  ) {}
-
-  create(dto: CreateRolePermissionDto, user: JwtPayload) {
-    return this.crmService.create('rolePermission', { ...dto }, user);
-  }
-
-  findAll(query: GetRolePermissionDto) {
-    return this.crmService.findAll('rolePermission', { ...query });
-  }
-
-  findOne(id: string) {
-    return this.crmService.findOne('rolePermission', id);
-  }
-
-  update(id: string, dto: UpdateRolePermissionDto, user: JwtPayload) {
-    return this.crmService.update('rolePermission', id, { ...dto }, user);
-  }
-
-  remove(id: string) {
-    return this.crmService.remove('rolePermission', id);
+    crmService: CrmService,
+  ) {
+    super({ resource: 'rolePermission', engine: crmService });
   }
 }

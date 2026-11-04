@@ -1,40 +1,34 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import {
+  BaseService,
+  CrudPage,
+  ResourceCrudArguments,
+} from 'src/common/sql/base.service';
 import { CrmService } from 'src/crm/crm.service';
-import { TransactionPromotionEntity } from './transaction-promotion.entity';
+import { Repository } from 'typeorm';
 import {
   CreateTransactionPromotionDto,
   UpdateTransactionPromotionDto,
 } from './dto/create-transaction-promotion.dto';
 import { GetTransactionPromotionDto } from './dto/get-transaction-promotion.dto';
+import { TransactionPromotionEntity } from './transaction-promotion.entity';
 
 @Injectable()
-export class TransactionPromotionService {
+export class TransactionPromotionService extends BaseService<
+  Record<string, unknown>,
+  CrudPage<Record<string, unknown>>,
+  ResourceCrudArguments<
+    CreateTransactionPromotionDto,
+    UpdateTransactionPromotionDto,
+    GetTransactionPromotionDto
+  >
+> {
   constructor(
     @InjectRepository(TransactionPromotionEntity)
     readonly transactionPromotionRepo: Repository<TransactionPromotionEntity>,
-    private readonly crmService: CrmService,
-  ) {}
-
-  create(dto: CreateTransactionPromotionDto, user: JwtPayload) {
-    return this.crmService.create('transactionPromotion', { ...dto }, user);
-  }
-
-  findAll(query: GetTransactionPromotionDto) {
-    return this.crmService.findAll('transactionPromotion', { ...query });
-  }
-
-  findOne(id: string) {
-    return this.crmService.findOne('transactionPromotion', id);
-  }
-
-  update(id: string, dto: UpdateTransactionPromotionDto, user: JwtPayload) {
-    return this.crmService.update('transactionPromotion', id, { ...dto }, user);
-  }
-
-  remove(id: string) {
-    return this.crmService.remove('transactionPromotion', id);
+    crmService: CrmService,
+  ) {
+    super({ resource: 'transactionPromotion', engine: crmService });
   }
 }

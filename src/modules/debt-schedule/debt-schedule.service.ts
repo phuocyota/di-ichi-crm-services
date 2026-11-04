@@ -1,8 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import {
+  BaseService,
+  CrudPage,
+  ResourceCrudArguments,
+} from 'src/common/sql/base.service';
 import { CrmService } from 'src/crm/crm.service';
+import { Repository } from 'typeorm';
 import { DebtScheduleEntity } from './debt-schedule.entity';
 import {
   CreateDebtScheduleDto,
@@ -11,30 +15,20 @@ import {
 import { GetDebtScheduleDto } from './dto/get-debt-schedule.dto';
 
 @Injectable()
-export class DebtScheduleService {
+export class DebtScheduleService extends BaseService<
+  Record<string, unknown>,
+  CrudPage<Record<string, unknown>>,
+  ResourceCrudArguments<
+    CreateDebtScheduleDto,
+    UpdateDebtScheduleDto,
+    GetDebtScheduleDto
+  >
+> {
   constructor(
     @InjectRepository(DebtScheduleEntity)
     readonly debtScheduleRepo: Repository<DebtScheduleEntity>,
-    private readonly crmService: CrmService,
-  ) {}
-
-  create(dto: CreateDebtScheduleDto, user: JwtPayload) {
-    return this.crmService.create('debtSchedule', { ...dto }, user);
-  }
-
-  findAll(query: GetDebtScheduleDto) {
-    return this.crmService.findAll('debtSchedule', { ...query });
-  }
-
-  findOne(id: string) {
-    return this.crmService.findOne('debtSchedule', id);
-  }
-
-  update(id: string, dto: UpdateDebtScheduleDto, user: JwtPayload) {
-    return this.crmService.update('debtSchedule', id, { ...dto }, user);
-  }
-
-  remove(id: string) {
-    return this.crmService.remove('debtSchedule', id);
+    crmService: CrmService,
+  ) {
+    super({ resource: 'debtSchedule', engine: crmService });
   }
 }

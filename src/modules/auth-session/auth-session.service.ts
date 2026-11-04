@@ -1,8 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import {
+  BaseService,
+  CrudPage,
+  ResourceCrudArguments,
+} from 'src/common/sql/base.service';
 import { CrmService } from 'src/crm/crm.service';
+import { Repository } from 'typeorm';
 import { AuthSessionEntity } from './auth-session.entity';
 import {
   CreateAuthSessionDto,
@@ -11,30 +15,20 @@ import {
 import { GetAuthSessionDto } from './dto/get-auth-session.dto';
 
 @Injectable()
-export class AuthSessionService {
+export class AuthSessionService extends BaseService<
+  Record<string, unknown>,
+  CrudPage<Record<string, unknown>>,
+  ResourceCrudArguments<
+    CreateAuthSessionDto,
+    UpdateAuthSessionDto,
+    GetAuthSessionDto
+  >
+> {
   constructor(
     @InjectRepository(AuthSessionEntity)
     readonly authSessionRepo: Repository<AuthSessionEntity>,
-    private readonly crmService: CrmService,
-  ) {}
-
-  create(dto: CreateAuthSessionDto, user: JwtPayload) {
-    return this.crmService.create('authSession', { ...dto }, user);
-  }
-
-  findAll(query: GetAuthSessionDto) {
-    return this.crmService.findAll('authSession', { ...query });
-  }
-
-  findOne(id: string) {
-    return this.crmService.findOne('authSession', id);
-  }
-
-  update(id: string, dto: UpdateAuthSessionDto, user: JwtPayload) {
-    return this.crmService.update('authSession', id, { ...dto }, user);
-  }
-
-  remove(id: string) {
-    return this.crmService.remove('authSession', id);
+    crmService: CrmService,
+  ) {
+    super({ resource: 'authSession', engine: crmService });
   }
 }

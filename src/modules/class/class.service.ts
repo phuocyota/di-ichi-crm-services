@@ -1,30 +1,37 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import {
+  BaseService,
+  CrudPage,
+  ResourceCrudArguments,
+} from 'src/common/sql/base.service';
 import { CrmService } from 'src/crm/crm.service';
+import { DataSource, Repository } from 'typeorm';
 import { ClassOperationsService } from './class-operations.service';
 import { ClassEntity } from './class.entity';
 import {
-  CreateClassDto,
-  UpdateClassDto,
   ConvertClassPlanDto,
+  CreateClassDto,
   QuickClassTeacherDto,
+  UpdateClassDto,
 } from './dto/create-class.dto';
 import { GetClassDto } from './dto/get-class.dto';
 
 @Injectable()
-export class ClassService {
+export class ClassService extends BaseService<
+  Record<string, unknown>,
+  CrudPage<Record<string, unknown>>,
+  ResourceCrudArguments<CreateClassDto, UpdateClassDto, GetClassDto>
+> {
   constructor(
     @InjectRepository(ClassEntity)
     readonly classRepo: Repository<ClassEntity>,
-    private readonly crmService: CrmService,
+    crmService: CrmService,
     private readonly dataSource: DataSource,
     private readonly operations: ClassOperationsService,
-  ) {}
-
-  create(dto: CreateClassDto, user: JwtPayload) {
-    return this.crmService.create('class', { ...dto }, user);
+  ) {
+    super({ resource: 'class', engine: crmService });
   }
   previewPlan(id: string, user: JwtPayload) {
     return this.operations.previewClassPlan(id, user);
@@ -34,14 +41,6 @@ export class ClassService {
   }
   convertPlan(id: string, dto: ConvertClassPlanDto, user: JwtPayload) {
     return this.operations.convertClassPlan(id, dto, user);
-  }
-
-  findAll(query: GetClassDto) {
-    return this.crmService.findAll('class', { ...query });
-  }
-
-  findOne(id: string) {
-    return this.crmService.findOne('class', id);
   }
 
   async getSummary() {
@@ -137,13 +136,5 @@ export class ClassService {
         statusDistribution,
       },
     };
-  }
-
-  update(id: string, dto: UpdateClassDto, user: JwtPayload) {
-    return this.crmService.update('class', id, { ...dto }, user);
-  }
-
-  remove(id: string) {
-    return this.crmService.remove('class', id);
   }
 }
