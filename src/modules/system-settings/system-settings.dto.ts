@@ -25,13 +25,14 @@ export class SettingsEmployeeDto extends OmitType(CreateStaffDto, [
 ] as const) {
   @ApiProperty({
     description: 'Email dùng để tạo tài khoản đăng nhập nhân viên',
-    required: true,
+    required: false,
   })
   @Transform(({ value }: { value: unknown }) =>
-    typeof value === 'string' ? value.trim().toLowerCase() : value,
+    typeof value === 'string' ? value.trim().toLowerCase() || undefined : value,
   )
+  @IsOptional()
   @IsEmail()
-  email!: string;
+  email?: string;
   @IsIn(['ADMIN', 'TEACHER', 'KINH_DOANH']) type!: string;
   @IsArray() @ArrayUnique() @IsUUID('all', { each: true }) roleIds!: string[];
   @IsEnum(UserStatus) accountStatus!: UserStatus;

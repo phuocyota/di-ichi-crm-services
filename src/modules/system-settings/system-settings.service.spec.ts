@@ -352,4 +352,87 @@ describe('System Settings real database and HTTP workflow', () => {
         .countBy({ entityId: created.id, action: 'role.delete' }),
     ).toBe(1);
   });
+  it('creates and edits a profile without email, then provisions an account when email is added', async () => {
+    const fields = {
+      ...dto(),
+      code: 'PROFILE-ONLY',
+      type: 'KINH_DOANH',
+      email: undefined,
+      password: undefined,
+      roleIds: [],
+    };
+    const created = await service.saveEmployee(admin, fields);
+    expect(created.accountId).toBeNull();
+    expect(
+      await db.getRepository(E.userAccount).countBy({ staffId: created.id }),
+    ).toBe(0);
+    await service.saveEmployee(
+      admin,
+      { ...fields, name: 'Updated Profile' },
+      created.id,
+    );
+    expect(
+      (await db.getRepository(E.staff).findOneByOrFail({ id: created.id }))
+        .name,
+    ).toBe('Updated Profile');
+    const linked = await service.saveEmployee(
+      admin,
+      { ...fields, email: ' Auto.Employee@Example.test ' },
+      created.id,
+    );
+    expect(linked.accountId).toBeTruthy();
+    expect(linked.credentials?.email).toBe('auto.employee@example.test');
+    const account = await db
+      .getRepository(E.userAccount)
+      .createQueryBuilder('a')
+      .addSelect('a.passwordHash')
+      .where('a.id = :id', { id: linked.accountId })
+      .getOneOrFail();
+    expect(
+      await compare(linked.credentials!.password, account.passwordHash),
+    ).toBe(true);
+    const snapshot = await service.snapshot(admin);
+    expect(JSON.stringify(snapshot)).not.toContain(
+      linked.credentials!.password,
+    );
+  });
+  it('soft deletes employees, disables their accounts and blocks self deletion', async () => {
+    const created = await service.saveEmployee(admin, {
+      ...dto(),
+      code: 'DELETE-ME',
+      type: 'KINH_DOANH',
+      email: 'delete.me@example.test',
+      roleIds: [],
+    });
+    await service.removeEmployee(admin, created.id);
+    const staff = await db
+      .getRepository(E.staff)
+      .findOneByOrFail({ id: created.id });
+    expect(staff.deletedAt).toBeTruthy();
+    const account = await db
+      .getRepository(E.userAccount)
+      .findOneByOrFail({ id: created.accountId! });
+    expect(account.status).toBe(UserStatus.INACTIVE);
+    expect(account.lockedAt).toBeTruthy();
+    expect(Number(account.tokenVersion)).toBe(1);
+    expect(
+      (await service.snapshot(admin)).staff.some(
+        (row) => row.id === created.id,
+      ),
+    ).toBe(false);
+    await expect(
+      service.removeEmployee(admin, created.id),
+    ).rejects.toMatchObject({ status: 404 });
+    const own = await db
+      .getRepository(E.userAccount)
+      .findOneByOrFail({ id: admin.userId });
+    await expect(
+      service.removeEmployee(admin, own.staffId!),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(
+      await db
+        .getRepository(E.auditLog)
+        .countBy({ entityId: created.id, action: 'staff.delete' }),
+    ).toBe(1);
+  });
 });

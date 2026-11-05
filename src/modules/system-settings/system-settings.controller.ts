@@ -53,6 +53,12 @@ export class SystemSettingsController {
   ) {
     return this.service.saveEmployee(user, dto, id);
   }
+  @Delete('employees/:id') removeEmployee(
+    @User() user: JwtPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.removeEmployee(user, id);
+  }
   @Put('accounts/:id/roles') roles(
     @User() user: JwtPayload,
     @Param('id', ParseUUIDPipe) id: string,

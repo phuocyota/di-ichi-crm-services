@@ -15,6 +15,7 @@ const resources = new Set([
   'workspace',
   'system-settings',
   'lesson-library',
+  'work-shifts',
 ]);
 
 @Injectable()

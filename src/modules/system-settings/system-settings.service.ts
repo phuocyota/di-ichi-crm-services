@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { hash } from 'bcryptjs';
+import { randomBytes } from 'node:crypto';
 import { isAdministrator } from 'src/common/branch-scope/administrator';
 import { UserType } from 'src/common/enum/user-type.enum';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
@@ -194,7 +195,9 @@ export class SystemSettingsService extends BaseService {
     const { password, roleIds, accountStatus, ...fields } = dto;
     if (!dto.name.trim() || !dto.code.trim())
       throw new BadRequestException('Mã và tên nhân viên là bắt buộc');
-    const email = dto.email.trim().toLowerCase();
+    const requestedEmail = dto.email?.trim().toLowerCase() || null;
+    if (dto.type === 'TEACHER' && !requestedEmail)
+      throw new BadRequestException('Email là bắt buộc đối với giáo viên.');
     const passwordHash = password ? await hash(password, 12) : null;
     return this.write(async (m) => {
       const staffRepo = m.getRepository(E.staff),
@@ -212,10 +215,18 @@ export class SystemSettingsService extends BaseService {
             lock: { mode: 'pessimistic_write' },
           })
         : null;
-      if (!account && !passwordHash)
+      const email = requestedEmail || account?.email || null;
+      if (!email && (password || roleIds.length))
         throw new BadRequestException(
-          'Cần nhập mật khẩu để tạo tài khoản nhân viên',
+          'Nhập email để tạo tài khoản và gán vai trò.',
         );
+      const generatedPassword =
+        email && !account && !passwordHash
+          ? randomBytes(18).toString('base64url')
+          : null;
+      const newPasswordHash =
+        passwordHash ||
+        (generatedPassword ? await hash(generatedPassword, 12) : null);
       if (
         account?.id === user.userId &&
         (dto.type !== String(UserType.ADMIN) ||
@@ -230,7 +241,7 @@ export class SystemSettingsService extends BaseService {
         .createQueryBuilder('account')
         .where('LOWER(BTRIM(account.email)) = :email', { email });
       if (account) duplicate.andWhere('account.id <> :id', { id: account.id });
-      if (await duplicate.getExists())
+      if (email && (await duplicate.getExists()))
         throw new ConflictException('Email đã được sử dụng cho tài khoản khác');
       const saved = await staffRepo.save(
         staffRepo.create({
@@ -257,7 +268,7 @@ export class SystemSettingsService extends BaseService {
           roleIds.length !== oldRoleIds.length ||
           roleIds.some((r) => !oldRoleIds.includes(r));
         await accountRepo.update(account.id, {
-          email,
+          email: email!,
           status: accountStatus,
           ...(passwordHash ? { passwordHash } : {}),
           ...(invalidate ? { tokenVersion: () => '"token_version" + 1' } : {}),
@@ -266,16 +277,18 @@ export class SystemSettingsService extends BaseService {
       }
       const savedAccount =
         account ||
-        (await accountRepo.save(
-          accountRepo.create({
-            staffId: saved.id,
-            email,
-            passwordHash: passwordHash!,
-            status: accountStatus,
-            createdBy: user.userId,
-          }),
-        ));
-      await this.replaceRoles(m, savedAccount.id, roleIds);
+        (email
+          ? await accountRepo.save(
+              accountRepo.create({
+                staffId: saved.id,
+                email,
+                passwordHash: newPasswordHash!,
+                status: accountStatus,
+                createdBy: user.userId,
+              }),
+            )
+          : null);
+      if (savedAccount) await this.replaceRoles(m, savedAccount.id, roleIds);
       await this.audit(
         m,
         user,
@@ -296,12 +309,69 @@ export class SystemSettingsService extends BaseService {
           email,
           type: saved.type,
           status: saved.status,
-          accountId: savedAccount.id,
+          accountId: savedAccount?.id || null,
           accountStatus,
           roleIds,
         },
       );
-      return { id: saved.id, accountId: savedAccount.id };
+      return {
+        id: saved.id,
+        accountId: savedAccount?.id || null,
+        ...(generatedPassword
+          ? { credentials: { email, password: generatedPassword } }
+          : {}),
+      };
+    });
+  }
+  async removeEmployee(user: JwtPayload, id: string) {
+    this.admin(user);
+    return this.write(async (m) => {
+      const staffRepo = m.getRepository(E.staff);
+      const staff = await staffRepo.findOne({
+        where: { id, deletedAt: IsNull() },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!staff) throw new NotFoundException('Nhân viên không tồn tại');
+      const accountRepo = m.getRepository(E.userAccount);
+      const account = await accountRepo.findOne({
+        where: { staffId: id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (account?.id === user.userId)
+        throw new BadRequestException(
+          'Không thể tự xóa tài khoản quản trị đang sử dụng.',
+        );
+      const deletedAt = new Date();
+      await staffRepo.update(id, {
+        deletedAt,
+        status: 'inactive',
+        updatedBy: user.userId,
+      });
+      if (account)
+        await accountRepo.update(account.id, {
+          status: UserStatus.INACTIVE,
+          lockedAt: deletedAt,
+          tokenVersion: () => '"token_version" + 1',
+          updatedBy: user.userId,
+        });
+      await this.audit(
+        m,
+        user,
+        'staff',
+        id,
+        'staff.delete',
+        {
+          name: staff.name,
+          status: staff.status,
+          accountId: account?.id || null,
+        },
+        {
+          deletedAt: deletedAt.toISOString(),
+          status: 'inactive',
+          accountDisabled: Boolean(account),
+        },
+      );
+      return { id, deleted: true, accountDisabled: Boolean(account) };
     });
   }
   private async staffAccount(m: EntityManager, id: string) {
