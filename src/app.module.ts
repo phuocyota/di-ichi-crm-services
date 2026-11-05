@@ -1,3 +1,4 @@
+import { WorkShiftsModule } from './modules/work-shifts/work-shifts.module';
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
@@ -45,6 +46,7 @@ import { ShiftReportModule } from './modules/shift-report/shift-report.module';
     WorkspaceModule,
     LessonLibraryModule,
     ShiftReportModule,
+    WorkShiftsModule,
     ...CRM_MODULES,
   ],
   controllers: [AppController],
