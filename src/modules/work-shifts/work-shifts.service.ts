@@ -11,7 +11,26 @@ import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { BranchEntity } from '../branch/branch.entity';
 import { WorkspaceRecordEntity } from '../workspace/workspace-record.entity';
 import { AuditLogEntity } from '../audit-log/audit-log.entity';
-import { SaveWorkShiftsDto, WorkShiftDto } from './work-shifts.dto';
+import {
+  GetWorkShiftsDto,
+  SaveWorkShiftsDto,
+  WorkShiftDto,
+} from './work-shifts.dto';
+import { StaffEntity } from '../staff/staff.entity';
+import { randomUUID } from 'node:crypto';
+import type { WorkRosterDto } from './work-roster.dto';
+import {
+  AssignEmployeeShiftsDto,
+  CreateDayOffDto,
+  DeleteDayOffQueryDto,
+  ReplaceWorkPersonDto,
+  SwapWorkShiftDto,
+} from './work-roster-actions.dto';
+import {
+  emptyRoster,
+  WorkRosterService,
+  type WorkRosterSnapshot,
+} from './work-roster.service';
 
 const kind = 'work-shifts';
 const defaults = (branchId: string): WorkShiftDto[] => [
@@ -23,11 +42,22 @@ type Snapshot = {
   revision: number;
   saved: boolean;
   shifts: WorkShiftDto[];
+  roster: WorkRosterSnapshot;
+  view?: {
+    fromDate?: string;
+    toDate?: string;
+    search: string;
+    assignmentIds: string[];
+    personIds?: string[];
+  };
 };
 
 @Injectable()
 export class WorkShiftsService {
-  constructor(private readonly db: DataSource) {}
+  constructor(
+    private readonly db: DataSource,
+    private readonly roster: WorkRosterService,
+  ) {}
   private authorize(user: JwtPayload, branchId: string) {
     if (
       !isAdministrator(user.userType) ||
@@ -60,18 +90,76 @@ export class WorkShiftsService {
         revision: 0,
         saved: false,
         shifts: defaults(branchId),
+        roster: emptyRoster(),
       };
     return {
       branchId,
       revision: row.content.revision as number,
       saved: true,
       shifts: row.content.shifts as WorkShiftDto[],
+      roster: (row.content.roster as WorkRosterSnapshot) || emptyRoster(),
     };
   }
-  async snapshot(user: JwtPayload, branchId: string) {
+  async snapshot(
+    user: JwtPayload,
+    branchId: string,
+    query: GetWorkShiftsDto = {},
+  ) {
     this.authorize(user, branchId);
+    for (const date of [query.fromDate, query.toDate]) {
+      if (
+        date &&
+        (!Number.isFinite(Date.parse(date)) ||
+          new Date(date).toISOString().slice(0, 10) !== date)
+      )
+        throw new BadRequestException('Ngày lọc không hợp lệ.');
+    }
+    if (query.fromDate && query.toDate && query.fromDate > query.toDate)
+      throw new BadRequestException(
+        'Ngày kết thúc phải bằng hoặc sau ngày bắt đầu.',
+      );
     await this.branch(this.db.manager, branchId);
-    return this.response(branchId, await this.read(this.db.manager, branchId));
+    const snapshot = this.response(
+      branchId,
+      await this.read(this.db.manager, branchId),
+    );
+    if (query.fromDate || query.toDate || query.search !== undefined) {
+      const search = query.search?.trim() || '';
+      const normalize = (value: string) =>
+        value
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/đ/gi, 'd')
+          .toLocaleLowerCase('vi');
+      const people = search
+        ? (
+            await this.db.getRepository(StaffEntity).findBy({ branchId })
+          ).filter(
+            (person) =>
+              !person.deletedAt &&
+              normalize(person.name).includes(normalize(search)),
+          )
+        : undefined;
+      const personIds = people
+        ? new Set(people.map((person) => person.id))
+        : undefined;
+      // Giữ snapshot đầy đủ để PUT không xóa ca nằm ngoài bộ lọc đang xem.
+      snapshot.view = {
+        fromDate: query.fromDate,
+        toDate: query.toDate,
+        search,
+        assignmentIds: snapshot.roster.assignments
+          .filter(
+            (item) =>
+              (!query.fromDate || item.date >= query.fromDate) &&
+              (!query.toDate || item.date <= query.toDate) &&
+              (!personIds || personIds.has(item.personId)),
+          )
+          .map((item) => item.id),
+        ...(personIds ? { personIds: [...personIds] } : {}),
+      };
+    }
+    return snapshot;
   }
   async configure(user: JwtPayload, branchId: string, dto: SaveWorkShiftsDto) {
     this.authorize(user, branchId);
@@ -116,31 +204,289 @@ export class WorkShiftsService {
         );
       if (before.shifts.some((shift) => !ids.has(shift.id)))
         throw new BadRequestException('Không thể bỏ ca đã lưu khỏi cấu hình.');
-      const repository = manager.getRepository(WorkspaceRecordEntity);
-      const row = await repository.save(
-        repository.create({
-          ...old,
-          kind,
-          scopeBranchId: branchId,
-          name: 'Cấu hình ca làm',
-          status: 'active',
-          content: { revision: before.revision + 1, shifts },
-          createdBy: old?.createdBy || user.userId,
-          updatedBy: user.userId,
-        }),
+      // Giữ phân lịch khi client cũ chỉ lưu định nghĩa ca làm.
+      const roster = dto.roster
+        ? await this.roster.prepare(
+            manager,
+            user,
+            dto.roster,
+            before.roster,
+            shifts,
+          )
+        : before.roster;
+      return this.persist(
+        manager,
+        user,
+        branchId,
+        old,
+        before,
+        shifts,
+        roster,
+        'configure',
       );
-      const after = this.response(branchId, row);
-      await manager.getRepository(AuditLogEntity).save({
-        scopeBranchId: branchId,
-        actorUserId: user.userId,
-        entityType: kind,
-        entityId: row.id,
-        action: 'configure',
-        beforeData: { ...before },
-        afterData: { ...after },
-        createdBy: user.userId,
-      });
-      return after;
     });
+  }
+  private async persist(
+    manager: EntityManager,
+    user: JwtPayload,
+    branchId: string,
+    old: WorkspaceRecordEntity | null,
+    before: Snapshot,
+    shifts: WorkShiftDto[],
+    roster: WorkRosterSnapshot,
+    action: string,
+  ) {
+    const repository = manager.getRepository(WorkspaceRecordEntity);
+    const row = await repository.save(
+      repository.create({
+        ...old,
+        kind,
+        scopeBranchId: branchId,
+        name: 'Cấu hình ca làm',
+        status: 'active',
+        content: { revision: before.revision + 1, shifts, roster },
+        createdBy: old?.createdBy || user.userId,
+        updatedBy: user.userId,
+      }),
+    );
+    const after = this.response(branchId, row);
+    await manager.getRepository(AuditLogEntity).save({
+      scopeBranchId: branchId,
+      actorUserId: user.userId,
+      entityType: kind,
+      entityId: row.id,
+      action,
+      beforeData: { ...before },
+      afterData: { ...after },
+      createdBy: user.userId,
+    });
+    return after;
+  }
+  /**
+   * Thao tác đơn lẻ trên roster: khóa cơ sở, kiểm tra revision, áp dụng thay đổi
+   * lên bản sao roster rồi chạy lại toàn bộ kiểm tra của `WorkRosterService`.
+   */
+  private async mutate(
+    user: JwtPayload,
+    branchId: string,
+    revision: number,
+    action: string,
+    label: string,
+    change: (roster: WorkRosterDto, before: Snapshot) => void,
+  ) {
+    this.authorize(user, branchId);
+    return this.db.transaction(async (manager) => {
+      await this.branch(manager, branchId, true);
+      const old = await this.read(manager, branchId);
+      const before = this.response(branchId, old);
+      if (revision !== before.revision)
+        throw new ConflictException(
+          'Ca làm đã được cập nhật ở nơi khác. Tải lại dữ liệu trước khi lưu.',
+        );
+      const draft: WorkRosterDto = structuredClone({
+        assignments: before.roster.assignments,
+        attendance: before.roster.attendance,
+        preferences: before.roster.preferences,
+      });
+      change(draft, before);
+      const roster = await this.roster.prepare(
+        manager,
+        user,
+        draft,
+        before.roster,
+        before.shifts,
+        label,
+      );
+      return this.persist(
+        manager,
+        user,
+        branchId,
+        old,
+        before,
+        before.shifts,
+        roster,
+        action,
+      );
+    });
+  }
+  private find(roster: WorkRosterDto, assignmentId: string) {
+    const item = roster.assignments.find((a) => a.id === assignmentId);
+    if (!item) throw new NotFoundException('Không tìm thấy lịch phân công.');
+    return item;
+  }
+  private hasAttendance(roster: WorkRosterDto, assignmentId: string) {
+    return roster.attendance.some((r) => r.assignmentId === assignmentId);
+  }
+  /** Phân nhân viên vào ca làm (nhiều nhân viên / nhiều ngày trong một lần). */
+  assignEmployees(
+    user: JwtPayload,
+    branchId: string,
+    dto: AssignEmployeeShiftsDto,
+  ) {
+    return this.mutate(
+      user,
+      branchId,
+      dto.revision,
+      'assign-employees',
+      `Phân ${dto.assignments.length} lịch nhân viên`,
+      (roster, before) => {
+        for (const item of dto.assignments) {
+          const shift = before.shifts.find((s) => s.id === item.shiftId);
+          if (!shift)
+            throw new BadRequestException('Ca làm không thuộc cơ sở.');
+          roster.assignments.push({
+            id: randomUUID(),
+            kind: 'employee',
+            branchId,
+            personId: item.personId,
+            employeeType: item.employeeType,
+            date: item.date,
+            shiftId: shift.id,
+            shiftName: shift.name,
+            start: shift.start,
+            end: shift.end,
+          });
+        }
+      },
+    );
+  }
+  /** Đổi ca của một lịch nhân viên. */
+  swapShift(
+    user: JwtPayload,
+    branchId: string,
+    assignmentId: string,
+    dto: SwapWorkShiftDto,
+  ) {
+    return this.mutate(
+      user,
+      branchId,
+      dto.revision,
+      'swap-shift',
+      'Đổi ca làm',
+      (roster, before) => {
+        const item = this.find(roster, assignmentId);
+        if (item.kind !== 'employee')
+          throw new BadRequestException('Chỉ đổi ca cho nhân viên.');
+        const shift = before.shifts.find((s) => s.id === dto.shiftId);
+        if (!shift) throw new BadRequestException('Ca làm không thuộc cơ sở.');
+        if (shift.id === item.shiftId)
+          throw new BadRequestException('Ca mới trùng ca hiện tại.');
+        if (this.hasAttendance(roster, item.id))
+          throw new ConflictException(
+            'Lịch đã có chấm công, không thể đổi ca.',
+          );
+        item.shiftId = shift.id;
+        item.shiftName = shift.name;
+        item.start = shift.start;
+        item.end = shift.end;
+      },
+    );
+  }
+  /** Thay người (nhân viên hoặc giáo viên) trong một lịch, bắt buộc có lý do. */
+  replacePerson(
+    user: JwtPayload,
+    branchId: string,
+    assignmentId: string,
+    dto: ReplaceWorkPersonDto,
+  ) {
+    return this.mutate(
+      user,
+      branchId,
+      dto.revision,
+      'replace-person',
+      'Thay người',
+      (roster) => {
+        const item = this.find(roster, assignmentId);
+        const reason = dto.reason.trim();
+        if (!reason) throw new BadRequestException('Cần nhập lý do thay người.');
+        if (dto.personId === item.personId)
+          throw new BadRequestException('Người thay trùng người hiện tại.');
+        if (this.hasAttendance(roster, item.id))
+          throw new ConflictException(
+            'Lịch đã có chấm công, không thể thay người.',
+          );
+        item.originalPersonId = item.originalPersonId || item.personId;
+        item.personId = dto.personId;
+        item.replacementReason = reason;
+      },
+    );
+  }
+  /** Xóa một lịch phân công (kèm chấm công gắn với lịch đó). */
+  removeAssignment(
+    user: JwtPayload,
+    branchId: string,
+    assignmentId: string,
+    revision: number,
+  ) {
+    return this.mutate(
+      user,
+      branchId,
+      revision,
+      'remove-assignment',
+      'Xóa lịch phân công',
+      (roster) => {
+        this.find(roster, assignmentId);
+        roster.assignments = roster.assignments.filter(
+          (a) => a.id !== assignmentId,
+        );
+        roster.attendance = roster.attendance.filter(
+          (r) => r.assignmentId !== assignmentId,
+        );
+      },
+    );
+  }
+  /** Đăng ký ngày nghỉ (OFF). Đã có lịch ngày đó thì phải thay người/xóa lịch trước. */
+  createDayOff(user: JwtPayload, branchId: string, dto: CreateDayOffDto) {
+    return this.mutate(
+      user,
+      branchId,
+      dto.revision,
+      'create-day-off',
+      'Đăng ký ngày nghỉ',
+      (roster) => {
+        if (
+          roster.assignments.some(
+            (a) => a.personId === dto.personId && a.date === dto.date,
+          )
+        )
+          throw new ConflictException(
+            'Nhân sự đã có lịch ngày này, hãy thay người hoặc xóa lịch trước.',
+          );
+        if (
+          roster.preferences.some(
+            (p) => p.personId === dto.personId && p.date === dto.date,
+          )
+        )
+          throw new ConflictException('Ngày nghỉ đã được đăng ký.');
+        roster.preferences.push({
+          personId: dto.personId,
+          branchId,
+          date: dto.date,
+          shiftId: 'OFF',
+        });
+      },
+    );
+  }
+  /** Hủy ngày nghỉ (OFF). */
+  deleteDayOff(
+    user: JwtPayload,
+    branchId: string,
+    query: DeleteDayOffQueryDto,
+  ) {
+    return this.mutate(
+      user,
+      branchId,
+      query.revision,
+      'delete-day-off',
+      'Hủy ngày nghỉ',
+      (roster) => {
+        const next = roster.preferences.filter(
+          (p) => !(p.personId === query.personId && p.date === query.date),
+        );
+        if (next.length === roster.preferences.length)
+          throw new NotFoundException('Không tìm thấy ngày nghỉ.');
+        roster.preferences = next;
+      },
+    );
   }
 }

@@ -43,6 +43,11 @@ const { WorkspaceRecordEntity } = require('../src/modules/workspace/workspace-re
         fixtures[suffix + type] = jwt.sign({ userId: account.id, userType: type, branchId: branch.id, tokenVersion: 0 }, process.env.JWT_SECRET);
       }
       fixtures[suffix] = branch.id;
+      fixtures[suffix + 'EMPLOYEES'] = [];
+      for (let i = 0; i < 2; i++) {
+        const staff = await db.getRepository(E.staff).save({ scopeBranchId: branch.id, branchId: branch.id, code: suffix + 'SALE' + i, name: suffix + ' Sale ' + i, type: 'KINH_DOANH', status: 'active' });
+        fixtures[suffix + 'EMPLOYEES'].push(staff.id);
+      }
     }
     await installBranchSecurity({ query: (sql, params) => db.query(sql, params) }, db.entityMetadatas.map(metadata => metadata.tableName));
     await db.query('CREATE ROLE shifts_app NOSUPERUSER NOBYPASSRLS');
@@ -86,16 +91,104 @@ const { WorkspaceRecordEntity } = require('../src/modules/workspace/workspace-re
     }
     const updated = await call('put', fixtures.A, fixtures.AADMIN, { revision: 1, shifts: [...initial.shifts, { ...extra, end: '19:00' }] });
     assert.equal(updated.revision, 2); checks++;
+    // Dùng cùng endpoint và cùng bản ghi ca làm để kiểm chứng luồng phân lịch.
+    const yesterday = new Date(Date.now() + 7 * 3600000 - 86400000).toISOString().slice(0, 10);
+    const assignment = { id: randomUUID(), branchId: fixtures.A, personId: fixtures.AEMPLOYEES[0], kind: 'employee', employeeType: 'sale', shiftId: initial.shifts[0].id, date: yesterday, start: '07:30', end: '13:30', personName: 'spoofed' };
+    const payload = snapshot => ({ revision: snapshot.revision, shifts: snapshot.shifts, roster: { assignments: snapshot.roster.assignments, attendance: snapshot.roster.attendance, preferences: snapshot.roster.preferences } });
+    let rosterSaved = await call('put', fixtures.A, fixtures.AADMIN, { revision: 2, shifts: updated.shifts, roster: { assignments: [assignment], attendance: [], preferences: [] } });
+    assert.equal(rosterSaved.revision, 3);
+    assert.equal(rosterSaved.roster.assignments[0].personName, 'A Sale 0'); checks++;
+    assert.deepEqual((await call('get', fixtures.A, fixtures.AADMIN)).roster, rosterSaved.roster); checks++;
+    assert.equal((await call('get', fixtures.B, fixtures.BADMIN)).roster.assignments.length, 0); checks++;
+    await call('put', fixtures.A, fixtures.AADMIN, { ...payload(rosterSaved), revision: 2 }, 409);
+    await call('put', fixtures.A, fixtures.AADMIN, { ...payload(rosterSaved), roster: { ...payload(rosterSaved).roster, assignments: [{ ...assignment, branchId: fixtures.B }] } }, 400);
+    await call('put', fixtures.A, fixtures.AADMIN, { ...payload(rosterSaved), roster: { ...payload(rosterSaved).roster, assignments: [{ ...assignment, personId: fixtures.BEMPLOYEES[0] }] } }, 400);
+    await call('put', fixtures.A, fixtures.AADMIN, { ...payload(rosterSaved), roster: { ...payload(rosterSaved).roster, assignments: [{ ...assignment, shiftId: randomUUID() }] } }, 400);
+    await call('put', fixtures.A, fixtures.AADMIN, { ...payload(rosterSaved), roster: { ...payload(rosterSaved).roster, assignments: [{ ...assignment, date: '2026-02-30' }] } }, 400);
+    await call('put', fixtures.A, fixtures.AADMIN, { ...payload(rosterSaved), roster: { ...payload(rosterSaved).roster, assignments: [assignment, { ...assignment, id: randomUUID() }] } }, 409);
+    await call('put', fixtures.A, fixtures.AADMIN, { ...payload(rosterSaved), roster: { ...payload(rosterSaved).roster, preferences: [{ personId: assignment.personId, branchId: fixtures.A, date: yesterday, shiftId: 'OFF' }] } }, 400);
+    await call('put', fixtures.A, fixtures.AADMIN, { ...payload(rosterSaved), roster: { ...payload(rosterSaved).roster, audit: [] } }, 400);
+    await call('put', fixtures.A, fixtures.AADMIN, { ...payload(rosterSaved), roster: { ...payload(rosterSaved).roster, attendance: [{ assignmentId: assignment.id, source: 'admin', checkIn: yesterday + 'T07:30:00+07:00', checkOut: yesterday + 'T13:30:00+07:00', note: '' }] } }, 400);
+    rosterSaved = await call('put', fixtures.A, fixtures.AADMIN, { ...payload(rosterSaved), roster: { ...payload(rosterSaved).roster, preferences: [{ personId: fixtures.AEMPLOYEES[1], branchId: fixtures.A, date: yesterday, shiftId: 'OFF' }], attendance: [{ assignmentId: assignment.id, source: 'admin', checkIn: yesterday + 'T07:30:00+07:00', checkOut: yesterday + 'T13:30:00+07:00', note: 'Admin correction' }] } });
+    assert.equal(rosterSaved.roster.attendance.length, 1); assert.equal(rosterSaved.roster.preferences.length, 1); checks++;
+    // Client cũ chỉ sửa giờ ca phải giữ nguyên phân lịch/OFF/chấm công đã có.
+    let configOnly = await call('put', fixtures.A, fixtures.AADMIN, { revision: rosterSaved.revision, shifts: rosterSaved.shifts });
+    assert.deepEqual(configOnly.roster, rosterSaved.roster); checks++;
+    // Bộ lọc trả projection riêng; snapshot gốc vẫn đủ ca để lưu an toàn.
+    const earlierDate = new Date(Date.parse(yesterday) - 86400000).toISOString().slice(0, 10);
+    const hiddenAssignment = { ...assignment, id: randomUUID(), date: earlierDate };
+    configOnly = await call('put', fixtures.A, fixtures.AADMIN, { ...payload(configOnly), roster: { ...payload(configOnly).roster, assignments: [assignment, hiddenAssignment] } });
+    const filtered = await call('get', fixtures.A + '?fromDate=' + yesterday + '&toDate=' + yesterday + '&search=A%20Sale%200', fixtures.AADMIN);
+    assert.deepEqual(filtered.view.assignmentIds, [assignment.id]); checks++;
+    assert.equal(filtered.roster.assignments.length, 2); checks++;
+    const noResults = await call('get', fixtures.A + '?search=not-found', fixtures.AADMIN);
+    assert.deepEqual(noResults.view.assignmentIds, []); assert.deepEqual(noResults.view.personIds, []); checks++;
+    await call('get', fixtures.A + '?fromDate=2026-02-30', fixtures.AADMIN, null, 400);
+    await call('get', fixtures.A + '?fromDate=2026-11-15&toDate=2026-11-09', fixtures.AADMIN, null, 400);
+    configOnly = await call('put', fixtures.A, fixtures.AADMIN, payload(filtered));
+    assert.equal(configOnly.roster.assignments.length, 2); checks++;
+    const replaced = { ...payload(configOnly), roster: { assignments: [{ ...assignment, personId: fixtures.AEMPLOYEES[1], originalPersonId: assignment.personId, replacementReason: 'Replacement' }], attendance: [], preferences: [] } };
+    rosterSaved = await call('put', fixtures.A, fixtures.AADMIN, replaced);
+    assert.equal(rosterSaved.roster.assignments[0].personId, fixtures.AEMPLOYEES[1]); checks++;
+    let cleared = await call('put', fixtures.A, fixtures.AADMIN, { ...payload(rosterSaved), roster: { assignments: [], attendance: [], preferences: [] } });
+    assert.equal(cleared.roster.assignments.length, 0); checks++;
+    // Endpoint thao tác đơn lẻ: phân ca, đổi ca, thay người, nghỉ phép.
+    const act = async (method, path, token, body, status = 200) => {
+      let pending = request(app.getHttpServer())[method]('/work-shifts/branches/' + fixtures.A + path);
+      if (token) pending = pending.set('Authorization', 'Bearer ' + token);
+      if (body) pending = pending.send(body);
+      const response = await pending;
+      assert.equal(response.status, status, JSON.stringify(response.body)); checks++;
+      return response.body.data;
+    };
+    const [e0, e1] = fixtures.AEMPLOYEES;
+    const [morning, evening] = cleared.shifts;
+    const assignBody = (revision, personId = e0, shiftId = morning.id) => ({ revision, assignments: [{ personId, date: yesterday, shiftId, employeeType: 'sale' }] });
+    await act('post', '/employee-assignments', fixtures.ATEACHER, assignBody(cleared.revision), 403);
+    await act('post', '/employee-assignments', fixtures.AADMIN, assignBody(cleared.revision - 1), 409);
+    await act('post', '/employee-assignments', fixtures.AADMIN, assignBody(cleared.revision, e0, randomUUID()), 400);
+    await act('post', '/employee-assignments', fixtures.AADMIN, assignBody(cleared.revision, fixtures.BEMPLOYEES[0]), 400);
+    let acted = await act('post', '/employee-assignments', fixtures.AADMIN, assignBody(cleared.revision));
+    assert.equal(acted.revision, cleared.revision + 1);
+    const target = acted.roster.assignments[0];
+    assert.equal(target.start, morning.start); assert.equal(target.personName, 'A Sale 0'); checks++;
+    await act('post', '/employee-assignments', fixtures.AADMIN, assignBody(acted.revision), 409);
+    acted = await act('post', '/assignments/' + target.id + '/swap-shift', fixtures.AADMIN, { revision: acted.revision, shiftId: evening.id });
+    assert.equal(acted.roster.assignments[0].shiftId, evening.id); assert.equal(acted.roster.assignments[0].start, evening.start); checks++;
+    await act('post', '/assignments/' + target.id + '/swap-shift', fixtures.AADMIN, { revision: acted.revision, shiftId: evening.id }, 400);
+    await act('post', '/assignments/' + randomUUID() + '/swap-shift', fixtures.AADMIN, { revision: acted.revision, shiftId: morning.id }, 404);
+    await act('post', '/assignments/' + target.id + '/replace', fixtures.AADMIN, { revision: acted.revision, personId: e1 }, 400);
+    await act('post', '/assignments/' + target.id + '/replace', fixtures.AADMIN, { revision: acted.revision, personId: fixtures.BEMPLOYEES[0], reason: 'x' }, 400);
+    acted = await act('post', '/assignments/' + target.id + '/replace', fixtures.AADMIN, { revision: acted.revision, personId: e1, reason: 'Nghỉ ốm' });
+    assert.equal(acted.roster.assignments[0].personId, e1); assert.equal(acted.roster.assignments[0].originalPersonId, e0);
+    assert.equal(acted.roster.assignments[0].personName, 'A Sale 1'); checks++;
+    await act('post', '/day-offs', fixtures.AADMIN, { revision: acted.revision, personId: e1, date: yesterday }, 409);
+    acted = await act('post', '/day-offs', fixtures.AADMIN, { revision: acted.revision, personId: e0, date: yesterday });
+    assert.equal(acted.roster.preferences.length, 1); checks++;
+    await act('post', '/day-offs', fixtures.AADMIN, { revision: acted.revision, personId: e0, date: yesterday }, 409);
+    acted = await act('delete', '/day-offs?revision=' + acted.revision + '&personId=' + e0 + '&date=' + yesterday, fixtures.AADMIN);
+    assert.equal(acted.roster.preferences.length, 0); checks++;
+    await act('delete', '/day-offs?revision=' + acted.revision + '&personId=' + e0 + '&date=' + yesterday, fixtures.AADMIN, null, 404);
+    // Lịch đã chấm công không được đổi ca / thay người.
+    acted = await call('put', fixtures.A, fixtures.AADMIN, { revision: acted.revision, shifts: acted.shifts, roster: { assignments: acted.roster.assignments, attendance: [{ assignmentId: target.id, source: 'admin', checkIn: yesterday + 'T13:30:00+07:00', checkOut: yesterday + 'T19:00:00+07:00', note: 'Admin' }], preferences: [] } });
+    await act('post', '/assignments/' + target.id + '/swap-shift', fixtures.AADMIN, { revision: acted.revision, shiftId: morning.id }, 409);
+    await act('post', '/assignments/' + target.id + '/replace', fixtures.AADMIN, { revision: acted.revision, personId: e0, reason: 'x' }, 409);
+    acted = await act('delete', '/assignments/' + target.id + '?revision=' + acted.revision, fixtures.AADMIN);
+    assert.equal(acted.roster.assignments.length, 0); assert.equal(acted.roster.attendance.length, 0); checks++;
+    cleared = acted;
+    const auditsBeforeFailure = await db.getRepository(E.auditLog).countBy({ entityType: 'work-shifts' });
     // A failure after the configuration write must roll back both config and audit.
     await db.query('RESET ROLE');
     await db.query('ALTER TABLE audit_log ADD CONSTRAINT reject_shifts_test CHECK (entity_type <> \'work-shifts\') NOT VALID');
     await db.query('SET ROLE shifts_app');
-    await call('put', fixtures.A, fixtures.AADMIN, { revision: 2, shifts: updated.shifts }, 500);
-    assert.equal((await call('get', fixtures.A, fixtures.AADMIN)).revision, 2); checks++;
+    await call('put', fixtures.A, fixtures.AADMIN, { revision: cleared.revision, shifts: cleared.shifts, roster: { assignments: [assignment], attendance: [], preferences: [] } }, 500);
+    const rolledBack = await call('get', fixtures.A, fixtures.AADMIN);
+    assert.equal(rolledBack.revision, cleared.revision); assert.equal(rolledBack.roster.assignments.length, 0); checks++;
     await db.query('RESET ROLE');
     await db.query('ALTER TABLE audit_log DROP CONSTRAINT reject_shifts_test');
-    assert.equal(await db.getRepository(E.auditLog).countBy({ entityType: 'work-shifts' }), 2); checks++;
+    assert.equal(await db.getRepository(E.auditLog).countBy({ entityType: 'work-shifts' }), auditsBeforeFailure); checks++;
     assert.equal(await db.getRepository(WorkspaceRecordEntity).countBy({ kind: 'work-shifts' }), 1); checks++;
+    assert.equal(await db.getRepository(WorkspaceRecordEntity).countBy({ kind: 'work-schedule' }), 0); checks++;
     console.log(`PASS: ${checks} checks: real HTTP/SQL persistence, defaults, extra shifts, branch/RLS isolation, roles, DTO validation, revision conflicts and transaction rollback.`);
   } finally {
     await app?.close();

@@ -4,13 +4,15 @@ import {
   ArrayMinSize,
   IsArray,
   IsInt,
+  IsOptional,
   IsString,
   Matches,
   MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { WorkRosterDto } from './work-roster.dto';
 
 export class WorkShiftDto {
   @ApiProperty() @IsString() @MaxLength(100) id!: string;
@@ -23,6 +25,11 @@ export class WorkShiftDto {
   end!: string;
 }
 export class SaveWorkShiftsDto {
+  @ApiPropertyOptional({ type: WorkRosterDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => WorkRosterDto)
+  roster?: WorkRosterDto;
   @ApiProperty({ description: 'Revision returned by GET; 0 for first save' })
   @IsInt()
   @Min(0)
@@ -34,4 +41,20 @@ export class SaveWorkShiftsDto {
   @ValidateNested({ each: true })
   @Type(() => WorkShiftDto)
   shifts!: WorkShiftDto[];
+}
+
+export class GetWorkShiftsDto {
+  @ApiPropertyOptional({ example: '2026-11-09' })
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  fromDate?: string;
+  @ApiPropertyOptional({ example: '2026-11-15' })
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  toDate?: string;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  search?: string;
 }

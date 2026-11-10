@@ -1,4 +1,4 @@
-import { CallHandler, ExecutionContext } from '@nestjs/common';
+import { ExecutionContext } from '@nestjs/common';
 import { lastValueFrom, of, throwError } from 'rxjs';
 import { DataSource } from 'typeorm';
 import { ResourceChangesInterceptor } from './resource-changes.interceptor';
@@ -7,7 +7,9 @@ describe('Committed resource invalidations', () => {
   const branchId = '11111111-1111-4111-8111-111111111111',
     userId = '22222222-2222-4222-8222-222222222222';
   function setup(path = '/class-staff', method = 'POST') {
-    const query = jest.fn().mockResolvedValue([]);
+    const query = jest
+      .fn<Promise<unknown[]>, [string, unknown[]]>()
+      .mockResolvedValue([]);
     const interceptor = new ResourceChangesInterceptor({
       query,
     } as unknown as DataSource);
@@ -43,6 +45,19 @@ describe('Committed resource invalidations', () => {
     ).rejects.toThrow('write failed');
     expect(query).not.toHaveBeenCalled();
   });
+  it.each(['/potential-candidates', '/appointments'])(
+    'publishes changes from the admission workflows: %s',
+    async (path) => {
+      const { query, interceptor, context } = setup(path);
+      await lastValueFrom(
+        interceptor.intercept(context, { handle: () => of({}) }),
+      );
+      expect(JSON.parse(query.mock.calls[0][1][1] as string)).toEqual({
+        resource: path.slice(1),
+        branchId,
+      });
+    },
+  );
   it.each([
     ['/class', 'GET'],
     ['/auth/login', 'POST'],
@@ -66,7 +81,7 @@ describe('Committed resource invalidations', () => {
     await lastValueFrom(
       interceptor.intercept(context, { handle: () => of({}) }),
     );
-    expect(JSON.parse(query.mock.calls[0][1][1])).toEqual({
+    expect(JSON.parse(query.mock.calls[0][1][1] as string)).toEqual({
       resource: 'workspace',
       branchId,
       userId,

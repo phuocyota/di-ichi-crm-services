@@ -16,12 +16,17 @@ const resources = new Set([
   'system-settings',
   'lesson-library',
   'work-shifts',
+  'potential-candidates',
+  'appointments',
 ]);
 
 @Injectable()
 export class ResourceChangesInterceptor implements NestInterceptor {
   constructor(private readonly db: DataSource) {}
-  intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
+  intercept(
+    context: ExecutionContext,
+    next: CallHandler<unknown>,
+  ): Observable<unknown> {
     if (context.getType() !== 'http') return next.handle();
     const request = context
       .switchToHttp()
