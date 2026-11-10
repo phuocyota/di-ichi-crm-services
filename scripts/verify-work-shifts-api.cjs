@@ -133,7 +133,7 @@ const { WorkspaceRecordEntity } = require('../src/modules/workspace/workspace-re
     let cleared = await call('put', fixtures.A, fixtures.AADMIN, { ...payload(rosterSaved), roster: { assignments: [], attendance: [], preferences: [] } });
     assert.equal(cleared.roster.assignments.length, 0); checks++;
     // Endpoint thao tác đơn lẻ: phân ca, đổi ca, thay người, nghỉ phép.
-    const act = async (method, path, token, body, status = 200) => {
+    const act = async (method, path, token, body, status = method === 'post' ? 201 : 200) => {
       let pending = request(app.getHttpServer())[method]('/work-shifts/branches/' + fixtures.A + path);
       if (token) pending = pending.set('Authorization', 'Bearer ' + token);
       if (body) pending = pending.send(body);

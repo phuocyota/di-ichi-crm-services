@@ -74,7 +74,9 @@ export class WorkShiftsController {
     return this.service.swapShift(user, branchId, assignmentId, dto);
   }
   @Post('branches/:branchId/assignments/:assignmentId/replace')
-  @ApiOperation({ summary: 'Thay người trong một lịch (nhân viên hoặc giáo viên)' })
+  @ApiOperation({
+    summary: 'Thay người trong một lịch (nhân viên hoặc giáo viên)',
+  })
   replace(
     @User() user: JwtPayload,
     @Param('branchId', ParseUUIDPipe) branchId: string,

@@ -398,7 +398,8 @@ export class WorkShiftsService {
       (roster) => {
         const item = this.find(roster, assignmentId);
         const reason = dto.reason.trim();
-        if (!reason) throw new BadRequestException('Cần nhập lý do thay người.');
+        if (!reason)
+          throw new BadRequestException('Cần nhập lý do thay người.');
         if (dto.personId === item.personId)
           throw new BadRequestException('Người thay trùng người hiện tại.');
         if (this.hasAttendance(roster, item.id))
