@@ -26,35 +26,36 @@ describe('LiveClassroomGateway', () => {
         .mockResolvedValue({ actor: { role: 'student' } }),
       getPermissions: jest.fn().mockResolvedValue(permissions),
       socketRoom: (id: string) => `schedule:${id}`,
-    } as unknown as LiveClassroomService;
+    };
     const auth = {
       authenticateToken: jest.fn().mockResolvedValue(user),
-    } as unknown as AuthGuard;
+    };
     const transactions = {
-      run: jest.fn((_branch, work) => work()),
-    } as unknown as BranchTransactionService;
+      run: jest.fn((_branch: string, work: () => Promise<unknown>) => work()),
+    };
     const events = {
       classroom: new Subject(),
       availability: new Subject(),
       ready: true,
       publishClassroom: jest.fn().mockResolvedValue(undefined),
-    } as unknown as RealtimeEvents;
+    };
     const gateway = new LiveClassroomGateway(
-      service,
-      auth,
-      transactions,
-      events,
+      service as unknown as LiveClassroomService,
+      auth as unknown as AuthGuard,
+      transactions as unknown as BranchTransactionService,
+      events as unknown as RealtimeEvents,
     );
     const emit = jest.fn();
     const to = jest.fn(() => ({ emit }));
     gateway.server = { to, local: { to } } as never;
+    const join = jest.fn();
     const client = {
       id: 'client',
       connected: true,
       data: { user },
       handshake: { auth: { token: 'test-token' } },
       rooms: new Set(),
-      join: jest.fn(),
+      join,
       leave: jest.fn(),
       to,
       disconnect: jest.fn(),
@@ -69,28 +70,30 @@ describe('LiveClassroomGateway', () => {
       to,
       emit,
       permissions,
+      join,
     };
   }
   it('watches only authorized schedules without participating in the roster', async () => {
-    const { gateway, service, client, auth, transactions } = setup();
+    const { gateway, service, client, auth, transactions, join } = setup();
     expect(
       await gateway.watchRooms(client, {
         scheduleIds: [scheduleId, scheduleId],
       }),
-    ).toEqual({ ok: true, scheduleIds: [scheduleId] });
+    ).toEqual({ ok: true, scheduleIds: [scheduleId], realtimeReady: true });
     expect(auth.authenticateToken).toHaveBeenCalledWith('test-token');
     expect(transactions.run).toHaveBeenCalledWith(
       'branch-1',
       expect.any(Function),
     );
     expect(service.authorizeSchedule).toHaveBeenCalledTimes(1);
-    expect(client.join).toHaveBeenCalledWith(`schedule:${scheduleId}`);
+    expect(join).toHaveBeenCalledWith(`schedule:${scheduleId}`);
   });
   it('returns current permissions after a join or reconnect', async () => {
-    const { gateway, client, permissions } = setup();
+    const { gateway, client, permissions, join } = setup();
     expect(await gateway.joinRoom(client, { scheduleId })).toEqual(
       expect.objectContaining({ scheduleId, permissions }),
     );
+    expect(join).toHaveBeenCalledWith(`schedule:${scheduleId}`);
   });
   it('queues classroom-started through PostgreSQL for delivery after commit', async () => {
     const { gateway, events, emit } = setup();
@@ -118,14 +121,12 @@ describe('LiveClassroomGateway', () => {
     gateway.onModuleDestroy();
   });
   it('rejects revoked authentication on every interaction', async () => {
-    const { gateway, client, auth } = setup();
-    (auth.authenticateToken as jest.Mock).mockRejectedValue(
-      new Error('revoked'),
-    );
+    const { gateway, client, auth, join } = setup();
+    auth.authenticateToken.mockRejectedValue(new Error('revoked'));
     await expect(
       gateway.watchRooms(client, { scheduleIds: [scheduleId] }),
     ).rejects.toThrow('revoked');
-    expect(client.join).not.toHaveBeenCalled();
+    expect(join).not.toHaveBeenCalled();
   });
   it('does not relay board writes without the current write permission', async () => {
     const { gateway, client, emit } = setup();

@@ -167,7 +167,11 @@ export class LiveClassroomGateway
       authorized.push(scheduleId);
     }
     data.watched = authorized;
-    return { ok: true, scheduleIds: authorized };
+    return {
+      ok: true,
+      scheduleIds: authorized,
+      realtimeReady: this.events.ready,
+    };
   }
 
   @SubscribeMessage('classroom:raise-hand')
