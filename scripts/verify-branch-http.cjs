@@ -63,6 +63,14 @@ const {
       logging: false,
     });
     await db.initialize();
+    const homeworkTables = [
+      'homework_lesson',
+      'homework_learner',
+      'homework_answer',
+    ];
+    for (const name of [...homeworkTables].reverse())
+      await db.query(`DROP TABLE ${name}`);
+
     const save = (key, values) => db.getRepository(E[key]).save(values);
     const password = 'IsolatedTestPassword2026!';
     const passwordHash = await hash(password, 4);
@@ -194,7 +202,9 @@ const {
     try {
       await installBranchSecurity(
         migrationRunner,
-        db.entityMetadatas.map((m) => m.tableName),
+        db.entityMetadatas
+          .map((m) => m.tableName)
+          .filter((name) => !homeworkTables.includes(name)),
       );
       await migrationRunner.commitTransaction();
     } catch (e) {
@@ -203,6 +213,42 @@ const {
     } finally {
       await migrationRunner.release();
     }
+    const {
+      AddHomeworkLessons1794484800000,
+    } = require('../src/database/migrations/1794484800000-AddHomeworkLessons');
+    const lessonMigration = new AddHomeworkLessons1794484800000();
+    const runMigration = async (direction) => {
+      const runner = db.createQueryRunner();
+      await runner.connect();
+      await runner.startTransaction();
+      try {
+        await lessonMigration[direction](runner);
+        await runner.commitTransaction();
+      } catch (error) {
+        await runner.rollbackTransaction();
+        throw error;
+      } finally {
+        await runner.release();
+      }
+    };
+    await runMigration('up');
+    assert.equal(
+      (
+        await db.query(
+          'SELECT count(*)::int AS n FROM branch_security.protected_table WHERE name=ANY($1::text[])',
+          [homeworkTables],
+        )
+      )[0].n,
+      3,
+    );
+    await runMigration('down');
+    assert.equal(
+      (await db.query("SELECT to_regclass('public.homework_lesson') AS t"))[0]
+        .t,
+      null,
+    );
+    await runMigration('up');
+    checks += 2;
     await db.query('CREATE ROLE isolated_app NOLOGIN NOSUPERUSER NOBYPASSRLS');
     await db.query('GRANT USAGE ON SCHEMA public TO isolated_app');
     await db.query(
@@ -232,6 +278,7 @@ const {
         'auth',
         'dashboard',
         'portal',
+        'homework',
       ].map((name) => {
         const mod = require('../src/modules/' + name + '/' + name + '.module');
         return Object.values(mod)[0];
@@ -978,6 +1025,222 @@ const {
       403,
     );
     checks += 4;
+    // Homework lesson workflow: real HTTP, RLS and the migration's new schema.
+    const {
+      PortalRecordEntity,
+    } = require('../src/modules/portal/portal-record.entity');
+    const {
+      HomeworkLessonEntity,
+      HomeworkLearnerEntity,
+      HomeworkAnswerEntity,
+    } = require('../src/modules/homework/homework-lesson.entity');
+    const { randomUUID } = require('node:crypto');
+    const pupilAccount = await save('userAccount', {
+      studentId: branches.A.student.id,
+      email: 'homework-pupil@test.local',
+      passwordHash,
+      status: 'ACTIVE',
+      scopeBranchId: branches.A.branch.id,
+    });
+    const pupil = {
+      accessToken: require('jsonwebtoken').sign(
+        {
+          userId: pupilAccount.id,
+          userType: 'STUDENT',
+          branchId: branches.A.branch.id,
+        },
+        process.env.JWT_SECRET,
+      ),
+    };
+    await save('enrollment', {
+      classId: branches.A.cls.id,
+      studentId,
+      isCurrent: true,
+      status: 'active',
+      enrolledAt: '2026-11-12',
+      scopeBranchId: branches.A.branch.id,
+    });
+    const block = () => ({
+      id: randomUUID(),
+      type: 'quiz',
+      title: 'Question',
+      minutes: 1,
+      body: 'Choose',
+      url: '',
+      options: ['No', 'Yes'],
+      answer: 1,
+      pairs: [],
+      sequence: [],
+    });
+    const plan = {
+      title: 'Before class lesson',
+      subject: 'English',
+      grade: 'A1',
+      duration: 15,
+      status: 'draft',
+      revision: 1,
+      blocks: [block(), block()],
+    };
+    const source = await db
+      .getRepository(PortalRecordEntity)
+      .save({
+        kind: 'teacher-plan',
+        ownerId: teacherUser.id,
+        classId: null,
+        content: { title: plan.title, status: 'draft', plan },
+        scopeBranchId: branches.A.branch.id,
+        createdBy: teacherUser.id,
+      });
+    const assignBody = {
+      classId: branches.A.cls.id,
+      lessonPlanId: source.id,
+      deadline: '2027-01-01T00:00:00Z',
+    };
+    const post = (url, body, session = teacher) =>
+      request(http)
+        .post(url)
+        .auth(session.accessToken, { type: 'bearer' })
+        .send(body);
+    const assigned = await post('/portal/homework/lesson-plans', assignBody);
+    assert.equal(assigned.status, 201, JSON.stringify(assigned.body));
+    const homeworkId = assigned.body.data.id;
+    const route = '/portal/homework/' + homeworkId + '/lesson';
+    const reportBefore = await get(route + '/report', teacher);
+    assert.equal(reportBefore.status, 200, JSON.stringify(reportBefore.body));
+    assert.equal(reportBefore.body.data.totalStudents, 2);
+    assert.equal(
+      reportBefore.body.data.readiness.find((g) => g.key === 'unseen').percent,
+      100,
+    );
+    assert.equal(
+      (await get(route, pupil)).body.data.progress.firstViewedAt,
+      null,
+    );
+    const opened = await post(route + '/open', {}, pupil);
+    assert.equal(opened.status, 201, JSON.stringify(opened.body));
+    assert.equal(
+      (await get(route + '/report', teacher)).body.data.readiness.find(
+        (g) => g.key === 'viewed',
+      ).count,
+      1,
+    );
+    const answer = {
+      requestId: randomUUID(),
+      revision: 1,
+      blockId: plan.blocks[0].id,
+      values: [1],
+    };
+    assert.equal(
+      (await post(route + '/answers', { ...answer, score: 100 }, pupil)).status,
+      400,
+    );
+    const one = await post(route + '/answers', answer, pupil);
+    assert.equal(one.status, 201, JSON.stringify(one.body));
+    assert.equal(one.body.data.score, 50);
+    assert.equal((await post(route + '/answers', answer, pupil)).status, 201);
+    assert.equal(await db.getRepository(HomeworkAnswerEntity).count(), 1);
+    const two = await post(
+      route + '/answers',
+      {
+        requestId: randomUUID(),
+        revision: 1,
+        blockId: plan.blocks[1].id,
+        values: [0],
+      },
+      pupil,
+    );
+    assert.equal(two.status, 201, JSON.stringify(two.body));
+    assert.equal(two.body.data.answered, 2);
+    const result = (await get(route + '/report', teacher)).body.data;
+    assert.equal(result.averageScore, 50);
+    assert.equal(result.scoredStudents, 1);
+    assert.equal(
+      result.results.find((g) => g.key === 'unanswered').percent,
+      50,
+    );
+    assert.equal(
+      result.readiness.find((g) => g.key === 'completed').percent,
+      50,
+    );
+    assert.equal((await get(route + '/report', pupil)).status, 403);
+    assert.equal((await get(route, b)).status, 404);
+    assert.equal((await get(route + '/report', b)).status, 404);
+    assert.equal(
+      (
+        await post('/portal/homework/lesson-plans', {
+          ...assignBody,
+          classId: branches.B.cls.id,
+        })
+      ).status,
+      403,
+    );
+    // Generic CRUD cannot alter the immutable assignment or fabricate manual grades.
+    const patchAssigned = await request(http)
+      .patch('/homework/' + homeworkId)
+      .auth(a.accessToken, { type: 'bearer' })
+      .send({ title: 'Change assignment' });
+    assert.equal(patchAssigned.status, 400, JSON.stringify(patchAssigned.body));
+    assert.equal(
+      (
+        await request(http)
+          .delete('/portal/homework/' + homeworkId)
+          .auth(teacher.accessToken, { type: 'bearer' })
+      ).status,
+      400,
+    );
+    const ownSnapshot = (await get('/portal/snapshot', pupil)).body.data;
+    assert.equal(
+      ownSnapshot.homework.find((h) => h.id === homeworkId).lessonProgress
+        .score,
+      50,
+    );
+    assert.equal(JSON.stringify(ownSnapshot).includes('"snapshot"'), false);
+    // Changing the source or withdrawing it leaves the assigned snapshot usable.
+    source.content.plan.blocks[0].answer = 0;
+    source.content.status = 'draft';
+    await db.getRepository(PortalRecordEntity).save(source);
+    assert.equal((await get(route, pupil)).body.data.blocks[0].answer, 1);
+    // Safe migration rollback refuses data; no destructive down is performed.
+    await assert.rejects(runMigration('down'), /đã có dữ liệu/);
+    assert.equal(
+      await db.getRepository(HomeworkLessonEntity).countBy({ homeworkId }),
+      1,
+    );
+    // Simulate a failure after homework/snapshot writes, only on the disposable DB.
+    const countBeforeFailure = await db.getRepository(E.homework).count();
+    await db.query('RESET ROLE');
+    await db.query(
+      'ALTER TABLE homework_learner ADD CONSTRAINT reject_empty_view_test CHECK(first_viewed_at IS NOT NULL) NOT VALID',
+    );
+    await db.query('SET ROLE isolated_app');
+    const failedAssignment = await post(
+      '/portal/homework/lesson-plans',
+      assignBody,
+    );
+    assert.equal(failedAssignment.status, 500);
+    assert.equal(
+      await db.getRepository(E.homework).count(),
+      countBeforeFailure,
+    );
+    await db.query('RESET ROLE');
+    await db.query(
+      'ALTER TABLE homework_learner DROP CONSTRAINT reject_empty_view_test',
+    );
+    await db.query('SET ROLE isolated_app');
+    const pupilEnrollment = await db
+      .getRepository(E.enrollment)
+      .findOneByOrFail({
+        classId: branches.A.cls.id,
+        studentId: branches.A.student.id,
+      });
+    pupilEnrollment.isCurrent = false;
+    await db.getRepository(E.enrollment).save(pupilEnrollment);
+    assert.equal((await get(route, pupil)).status, 403);
+    assert.equal(
+      (await get(route + '/report', teacher)).body.data.items.length,
+      2,
+    );
+    checks += 29;
     console.log(
       JSON.stringify({
         passed: checks,

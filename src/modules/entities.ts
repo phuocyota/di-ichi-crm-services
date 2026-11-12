@@ -1,3 +1,8 @@
+import {
+  HomeworkLessonEntity,
+  HomeworkLearnerEntity,
+  HomeworkAnswerEntity,
+} from './homework/homework-lesson.entity';
 import { BranchEntity } from './branch/branch.entity';
 import { ShiftReportTemplateEntity } from './shift-report/shift-report-template.entity';
 import { ShiftReportEntity } from './shift-report/shift-report.entity';
@@ -63,6 +68,9 @@ import { LiveKitRecordingEntity } from './livekit/livekit-recording.entity';
 import { LiveKitSessionEntity } from './livekit/livekit-session.entity';
 
 export const CRM_ENTITIES = [
+  HomeworkLessonEntity,
+  HomeworkLearnerEntity,
+  HomeworkAnswerEntity,
   ShiftReportTemplateEntity,
   ShiftReportEntity,
   ShiftReportRevisionEntity,

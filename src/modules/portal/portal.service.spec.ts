@@ -1,3 +1,11 @@
+import { HomeworkLessonService } from '../homework/homework-lesson.service';
+import { HomeworkLessonController } from '../homework/homework-lesson.controller';
+import {
+  HomeworkAnswerEntity,
+  HomeworkLearnerEntity,
+  HomeworkLessonEntity,
+} from '../homework/homework-lesson.entity';
+import type { LessonPlanDto } from './lesson-plan.dto';
 import type { Server } from 'http';
 import { randomUUID } from 'crypto';
 import { mkdtemp, rm } from 'fs/promises';
@@ -140,8 +148,12 @@ describe('Portal integration: scoped and durable teacher/student workflow', () =
     process.env.PORTAL_UPLOAD_DIR = uploadDir;
     process.env.JWT_SECRET = 'portal-tests-only';
     const module = await Test.createTestingModule({
-      controllers: [PortalController],
-      providers: [PortalService, { provide: DataSource, useValue: db }],
+      controllers: [PortalController, HomeworkLessonController],
+      providers: [
+        PortalService,
+        HomeworkLessonService,
+        { provide: DataSource, useValue: db },
+      ],
     }).compile();
     app = module.createNestApplication();
     app.useGlobalPipes(
@@ -479,6 +491,176 @@ describe('Portal integration: scoped and durable teacher/student workflow', () =
       ).toBeNull();
     },
   );
+  it('assigns an owned lesson snapshot, distinguishes views from answers, resumes and auto-grades without mixing assignments', async () => {
+    const workflow = new HomeworkLessonService(db, service);
+    const plan: LessonPlanDto = {
+      title: 'Homework lesson',
+      subject: 'English',
+      grade: 'A1',
+      duration: 15,
+      status: 'draft',
+      revision: 1,
+      blocks: [0, 1].map((index) => ({
+        id: randomUUID(),
+        type: 'quiz',
+        title: `Q${index}`,
+        minutes: 1,
+        body: 'Choose',
+        url: '',
+        options: ['No', 'Yes'],
+        answer: 1,
+        pairs: [],
+        sequence: [],
+      })),
+    };
+    const source = await db.getRepository(PortalRecordEntity).save({
+      kind: 'teacher-plan',
+      ownerId: teacher.userId,
+      classId,
+      content: { title: plan.title, status: 'draft', plan },
+    });
+    const assigned = await workflow.assign(teacher, {
+      classId,
+      lessonPlanId: source.id,
+      deadline: '2027-01-01T00:00:00Z',
+    });
+    const second = await workflow.assign(teacher, {
+      classId,
+      lessonPlanId: source.id,
+      deadline: '2027-01-01T00:00:00Z',
+    });
+    expect(
+      (await workflow.report(teacher, assigned.id)).readiness.find(
+        (s) => s.key === 'unseen',
+      )?.percent,
+    ).toBe(100);
+    expect(
+      (await workflow.get(student, assigned.id)).progress.firstViewedAt,
+    ).toBeNull();
+    await expect(
+      workflow.answer(student, assigned.id, {
+        requestId: randomUUID(),
+        revision: 1,
+        blockId: plan.blocks[0].id,
+        values: [1],
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+    const opened = await workflow.open(student, assigned.id);
+    await workflow.open(student, assigned.id);
+    expect(
+      (await workflow.report(teacher, assigned.id)).items.find(
+        (s) => s.studentId === studentId,
+      )?.state,
+    ).toBe('viewed');
+    expect(
+      (await workflow.get(student, assigned.id)).progress.firstViewedAt,
+    ).toEqual(opened.firstViewedAt);
+    const dto = {
+      requestId: randomUUID(),
+      revision: 1,
+      blockId: plan.blocks[0].id,
+      values: [1],
+    };
+    await workflow.answer(student, assigned.id, dto);
+    await workflow.answer(student, assigned.id, dto);
+    expect(await db.getRepository(HomeworkAnswerEntity).count()).toBe(1);
+    await expect(
+      workflow.answer(student, assigned.id, { ...dto, values: [0] }),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(
+      (await workflow.report(teacher, assigned.id)).items.find(
+        (s) => s.studentId === studentId,
+      )?.state,
+    ).toBe('in_progress');
+    const done = await workflow.answer(student, assigned.id, {
+      requestId: randomUUID(),
+      revision: 1,
+      blockId: plan.blocks[1].id,
+      values: [0],
+    });
+    expect(done).toMatchObject({
+      answered: 2,
+      correct: 1,
+      incorrect: 1,
+      score: 50,
+    });
+    expect(
+      (await workflow.report(teacher, assigned.id)).items.find(
+        (s) => s.studentId === studentId,
+      )?.state,
+    ).toBe('completed');
+    expect((await workflow.get(student, second.id)).progress).toMatchObject({
+      answered: 0,
+      firstViewedAt: null,
+    });
+    source.content.plan.blocks[0].answer = 0;
+    await db.getRepository(PortalRecordEntity).save(source);
+    expect((await workflow.get(student, assigned.id)).blocks[0].answer).toBe(1);
+    const report = await workflow.report(teacher, assigned.id);
+    expect(report.scoredStudents).toBe(1);
+    expect(report.averageScore).toBe(50);
+    expect(report.results.find((g) => g.key === 'unanswered')?.percent).toBe(0);
+    expect(report.readiness.reduce((sum, g) => sum + g.percent, 0)).toBe(100);
+    const snapshot = await service.snapshot(student);
+    expect(snapshot.homework.find((h) => h.id === assigned.id)).toMatchObject({
+      lessonPlanId: source.id,
+      lessonProgress: { answered: 2, score: 50 },
+    });
+    expect(JSON.stringify(snapshot)).not.toContain('"snapshot"');
+    await expect(
+      service.submit(student, assigned.id, { fileIds: [], note: 'Bypass' }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      service.deleteHomework(teacher, assigned.id),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(workflow.get(outsider, assigned.id)).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(workflow.report(student, assigned.id)).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(
+      workflow.assign(student, {
+        classId,
+        lessonPlanId: source.id,
+        deadline: '2027-01-01T00:00:00Z',
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+    const token = jwt.sign(student, process.env.JWT_SECRET!);
+    await request(app.getHttpServer() as Server)
+      .post(`/portal/homework/${assigned.id}/lesson/answers`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ ...dto, score: 100 })
+      .expect(400);
+    // Time-travel fixtures only: report must exclude answers and views after the class cutoff.
+    const link = await db
+      .getRepository(HomeworkLessonEntity)
+      .findOneByOrFail({ homeworkId: assigned.id });
+    const cutoff = new Date(Date.now() - 1000);
+    link.cutoffAt = cutoff;
+    await db.getRepository(HomeworkLessonEntity).save(link);
+    const learner = await db
+      .getRepository(HomeworkLearnerEntity)
+      .findOneByOrFail({ homeworkId: assigned.id, studentId });
+    learner.firstViewedAt = new Date(+cutoff - 2000);
+    await db.getRepository(HomeworkLearnerEntity).save(learner);
+    const events = await db
+      .getRepository(HomeworkAnswerEntity)
+      .find({ where: { learnerId: learner.id }, order: { sequence: 'ASC' } });
+    events[0].answeredAt = new Date(+cutoff - 1000);
+    events[1].answeredAt = new Date(+cutoff + 1000);
+    await db.getRepository(HomeworkAnswerEntity).save(events);
+    expect(
+      (await workflow.report(teacher, assigned.id)).items.find(
+        (s) => s.studentId === studentId,
+      ),
+    ).toMatchObject({
+      state: 'in_progress',
+      answered: 1,
+      correct: 1,
+      score: 50,
+    });
+  });
   it('keeps correct answers server-side, resumes attempts, scores once and freezes used questions', async () => {
     const dto = {
       classId,

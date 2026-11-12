@@ -1,3 +1,5 @@
+import { HomeworkLessonController } from '../homework/homework-lesson.controller';
+import { HomeworkLessonService } from '../homework/homework-lesson.service';
 import { PortalReferenceModule } from './portal-reference.subscriber';
 import { Module } from '@nestjs/common';
 import { PortalController } from './portal.controller';
@@ -15,12 +17,14 @@ import { LessonProgressGateway } from './lesson-progress.gateway';
 @Module({
   imports: [RealtimeModule, PortalReferenceModule],
   controllers: [
+    HomeworkLessonController,
     ClassLessonPlanController,
     PortalController,
     LessonPlanController,
     ElearningController,
   ],
   providers: [
+    HomeworkLessonService,
     PortalService,
     LessonPlanService,
     ElearningService,

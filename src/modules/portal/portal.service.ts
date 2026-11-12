@@ -1,3 +1,10 @@
+import { lessonHomeworkProgress } from '../homework/homework-lesson-report';
+import { requireManualHomework } from '../homework/homework-lesson.policy';
+import {
+  HomeworkLessonEntity,
+  HomeworkLearnerEntity,
+  HomeworkAnswerEntity,
+} from '../homework/homework-lesson.entity';
 import {
   BadRequestException,
   ForbiddenException,
@@ -179,6 +186,23 @@ export class PortalService extends BaseService {
         ? this.repo(ClassDocumentEntity).findBy({ classId: In(ids) })
         : ([] as ClassDocumentEntity[]),
     ]);
+    const lessonLinks = homework.length
+      ? await this.repo(HomeworkLessonEntity).findBy({
+          homeworkId: In(homework.map((h) => h.id)),
+        })
+      : [];
+    const assignedLearners =
+      ctx.student && homework.length
+        ? await this.repo(HomeworkLearnerEntity).findBy({
+            homeworkId: In(homework.map((h) => h.id)),
+            studentId: ctx.user.studentId!,
+          })
+        : [];
+    const assignmentAnswers = assignedLearners.length
+      ? await this.repo(HomeworkAnswerEntity).findBy({
+          learnerId: In(assignedLearners.map((row) => row.id)),
+        })
+      : [];
     const submissions =
       homework.length && studentIds.length
         ? await this.repo(HomeworkSubmissionEntity).findBy({
@@ -260,7 +284,44 @@ export class PortalService extends BaseService {
         room: s.room?.name,
         teacher: s.teacher?.name,
       })),
-      homework,
+      homework: homework
+        .filter(
+          (h) =>
+            !ctx.student ||
+            !lessonLinks.some((link) => link.homeworkId === h.id) ||
+            assignedLearners.some((row) => row.homeworkId === h.id),
+        )
+        .map((h) => {
+          const link = lessonLinks.find((item) => item.homeworkId === h.id);
+          const learner = assignedLearners.find(
+            (row) => row.homeworkId === h.id,
+          );
+          const summary =
+            link && learner
+              ? lessonHomeworkProgress(
+                  link.snapshot,
+                  assignmentAnswers.filter(
+                    (answer) => answer.learnerId === learner.id,
+                  ),
+                )
+              : null;
+          return {
+            ...h,
+            lessonPlanId: link?.lessonPlanId || null,
+            ...(summary
+              ? {
+                  lessonProgress: {
+                    total: summary.total,
+                    answered: summary.answered,
+                    correct: summary.correct,
+                    incorrect: summary.incorrect,
+                    score: summary.score,
+                    firstViewedAt: learner!.firstViewedAt,
+                  },
+                }
+              : {}),
+          };
+        }),
       submissions: submissions.map((s) =>
         ctx.student &&
         !records.some(
@@ -508,6 +569,7 @@ export class PortalService extends BaseService {
     await this.scope(jwt, dto.classId, true);
     if (!dto.title.trim() || !Number.isFinite(Date.parse(dto.deadline)))
       throw new BadRequestException('Tiêu đề hoặc hạn nộp không hợp lệ');
+    if (id) await requireManualHomework(this.db.manager, id);
     const old = id
       ? await this.repo(HomeworkEntity).findOneBy({ id, classId: dto.classId })
       : null;
@@ -523,6 +585,7 @@ export class PortalService extends BaseService {
     );
   }
   async submit(jwt: JwtPayload, id: string, dto: PortalSubmissionDto) {
+    await requireManualHomework(this.db.manager, id);
     const hw = await this.repo(HomeworkEntity).findOneBy({ id });
     if (!hw) throw new NotFoundException();
     const ctx = await this.scope(jwt, hw.classId);
@@ -589,6 +652,7 @@ export class PortalService extends BaseService {
     });
     if (!hw) throw new NotFoundException('Bài tập không còn tồn tại');
     await this.scope(jwt, hw.classId, true);
+    await requireManualHomework(this.db.manager, hw.id);
     return this.db.transaction(async (manager) => {
       const locked = await manager.getRepository(HomeworkEntity).findOne({
         where: { id: hw.id },
@@ -661,6 +725,7 @@ export class PortalService extends BaseService {
     const homework = await this.repo(HomeworkEntity).findOneBy({ id });
     if (!homework) throw new NotFoundException();
     await this.scope(jwt, homework.classId, true);
+    await requireManualHomework(this.db.manager, id);
     return this.db.transaction(async (manager) => {
       const repo = manager.getRepository(HomeworkEntity);
       const current = await repo.findOne({
@@ -930,7 +995,26 @@ export class PortalService extends BaseService {
               )
               .getExists()
           : false;
+      const homeworkImage =
+        ctx.student && ctx.classIds.length
+          ? await this.repo(HomeworkLessonEntity)
+              .createQueryBuilder('lesson')
+              .innerJoin(HomeworkEntity, 'hw', 'hw.id = lesson.homeworkId')
+              .innerJoin(
+                HomeworkLearnerEntity,
+                'learner',
+                'learner.homeworkId = hw.id AND learner.studentId = :studentId',
+                { studentId: ctx.user.studentId },
+              )
+              .where('hw.classId IN (:...classes)', { classes: ctx.classIds })
+              .andWhere(
+                "lesson.snapshot->'appearance'->>'backgroundFileId' = :fileId",
+                { fileId: id },
+              )
+              .getExists()
+          : false;
       if (
+        !homeworkImage &&
         !sharedPlanImage &&
         !courseImage &&
         !data.documents.some((d) => d.fileId === id) &&
