@@ -1213,8 +1213,8 @@ const {
     await db.getRepository(PortalRecordEntity).save(source);
     assert.equal((await get(route, pupil)).body.data.blocks[0].answer, 1);
     const fileRoute = '/portal/files/' + background.id;
-    assert.equal((await get(fileRoute, pupil)).status, 200);
-    assert.equal((await get(fileRoute, b)).status, 404);
+    assert.equal((await get(fileRoute, pupil)).status, 302);
+    assert.equal((await get(fileRoute, b)).status, 403);
     // Safe migration rollback refuses data; no destructive down is performed.
     await assert.rejects(runMigration('down'), /đã có dữ liệu/);
     assert.equal(

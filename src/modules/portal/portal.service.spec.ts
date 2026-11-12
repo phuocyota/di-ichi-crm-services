@@ -519,6 +519,27 @@ describe('Portal integration: scoped and durable teacher/student workflow', () =
       classId,
       content: { title: plan.title, status: 'draft', plan },
     });
+    const assignment = {
+      classId,
+      lessonPlanId: source.id,
+      deadline: '2027-01-01T00:00:00Z',
+    };
+    await expect(
+      workflow.assign(teacher, {
+        ...assignment,
+        deadline: '2020-01-01T00:00:00Z',
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      workflow.assign(teacher, { ...assignment, scheduleId: randomUUID() }),
+    ).rejects.toMatchObject({ status: 400 });
+    source.ownerId = outsider.userId;
+    await db.getRepository(PortalRecordEntity).save(source);
+    await expect(workflow.assign(teacher, assignment)).rejects.toMatchObject({
+      status: 404,
+    });
+    source.ownerId = teacher.userId;
+    await db.getRepository(PortalRecordEntity).save(source);
     const assigned = await workflow.assign(teacher, {
       classId,
       lessonPlanId: source.id,

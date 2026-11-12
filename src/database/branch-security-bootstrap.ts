@@ -1,12 +1,18 @@
 import type { SqlRunner } from './branch-security';
 
 // DR-01: chỉ các bảng của migration sau RLS này mới được phép chưa tồn tại.
-const DEFERRED_TABLES = [
-  'shift_report_template',
-  'shift_report',
-  'shift_report_revision',
+const DEFERRED_FEATURES = [
+  {
+    label: 'Shift Report',
+    tables: ['shift_report_template', 'shift_report', 'shift_report_revision'],
+    migration: 'AddShiftReportFoundation1793836800000',
+  },
+  {
+    label: 'Homework Lesson',
+    tables: ['homework_lesson', 'homework_learner', 'homework_answer'],
+    migration: 'AddHomeworkLessons1794484800000',
+  },
 ];
-const FOUNDATION_MIGRATION = 'AddShiftReportFoundation1793836800000';
 
 export async function resolveBranchSecurityBootstrapTables(
   q: SqlRunner,
@@ -22,38 +28,45 @@ export async function resolveBranchSecurityBootstrapTables(
   const present = new Set(rows.filter((r) => r.present).map((r) => r.name));
   const missing = names.filter((name) => !present.has(name));
   if (!missing.length) return names;
-  const unexpected = missing.filter((name) => !DEFERRED_TABLES.includes(name));
+  const unexpected = missing.filter(
+    (name) =>
+      !DEFERRED_FEATURES.some((feature) => feature.tables.includes(name)),
+  );
   if (unexpected.length)
     throw new Error(
       `Missing legacy tables for branch security: ${unexpected.join(', ')}`,
     );
-  if (
-    !DEFERRED_TABLES.every((name) => names.includes(name)) ||
-    DEFERRED_TABLES.some((name) => present.has(name))
-  )
-    throw new Error(
-      'Incomplete Shift Report schema during branch security bootstrap',
-    );
-
   const [state] = (await q.query(
     `SELECT to_regclass('public.migrations') IS NOT NULL AS ledger,
             to_regclass('branch_security.protected_table') IS NOT NULL AS registry`,
   )) as { ledger: boolean; registry: boolean }[];
-  if (state.ledger) {
-    const applied = (await q.query(
-      'SELECT 1 FROM public.migrations WHERE name=$1 LIMIT 1',
-      [FOUNDATION_MIGRATION],
-    )) as unknown[];
-    if (applied.length)
-      throw new Error('Applied Shift Report migration has missing tables');
-  }
-  if (state.registry) {
-    const registered = (await q.query(
-      'SELECT name FROM branch_security.protected_table WHERE name=ANY($1::text[])',
-      [DEFERRED_TABLES],
-    )) as unknown[];
-    if (registered.length)
-      throw new Error('Protected Shift Report tables are missing');
+  for (const feature of DEFERRED_FEATURES) {
+    if (!missing.some((name) => feature.tables.includes(name))) continue;
+    if (
+      !feature.tables.every((name) => names.includes(name)) ||
+      feature.tables.some((name) => present.has(name))
+    )
+      throw new Error(
+        `Incomplete ${feature.label} schema during branch security bootstrap`,
+      );
+    if (state.ledger) {
+      const applied = (await q.query(
+        'SELECT 1 FROM public.migrations WHERE name=$1 LIMIT 1',
+        [feature.migration],
+      )) as unknown[];
+      if (applied.length)
+        throw new Error(
+          `Applied ${feature.label} migration has missing tables`,
+        );
+    }
+    if (state.registry) {
+      const registered = (await q.query(
+        'SELECT name FROM branch_security.protected_table WHERE name=ANY($1::text[])',
+        [feature.tables],
+      )) as unknown[];
+      if (registered.length)
+        throw new Error(`Protected ${feature.label} tables are missing`);
+    }
   }
   // Không giảm coverage ở runtime: migration feature phải đăng ký đủ ba bảng sau đó.
   return names.filter((name) => present.has(name));
