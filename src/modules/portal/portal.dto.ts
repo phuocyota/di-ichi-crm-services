@@ -10,6 +10,7 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateIf,
 } from 'class-validator';
 
 export class PortalRecordDto {
@@ -36,7 +37,10 @@ export class PortalHomeworkDto {
 }
 export class PortalSubmissionDto {
   @IsArray() @IsUUID('4', { each: true }) fileIds!: string[];
-  @IsString() @MaxLength(20000) note!: string;
+  @ValidateIf((_, value) => value !== undefined)
+  @IsString()
+  @MaxLength(20000)
+  note?: string;
 }
 export class PortalGradeDto {
   @IsInt() @Min(0) @Max(100) score!: number;

@@ -13,7 +13,7 @@ import { AuthGuard } from 'src/common/guard/auth.guard';
 import { SuccessResponseInterceptor } from 'src/common/interceptors/success-response.interceptor';
 import { PortalController } from './portal.controller';
 import { DataType, newDb } from 'pg-mem';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import { CRM_ENTITIES, CRM_ENTITY_MAP as E } from '../entities';
 import { PortalService } from './portal.service';
 import { PortalRecordEntity } from './portal-record.entity';
@@ -318,6 +318,167 @@ describe('Portal integration: scoped and durable teacher/student workflow', () =
       }),
     ).rejects.toMatchObject({ status: 400 });
   });
+  it('preserves an omitted answer while replacing attachments and rejects null answers over HTTP', async () => {
+    const hw = await service.homework(teacher, {
+      classId,
+      title: 'Resubmit',
+      deadline: '2027-01-01',
+    });
+    const sub = await service.submit(student, hw.id, {
+      note: 'X',
+      fileIds: [],
+    });
+    const token = jwt.sign(student, process.env.JWT_SECRET!);
+    const uploaded = await request(app.getHttpServer() as Server)
+      .post('/portal/files')
+      .set('Authorization', `Bearer ${token}`)
+      .attach('file', Buffer.from('new attachment'), 'resubmit.txt')
+      .expect(201);
+    const fileId = (uploaded.body as { data: { id: string } }).data.id;
+    await request(app.getHttpServer() as Server)
+      .post(`/portal/homework/${hw.id}/submissions`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ fileIds: [fileId] })
+      .expect(201);
+    const meta = await db
+      .getRepository(PortalRecordEntity)
+      .findOneByOrFail({ parentId: sub.id, kind: 'submission-files' });
+    expect(meta.content).toMatchObject({ text: 'X', fileIds: [fileId] });
+    expect(
+      (
+        await db
+          .getRepository(E.homeworkSubmission)
+          .findOneByOrFail({ id: sub.id })
+      ).note,
+    ).toBe('X');
+    await request(app.getHttpServer() as Server)
+      .post(`/portal/homework/${hw.id}/submissions`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ fileIds: [fileId], note: null })
+      .expect(400);
+    // Attachment removal retains the original text; explicit empty text still replaces it.
+    await service.submit(student, hw.id, { fileIds: [] });
+    expect(
+      (
+        await db
+          .getRepository(PortalRecordEntity)
+          .findOneByOrFail({ id: meta.id })
+      ).content,
+    ).toMatchObject({ text: 'X', fileIds: [] });
+    await service.submit(student, hw.id, { fileIds: [fileId], note: '' });
+    expect(
+      (
+        await db
+          .getRepository(PortalRecordEntity)
+          .findOneByOrFail({ id: meta.id })
+      ).content.text,
+    ).toBe('');
+    await expect(
+      service.submit(student, hw.id, { fileIds: [] }),
+    ).rejects.toMatchObject({ status: 400 });
+  });
+  it('keeps original student text after draft grading when note is omitted', async () => {
+    const hw = await service.homework(teacher, {
+      classId,
+      title: 'Draft resubmit',
+      deadline: '2027-01-01',
+    });
+    const sub = await service.submit(student, hw.id, {
+      fileIds: [],
+      note: 'Student answer',
+    });
+    await service.grade(teacher, sub.id, {
+      score: 80,
+      note: 'Teacher draft',
+      returned: false,
+    });
+    await service.submit(student, hw.id, { fileIds: [] });
+    expect(
+      (
+        await db
+          .getRepository(E.homeworkSubmission)
+          .findOneByOrFail({ id: sub.id })
+      ).note,
+    ).toBe('Student answer');
+  });
+  it('creates assigned homework, preserves closed status on HTTP edit and removes only unused homework', async () => {
+    const dto = { classId, title: 'Original', deadline: '2027-01-01' };
+    const hw = await service.homework(teacher, dto);
+    expect(hw.status).toBe('assigned');
+    const repo = db.getRepository(E.homework);
+    await repo.save({ ...hw, status: 'closed' });
+    await request(app.getHttpServer() as Server)
+      .patch(`/portal/homework/${hw.id}`)
+      .set(
+        'Authorization',
+        `Bearer ${jwt.sign(teacher, process.env.JWT_SECRET!)}`,
+      )
+      .send({ ...dto, title: 'Edited' })
+      .expect(200);
+    expect(await repo.findOneByOrFail({ id: hw.id })).toMatchObject({
+      title: 'Edited',
+      status: 'closed',
+    });
+    await service.deleteHomework(teacher, hw.id);
+    expect(await repo.findOneBy({ id: hw.id })).toBeNull();
+    const used = await service.homework(teacher, dto);
+    await service.submit(student, used.id, { fileIds: [], note: 'Submitted' });
+    await expect(
+      service.deleteHomework(teacher, used.id),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(await repo.findOneBy({ id: used.id })).not.toBeNull();
+  });
+  it.each(['initial-homework', 'locked-homework', 'locked-submission'])(
+    'returns HTTP 404 without grading when data disappears at %s',
+    async (missing) => {
+      const hw = await service.homework(teacher, {
+        classId,
+        title: 'Gone',
+        deadline: '2027-01-01',
+      });
+      const sub = await service.submit(student, hw.id, {
+        fileIds: [],
+        note: 'Answer',
+      });
+      const homeworkRepo = db.getRepository(E.homework);
+      const submissions = db.getRepository(E.homeworkSubmission);
+      const spy =
+        missing === 'initial-homework'
+          ? jest.spyOn(homeworkRepo, 'findOneBy').mockResolvedValueOnce(null)
+          : jest.spyOn(db, 'transaction').mockImplementationOnce(((
+              work: (manager: EntityManager) => Promise<unknown>,
+            ) =>
+              db.manager.transaction(async (manager: EntityManager) => {
+                if (missing === 'locked-homework')
+                  jest
+                    .spyOn(manager.getRepository(E.homework), 'findOne')
+                    .mockResolvedValueOnce(null);
+                else
+                  jest
+                    .spyOn(
+                      manager.getRepository(E.homeworkSubmission),
+                      'findOneBy',
+                    )
+                    .mockResolvedValueOnce(null);
+                return work(manager);
+              })) as DataSource['transaction']);
+      try {
+        await request(app.getHttpServer() as Server)
+          .patch(`/portal/submissions/${sub.id}/grade`)
+          .set(
+            'Authorization',
+            `Bearer ${jwt.sign(teacher, process.env.JWT_SECRET!)}`,
+          )
+          .send({ score: 80, note: 'Do not save', returned: false })
+          .expect(404);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(
+        (await submissions.findOneByOrFail({ id: sub.id })).markedBy,
+      ).toBeNull();
+    },
+  );
   it('keeps correct answers server-side, resumes attempts, scores once and freezes used questions', async () => {
     const dto = {
       classId,

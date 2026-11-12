@@ -263,13 +263,11 @@ const {
     const inherited = app.get(StudentService);
     await assert.rejects(
       inherited.runInTransaction(async (manager) => {
-        await manager
-          .getRepository(E.course)
-          .save({
-            code: 'BASE-ROLLBACK',
-            name: 'Rollback probe',
-            status: 'active',
-          });
+        await manager.getRepository(E.course).save({
+          code: 'BASE-ROLLBACK',
+          name: 'Rollback probe',
+          status: 'active',
+        });
         throw new Error('base rollback probe');
       }),
       /base rollback probe/,
@@ -421,6 +419,130 @@ const {
       null,
     );
     checks++;
+    // assignment-flow MIN-1: real HTTP + AuthGuard + RLS + load/save/remove subscribers.
+    const fixtureHomework = (branch, title) =>
+      save('homework', {
+        classId: branch.cls.id,
+        title,
+        deadline: '2027-01-01T00:00:00Z',
+        status: 'assigned',
+        scopeBranchId: branch.branch.id,
+      });
+    const fixtureSubmission = (hw, branch) =>
+      save('homeworkSubmission', {
+        homeworkId: hw.id,
+        studentId: branch.student.id,
+        status: 'submitted',
+        submittedAt: new Date(),
+        note: 'Student answer',
+        scopeBranchId: branch.branch.id,
+      });
+    const gradeHomework = (sub, session = teacher) =>
+      request(http)
+        .patch('/portal/submissions/' + sub.id + '/grade')
+        .auth(session.accessToken, { type: 'bearer' })
+        .send({ score: 81, note: 'Nhận xét', returned: false });
+    const removeHomework = (hw, session = teacher) =>
+      request(http)
+        .delete('/portal/homework/' + hw.id)
+        .auth(session.accessToken, { type: 'bearer' });
+    const ownHomework = await fixtureHomework(branches.A, 'Owned homework');
+    const ownSubmission = await fixtureSubmission(ownHomework, branches.A);
+    const graded = await gradeHomework(ownSubmission);
+    assert.equal(graded.status, 200, JSON.stringify(graded.body));
+    const persisted = await db
+      .getRepository(E.homeworkSubmission)
+      .findOneByOrFail({ id: ownSubmission.id });
+    assert.equal(Number(persisted.score), 81);
+    assert.equal(persisted.markedBy, teacherUser.id);
+    assert.equal(persisted.scopeBranchId, branches.A.branch.id);
+    checks += 4;
+    const protectedDeletion = await removeHomework(ownHomework);
+    assert.equal(
+      protectedDeletion.status,
+      400,
+      JSON.stringify(protectedDeletion.body),
+    );
+    const unusedHomework = await fixtureHomework(branches.A, 'Unused homework');
+    const removed = await removeHomework(unusedHomework);
+    assert.equal(removed.status, 200, JSON.stringify(removed.body));
+    assert.equal(
+      await db.getRepository(E.homework).countBy({ id: unusedHomework.id }),
+      0,
+    );
+    checks += 3;
+    const foreignHomework = await fixtureHomework(
+      branches.B,
+      'Foreign homework',
+    );
+    const foreignSubmission = await fixtureSubmission(
+      foreignHomework,
+      branches.B,
+    );
+    assert.equal((await gradeHomework(foreignSubmission)).status, 404);
+    assert.equal((await removeHomework(foreignHomework)).status, 404);
+    assert.equal(
+      (
+        await db
+          .getRepository(E.homeworkSubmission)
+          .findOneByOrFail({ id: foreignSubmission.id })
+      ).markedBy,
+      null,
+    );
+    assert.equal(
+      await db.getRepository(E.homework).countBy({ id: foreignHomework.id }),
+      1,
+    );
+    checks += 4;
+    // Legacy NULL fixtures are deliberately created with SQL only in this disposable test DB.
+    // Do not copy this setup into production or repair ownership from a request actor.
+    const legacyHomework = await fixtureHomework(
+      branches.A,
+      'Legacy NULL homework',
+    );
+    await db.query('UPDATE homework SET scope_branch_id=NULL WHERE id=$1', [
+      legacyHomework.id,
+    ]);
+    const legacyDelete = await removeHomework(legacyHomework);
+    assert.equal(legacyDelete.status, 404, JSON.stringify(legacyDelete.body));
+    assert.equal(
+      (
+        await db
+          .getRepository(E.homework)
+          .findOneByOrFail({ id: legacyHomework.id })
+      ).scopeBranchId,
+      null,
+    );
+    const legacyParentSub = await fixtureSubmission(legacyHomework, branches.A);
+    const legacyParentGrade = await gradeHomework(legacyParentSub);
+    assert.equal(
+      legacyParentGrade.status,
+      404,
+      JSON.stringify(legacyParentGrade.body),
+    );
+    assert.equal(
+      (
+        await db
+          .getRepository(E.homeworkSubmission)
+          .findOneByOrFail({ id: legacyParentSub.id })
+      ).markedBy,
+      null,
+    );
+    checks += 4;
+    const legacySub = ownSubmission;
+    // A different student/submission is not needed: reset the existing fixture to exercise legacy rows.
+    await db.query(
+      'UPDATE homework_submission SET scope_branch_id=NULL,score=NULL,marked_by=NULL WHERE id=$1',
+      [legacySub.id],
+    );
+    const legacyGrade = await gradeHomework(legacySub);
+    assert.equal(legacyGrade.status, 404, JSON.stringify(legacyGrade.body));
+    const legacyStored = await db
+      .getRepository(E.homeworkSubmission)
+      .findOneByOrFail({ id: legacySub.id });
+    assert.equal(legacyStored.scopeBranchId, null);
+    assert.equal(legacyStored.score, null);
+    checks += 3;
     const plannedClass = await request(http)
       .post('/class')
       .auth(a.accessToken, { type: 'bearer' })
@@ -825,6 +947,37 @@ const {
       0,
     );
     checks += 16;
+    const unassignedClass = await save('class', {
+      code: 'UNASSIGNED-HOMEWORK-A',
+      name: 'Unassigned class',
+      courseId: branches.A.course.id,
+      maxSize: 20,
+      startDate: '2026-10-31',
+      endDate: '2027-01-31',
+      status: 'active',
+      scopeBranchId: branches.A.branch.id,
+    });
+    const unassignedBranch = { ...branches.A, cls: unassignedClass };
+    const unassignedHomework = await fixtureHomework(
+      unassignedBranch,
+      'Unassigned homework',
+    );
+    const unassignedSubmission = await fixtureSubmission(
+      unassignedHomework,
+      unassignedBranch,
+    );
+    assert.equal((await gradeHomework(unassignedSubmission)).status, 403);
+    assert.equal((await removeHomework(unassignedHomework)).status, 403);
+    const studentSession = studentLogin.body.data;
+    assert.equal(
+      (await gradeHomework(unassignedSubmission, studentSession)).status,
+      403,
+    );
+    assert.equal(
+      (await removeHomework(unassignedHomework, studentSession)).status,
+      403,
+    );
+    checks += 4;
     console.log(
       JSON.stringify({
         passed: checks,

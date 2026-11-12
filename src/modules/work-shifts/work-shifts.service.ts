@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
+import { BaseService } from 'src/common/sql/base.service';
 import { isAdministrator } from 'src/common/branch-scope/administrator';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { BranchEntity } from '../branch/branch.entity';
@@ -53,11 +54,13 @@ type Snapshot = {
 };
 
 @Injectable()
-export class WorkShiftsService {
+export class WorkShiftsService extends BaseService {
   constructor(
     private readonly db: DataSource,
     private readonly roster: WorkRosterService,
-  ) {}
+  ) {
+    super();
+  }
   private authorize(user: JwtPayload, branchId: string) {
     if (
       !isAdministrator(user.userType) ||

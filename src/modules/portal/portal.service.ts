@@ -516,7 +516,7 @@ export class PortalService extends BaseService {
       this.repo(HomeworkEntity).create({
         ...old,
         ...dto,
-        status: HomeworkStatus.ASSIGNED,
+        status: old?.status ?? HomeworkStatus.ASSIGNED,
         createdBy: old?.createdBy || jwt.userId,
         updatedBy: jwt.userId,
       }),
@@ -528,8 +528,6 @@ export class PortalService extends BaseService {
     const ctx = await this.scope(jwt, hw.classId);
     if (!ctx.student || hw.status !== HomeworkStatus.ASSIGNED)
       throw new ForbiddenException('Bài tập không nhận bài nộp');
-    if (!dto.fileIds.length && !dto.note.trim())
-      throw new BadRequestException('Cần nội dung hoặc tệp bài nộp');
     await this.ownFiles(jwt, dto.fileIds);
     return this.db.transaction(async (manager) => {
       // Serialize submissions per homework to keep one durable submission and attachment record.
@@ -548,6 +546,12 @@ export class PortalService extends BaseService {
         : null;
       if (meta?.content.returned)
         throw new BadRequestException('Bài đã trả; không thể nộp lại');
+      const text =
+        dto.note === undefined
+          ? (meta?.content.text ?? (old?.markedBy ? '' : (old?.note ?? '')))
+          : dto.note;
+      if (!dto.fileIds.length && !text.trim())
+        throw new BadRequestException('Cần nội dung hoặc tệp bài nộp');
       const submission = await repo.save(
         repo.create({
           ...old,
@@ -561,7 +565,7 @@ export class PortalService extends BaseService {
           score: null,
           maxScore: null,
           markedBy: null,
-          note: dto.note,
+          note: text,
           createdBy: jwt.userId,
         }),
       );
@@ -571,7 +575,7 @@ export class PortalService extends BaseService {
         kind: 'submission-files',
         parentId: submission.id,
         ownerId: ctx.user.studentId!,
-        content: { fileIds: dto.fileIds, text: dto.note, returned: false },
+        content: { fileIds: dto.fileIds, text, returned: false },
         createdBy: jwt.userId,
       });
       return submission;
@@ -580,25 +584,32 @@ export class PortalService extends BaseService {
   async grade(jwt: JwtPayload, id: string, dto: PortalGradeDto) {
     const sub = await this.repo(HomeworkSubmissionEntity).findOneBy({ id });
     if (!sub) throw new NotFoundException();
-    const hw = await this.repo(HomeworkEntity).findOneByOrFail({
+    const hw = await this.repo(HomeworkEntity).findOneBy({
       id: sub.homeworkId,
     });
+    if (!hw) throw new NotFoundException('Bài tập không còn tồn tại');
     await this.scope(jwt, hw.classId, true);
     return this.db.transaction(async (manager) => {
-      await manager
-        .getRepository(HomeworkEntity)
-        .findOne({ where: { id: hw.id }, lock: { mode: 'pessimistic_write' } });
-      await manager.getRepository(HomeworkSubmissionEntity).update(id, {
+      const locked = await manager.getRepository(HomeworkEntity).findOne({
+        where: { id: hw.id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!locked) throw new NotFoundException('Bài tập không còn tồn tại');
+      const submissions = manager.getRepository(HomeworkSubmissionEntity);
+      const current = await submissions.findOneBy({ id });
+      if (!current) throw new NotFoundException('Bài nộp không còn tồn tại');
+      const repo = manager.getRepository(PortalRecordEntity);
+      const meta = await repo.findOneBy({
+        kind: 'submission-files',
+        parentId: id,
+      });
+      await submissions.save({
+        ...current,
         score: dto.score,
         maxScore: 100,
         note: dto.note,
         markedBy: jwt.userId,
         updatedBy: jwt.userId,
-      });
-      const repo = manager.getRepository(PortalRecordEntity);
-      const meta = await repo.findOneBy({
-        kind: 'submission-files',
-        parentId: id,
       });
       await repo.save({
         ...meta,
@@ -651,16 +662,19 @@ export class PortalService extends BaseService {
     if (!homework) throw new NotFoundException();
     await this.scope(jwt, homework.classId, true);
     return this.db.transaction(async (manager) => {
-      await manager
-        .getRepository(HomeworkEntity)
-        .findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
+      const repo = manager.getRepository(HomeworkEntity);
+      const current = await repo.findOne({
+        where: { id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!current) throw new NotFoundException();
       if (
         await manager
           .getRepository(HomeworkSubmissionEntity)
           .existsBy({ homeworkId: id })
       )
         throw new BadRequestException('Bài tập đã có bài nộp, không thể xóa');
-      await manager.getRepository(HomeworkEntity).delete(id);
+      await repo.remove(current);
       return { id };
     });
   }

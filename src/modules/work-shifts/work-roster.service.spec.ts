@@ -1,0 +1,50 @@
+import { NotImplementedException } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { DataSource, type EntityManager } from 'typeorm';
+import { WorkShiftsService } from './work-shifts.service';
+import { BaseService } from 'src/common/sql/base.service';
+import { UserType } from 'src/common/enum/user-type.enum';
+import { WorkRosterService, emptyRoster } from './work-roster.service';
+
+it('keeps WorkRosterService a workflow-only BaseService and preserves roster/audit behavior', async () => {
+  const service = new WorkRosterService();
+  expect(service).toBeInstanceOf(BaseService);
+  const dto = { assignments: [], attendance: [], preferences: [] };
+  const user = {
+    userId: randomUUID(),
+    branchId: randomUUID(),
+    userType: UserType.ADMIN,
+  };
+  const result = await service.prepare(
+    {} as EntityManager,
+    user,
+    dto,
+    emptyRoster(),
+    [],
+  );
+  expect(result).toMatchObject(dto);
+  expect(result.audit).toEqual([
+    expect.objectContaining({
+      actor: user.userId,
+      action: 'Cập nhật phân lịch / chấm công',
+    }),
+  ]);
+  // Inheritance must not wire the workflow to an arbitrary CRUD resource.
+  expect(() => service.create({}, user)).toThrow(NotImplementedException);
+});
+
+it('keeps WorkShiftsService a workflow-only BaseService without changing authorization', async () => {
+  const service = new WorkShiftsService(
+    {} as DataSource,
+    new WorkRosterService(),
+  );
+  expect(service).toBeInstanceOf(BaseService);
+  const branchId = randomUUID();
+  await expect(
+    service.snapshot(
+      { userId: randomUUID(), branchId, userType: UserType.TEACHER },
+      branchId,
+      {},
+    ),
+  ).rejects.toMatchObject({ status: 403 });
+});

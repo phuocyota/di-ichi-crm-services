@@ -4,6 +4,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { isUUID } from 'class-validator';
+import { BaseService } from 'src/common/sql/base.service';
 import { EntityManager, In } from 'typeorm';
 import { randomUUID } from 'node:crypto';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
@@ -24,7 +25,7 @@ export const emptyRoster = (): WorkRosterSnapshot => ({
   audit: [],
 });
 @Injectable()
-export class WorkRosterService {
+export class WorkRosterService extends BaseService {
   async prepare(
     manager: EntityManager,
     user: JwtPayload,
