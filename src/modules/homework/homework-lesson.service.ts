@@ -60,16 +60,17 @@ export class HomeworkLessonService extends BaseService {
       if (!source || !plan || !plan.title.trim())
         throw new NotFoundException('Không tìm thấy giáo án của bạn');
       if (source.classId) await this.portal.scope(user, source.classId, true);
-      if (
-          !lessonHomeworkProgress(plan, []).total
-      )
+      if (!lessonHomeworkProgress(plan, []).total)
         throw new BadRequestException('Chọn giáo án có câu hỏi hỗ trợ tự chấm');
       const schedule = dto.scheduleId
         ? await manager
             .getRepository(ScheduleEntity)
             .findOneBy({ id: dto.scheduleId, classId: dto.classId })
         : null;
-      if (dto.scheduleId && (!schedule || schedule.status === ScheduleStatus.CANCELLED))
+      if (
+        dto.scheduleId &&
+        (!schedule || schedule.status === ScheduleStatus.CANCELLED)
+      )
         throw new BadRequestException('Buổi học không thuộc lớp hoặc đã hủy');
       if (schedule && Date.parse(dto.deadline) > +new Date(schedule.startAt))
         throw new BadRequestException(

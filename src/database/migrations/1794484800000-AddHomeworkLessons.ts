@@ -24,13 +24,20 @@ export class AddHomeworkLessons1794484800000 implements MigrationInterface {
     await q.query(`DO $$ DECLARE g record; t text; BEGIN
       FOR g IN SELECT grantee,privilege_type FROM information_schema.role_table_grants WHERE table_schema='public' AND table_name='homework' AND privilege_type IN ('SELECT','INSERT','UPDATE','DELETE') LOOP
         FOREACH t IN ARRAY ARRAY['homework_lesson','homework_learner','homework_answer'] LOOP
-          EXECUTE format('GRANT %s ON TABLE public.%I TO %I',g.privilege_type,t,g.grantee);
+          EXECUTE format('GRANT %s ON TABLE public.%I TO %s',g.privilege_type,t,CASE WHEN g.grantee='PUBLIC' THEN 'PUBLIC' ELSE quote_ident(g.grantee) END);
         END LOOP;
       END LOOP;
     END $$`);
     await refreshBranchReadiness(q);
   }
   async down(q: QueryRunner): Promise<void> {
+    const [context] = (await q.query(
+      "SELECT NULLIF(current_setting('crm.branch_id',true),'') AS branch",
+    )) as { branch: string | null }[];
+    if (context.branch)
+      throw new Error(
+        'Rollback phải chạy ngoài branch context để kiểm tra toàn bộ dữ liệu',
+      );
     for (const name of tables) {
       const [row] = (await q.query(
         `SELECT count(*)::int AS count FROM public.${name}`,

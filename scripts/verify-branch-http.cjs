@@ -241,6 +241,11 @@ const {
       )[0].n,
       3,
     );
+    await db.query("SELECT set_config('crm.branch_id',$1,false)", [
+      require('node:crypto').randomUUID(),
+    ]);
+    await assert.rejects(runMigration('down'), /ngoài branch context/);
+    await db.query("SELECT set_config('crm.branch_id','',false)");
     await runMigration('down');
     assert.equal(
       (await db.query("SELECT to_regclass('public.homework_lesson') AS t"))[0]
@@ -248,7 +253,7 @@ const {
       null,
     );
     await runMigration('up');
-    checks += 2;
+    checks += 3;
     await db.query('CREATE ROLE isolated_app NOLOGIN NOSUPERUSER NOBYPASSRLS');
     await db.query('GRANT USAGE ON SCHEMA public TO isolated_app');
     await db.query(
@@ -1081,16 +1086,23 @@ const {
       revision: 1,
       blocks: [block(), block()],
     };
-    const source = await db
-      .getRepository(PortalRecordEntity)
-      .save({
-        kind: 'teacher-plan',
-        ownerId: teacherUser.id,
-        classId: null,
-        content: { title: plan.title, status: 'draft', plan },
-        scopeBranchId: branches.A.branch.id,
-        createdBy: teacherUser.id,
-      });
+    const background = await save('fileObject', {
+      fileName: 'homework-background.png',
+      mimeType: 'image/png',
+      sizeBytes: 1,
+      storageKey: 'https://example.test/homework-background.png',
+      uploadedBy: teacherUser.id,
+      scopeBranchId: branches.A.branch.id,
+    });
+    plan.appearance = { backgroundFileId: background.id };
+    const source = await db.getRepository(PortalRecordEntity).save({
+      kind: 'teacher-plan',
+      ownerId: teacherUser.id,
+      classId: null,
+      content: { title: plan.title, status: 'draft', plan },
+      scopeBranchId: branches.A.branch.id,
+      createdBy: teacherUser.id,
+    });
     const assignBody = {
       classId: branches.A.cls.id,
       lessonPlanId: source.id,
@@ -1200,6 +1212,9 @@ const {
     source.content.status = 'draft';
     await db.getRepository(PortalRecordEntity).save(source);
     assert.equal((await get(route, pupil)).body.data.blocks[0].answer, 1);
+    const fileRoute = '/portal/files/' + background.id;
+    assert.equal((await get(fileRoute, pupil)).status, 200);
+    assert.equal((await get(fileRoute, b)).status, 404);
     // Safe migration rollback refuses data; no destructive down is performed.
     await assert.rejects(runMigration('down'), /đã có dữ liệu/);
     assert.equal(
@@ -1240,7 +1255,8 @@ const {
       (await get(route + '/report', teacher)).body.data.items.length,
       2,
     );
-    checks += 29;
+    assert.equal((await get(fileRoute, pupil)).status, 403);
+    checks += 32;
     console.log(
       JSON.stringify({
         passed: checks,
