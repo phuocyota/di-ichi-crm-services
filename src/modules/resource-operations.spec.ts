@@ -210,6 +210,98 @@ describe('CrmService integration', () => {
     expect(String(stored.passwordHash)).toMatch(/^\$2/);
   });
 
+  it('ghi danh dùng lớp hiện có, chặn trùng và lớp đầy trong transaction, giữ ghi danh lịch sử', async () => {
+    const branch = await service.create(
+      'branch',
+      { code: 'ENROLL-BRANCH', name: 'Enrollment branch', status: 'active' },
+      user,
+    );
+    const course = await service.create(
+      'course',
+      {
+        code: 'ENROLL-COURSE',
+        name: 'Enrollment course',
+        level: 'N5',
+        defaultTuitionFee: 100,
+        status: 'active',
+      },
+      user,
+    );
+    const classroom = await service.create(
+      'class',
+      {
+        code: 'ENROLL-CLASS',
+        name: 'Existing class',
+        courseId: course.id,
+        maxSize: 1,
+        startDate: '2026-01-01',
+        endDate: '2099-12-31',
+        status: 'active',
+      },
+      user,
+    );
+    const students = await dataSource
+      .getRepository(CRM_ENTITY_MAP.student)
+      .save([
+        {
+          code: 'ENROLL-S1',
+          branchId: branch.id,
+          name: 'Enrollment student one',
+          status: 'active',
+          birthDateEstimated: false,
+        },
+        {
+          code: 'ENROLL-S2',
+          branchId: branch.id,
+          name: 'Enrollment student two',
+          status: 'active',
+          birthDateEstimated: false,
+        },
+      ]);
+    const input = {
+      classId: classroom.id,
+      studentId: students[0].id,
+      enrolledAt: '2026-11-13',
+      status: 'active',
+      isCurrent: true,
+    };
+    const enrollment = await service.create('enrollment', input, user);
+    expect(enrollment).toMatchObject(input);
+    await expect(
+      service.create('enrollment', input, user),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      service.create(
+        'enrollment',
+        { ...input, studentId: students[1].id },
+        user,
+      ),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(
+      await dataSource
+        .getRepository(CRM_ENTITY_MAP.enrollment)
+        .countBy({ classId: String(classroom.id), isCurrent: true }),
+    ).toBe(1);
+    await expect(
+      service.create(
+        'enrollment',
+        {
+          ...input,
+          studentId: students[1].id,
+          isCurrent: false,
+          status: 'stopped',
+          endedAt: '2026-11-13',
+        },
+        user,
+      ),
+    ).resolves.toMatchObject({ isCurrent: false });
+    expect(
+      await dataSource
+        .getRepository(CRM_ENTITY_MAP.enrollment)
+        .countBy({ classId: String(classroom.id) }),
+    ).toBe(2);
+  });
+
   it('rejects a blank student email before creating any records', async () => {
     const branch = await service.create(
       'branch',
