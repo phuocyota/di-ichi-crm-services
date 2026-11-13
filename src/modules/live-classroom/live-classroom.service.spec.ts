@@ -1,3 +1,5 @@
+import { PortalRecordEntity } from '../portal/portal-record.entity';
+import type { LessonPlanDto } from '../portal/lesson-plan.dto';
 import { OnlineRoomCleanupService } from '../livekit/online-room-cleanup.service';
 /* eslint-disable @typescript-eslint/no-unsafe-assignment */
 import { randomUUID } from 'crypto';
@@ -212,6 +214,96 @@ describe('LiveClassroomService integration', () => {
     delete process.env.LIVEKIT_API_SECRET;
     delete process.env.LIVEKIT_PUBLIC_URL;
     if (dataSource?.isInitialized) await dataSource.destroy();
+  });
+
+  describe('giáo án trong phòng Live', () => {
+    const teacher = () => ({
+      userId: teacherUserId,
+      userType: UserType.TEACHER,
+      branchId,
+    });
+    const savePlan = async (overrides: Partial<PortalRecordEntity> = {}) =>
+      dataSource.getRepository(PortalRecordEntity).save({
+        kind: 'teacher-plan',
+        ownerId: teacherUserId,
+        classId,
+        scopeBranchId: branchId,
+        content: {
+          status: 'ready',
+          plan: {
+            revision: 1,
+            blocks: [{ id: randomUUID(), type: 'text', body: 'Bài học' }],
+          } as LessonPlanDto,
+        },
+        ...overrides,
+      });
+    it('chỉ trình chiếu giáo án ready thuộc đúng lớp, chủ sở hữu và chi nhánh', async () => {
+      const record = await savePlan();
+      const data = { planId: record.id, slideIndex: 0, revision: 1 };
+      await expect(
+        service.validateLessonPresentation(scheduleId, teacher(), data),
+      ).resolves.toEqual({ classId, data });
+      await expect(
+        service.validateLessonPresentation(scheduleId, teacher(), {
+          planId: null,
+        }),
+      ).resolves.toEqual({ classId, data: null });
+      const branch = await dataSource
+        .getRepository(CRM_ENTITY_MAP.branch)
+        .save({ code: 'LIVE-OTHER', name: 'Khác', status: 'active' });
+      for (const invalid of [
+        await savePlan({ classId: null }),
+        await savePlan({ ownerId: studentUserId }),
+        await savePlan({ scopeBranchId: branch.id }),
+        await savePlan({
+          content: { status: 'draft', plan: record.content.plan },
+        }),
+        await savePlan({
+          content: {
+            status: 'ready',
+            plan: { ...record.content.plan!, editorMode: 'elearning' },
+          },
+        }),
+      ]) {
+        await expect(
+          service.validateLessonPresentation(scheduleId, teacher(), {
+            ...data,
+            planId: invalid.id,
+          }),
+        ).rejects.toMatchObject({ status: 403 });
+      }
+      await expect(
+        service.validateLessonPresentation(
+          scheduleId,
+          { ...teacher(), branchId: undefined },
+          data,
+        ),
+      ).rejects.toMatchObject({ status: 403 });
+      await expect(
+        service.validateLessonPresentation(
+          scheduleId,
+          { userId: studentUserId, userType: UserType.STUDENT, branchId },
+          data,
+        ),
+      ).rejects.toMatchObject({ status: 403 });
+    });
+    it('từ chối payload, revision và chỉ số slide không hợp lệ', async () => {
+      const record = await savePlan();
+      for (const data of [
+        null,
+        {},
+        [],
+        { planId: 'bad', slideIndex: 0, revision: 1 },
+        { planId: record.id, slideIndex: -1, revision: 1 },
+        { planId: record.id, slideIndex: 0.5, revision: 1 },
+        { planId: record.id, slideIndex: 1, revision: 1 },
+        { planId: record.id, slideIndex: 0, revision: 2 },
+      ]) {
+        await expect(
+          service.validateLessonPresentation(scheduleId, teacher(), data),
+        ).rejects.toMatchObject({ status: 400 });
+      }
+    });
   });
 
   it('cấp token đúng room và quyền mặc định cho học sinh thuộc lớp', async () => {

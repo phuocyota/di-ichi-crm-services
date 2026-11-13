@@ -202,6 +202,49 @@ export class LiveClassroomGateway
     return event;
   }
 
+  @SubscribeMessage('lesson:present')
+  async presentLesson(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() payload: ScheduleEvent,
+  ) {
+    const user = await this.requireUser(client);
+    const scheduleId = this.requireScheduleId(payload?.scheduleId);
+    try {
+      const result = await this.transactions.run(user.branchId!, () =>
+        this.service.validateLessonPresentation(
+          scheduleId,
+          user,
+          payload?.data,
+        ),
+      );
+      const event = { scheduleId, userId: user.userId, ...result };
+      client
+        .to(this.service.socketRoom(scheduleId))
+        .emit('lesson:presentation', event);
+      return { ok: true, ...event };
+    } catch (error) {
+      throw new WsException(
+        error instanceof Error
+          ? error.message
+          : 'Không thể trình chiếu giáo án',
+      );
+    }
+  }
+
+  @SubscribeMessage('lesson:request')
+  async requestLesson(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() payload: ScheduleEvent,
+  ) {
+    const user = await this.requireUser(client);
+    const scheduleId = this.requireScheduleId(payload?.scheduleId);
+    await this.safeAuthorize(scheduleId, user);
+    client
+      .to(this.service.socketRoom(scheduleId))
+      .emit('lesson:request', { scheduleId });
+    return { ok: true };
+  }
+
   @SubscribeMessage('board:draw')
   draw(
     @ConnectedSocket() client: AuthenticatedSocket,

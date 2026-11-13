@@ -34,6 +34,7 @@ import { ScheduleEntity } from '../schedule/schedule.entity';
 import { ScheduleStatus } from '../schedule/schedule.enum';
 import { UserAccountEntity } from '../user-account/user-account.entity';
 import { UserStatus } from '../user-account/user-account.enum';
+import { PortalRecordEntity } from '../portal/portal-record.entity';
 import { ClassroomParticipantPermissionEntity } from './classroom-participant-permission.entity';
 import { OnlineScheduleQueryDto } from './dto/online-schedule-query.dto';
 import { UpdateClassroomPermissionDto } from './dto/update-classroom-permission.dto';
@@ -1196,6 +1197,62 @@ export class LiveClassroomService extends BaseService {
       }
     }
     return result;
+  }
+
+  async validateLessonPresentation(
+    scheduleId: string,
+    user: JwtPayload,
+    data: unknown,
+  ) {
+    if (!user.branchId) throw new ForbiddenException('Thiếu phạm vi chi nhánh');
+    const { schedule, actor } = await this.authorizeRealtime(scheduleId, user);
+    if (actor.role !== 'teacher' || actor.staffId !== schedule.teacherId)
+      throw new ForbiddenException(
+        'Chỉ giáo viên phụ trách buổi học được trình chiếu',
+      );
+    if (!data || typeof data !== 'object' || Array.isArray(data))
+      throw new BadRequestException('Dữ liệu trình chiếu không hợp lệ');
+    const { planId, slideIndex, revision } = data as Record<string, unknown>;
+    if (planId === null) return { classId: schedule.classId, data: null };
+    if (
+      typeof planId !== 'string' ||
+      !isUUID(planId) ||
+      !Number.isSafeInteger(slideIndex) ||
+      (slideIndex as number) < 0 ||
+      !Number.isSafeInteger(revision) ||
+      (revision as number) < 0
+    )
+      throw new BadRequestException('Giáo án hoặc slide không hợp lệ');
+    const record = await this.scheduleRepo.manager
+      .getRepository(PortalRecordEntity)
+      .findOneBy({
+        id: planId,
+        kind: 'teacher-plan',
+        classId: schedule.classId,
+        ownerId: actor.userId,
+        scopeBranchId: user.branchId,
+      });
+    const plan = record?.content.plan;
+    if (
+      !record ||
+      record.content.status !== 'ready' ||
+      !plan ||
+      plan.editorMode === 'elearning'
+    )
+      throw new ForbiddenException('Giáo án chưa được chia sẻ cho lớp học này');
+    if ((plan.revision || 0) !== revision)
+      throw new BadRequestException('Giáo án đã thay đổi. Vui lòng tải lại');
+    const count = plan.pages?.length || plan.blocks?.length || 0;
+    if ((slideIndex as number) >= count)
+      throw new BadRequestException('Slide không tồn tại trong giáo án');
+    return {
+      classId: schedule.classId,
+      data: {
+        planId,
+        slideIndex: slideIndex as number,
+        revision,
+      },
+    };
   }
 
   async getPermissions(scheduleId: string, actor: ClassroomActor) {

@@ -26,6 +26,7 @@ describe('LiveClassroomGateway', () => {
       authorizeRealtime: jest
         .fn()
         .mockResolvedValue({ actor: { role: 'student' } }),
+      validateLessonPresentation: jest.fn(),
       getPermissions: jest.fn().mockResolvedValue(permissions),
       socketRoom: (id: string) => `schedule:${id}`,
     };
@@ -130,6 +131,47 @@ describe('LiveClassroomGateway', () => {
     ).rejects.toThrow('revoked');
     expect(join).not.toHaveBeenCalled();
   });
+  it('chỉ relay trình chiếu đã được service xác thực trong branch transaction', async () => {
+    const { gateway, service, client, emit, transactions } = setup();
+    const data = { planId: 'plan-id', slideIndex: 0, revision: 1 };
+    service.validateLessonPresentation.mockResolvedValue({
+      classId: 'class-id',
+      data,
+    });
+    await expect(
+      gateway.presentLesson(client, { scheduleId, data }),
+    ).resolves.toMatchObject({ ok: true, classId: 'class-id', data });
+    expect(transactions.run).toHaveBeenCalledWith(
+      'branch-1',
+      expect.any(Function),
+    );
+    expect(emit).toHaveBeenCalledWith(
+      'lesson:presentation',
+      expect.objectContaining({ scheduleId, userId: 'user-1', data }),
+    );
+    emit.mockClear();
+    service.validateLessonPresentation.mockRejectedValue(
+      new Error('Không có quyền trình chiếu'),
+    );
+    await expect(
+      gateway.presentLesson(client, { scheduleId, data }),
+    ).rejects.toThrow('Không có quyền');
+    expect(emit).not.toHaveBeenCalled();
+  });
+  it('chỉ yêu cầu đồng bộ giáo án khi vẫn còn quyền truy cập phòng', async () => {
+    const { gateway, service, client, emit } = setup();
+    await gateway.requestLesson(client, { scheduleId });
+    expect(emit).toHaveBeenCalledWith('lesson:request', { scheduleId });
+    emit.mockClear();
+    service.authorizeRealtime.mockRejectedValue(
+      new Error('Buổi học đã kết thúc'),
+    );
+    await expect(gateway.requestLesson(client, { scheduleId })).rejects.toThrow(
+      'đã kết thúc',
+    );
+    expect(emit).not.toHaveBeenCalled();
+  });
+
   it('does not relay board writes without the current write permission', async () => {
     const { gateway, client, emit } = setup();
     await expect(
