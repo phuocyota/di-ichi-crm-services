@@ -3,6 +3,11 @@ import type { SqlRunner } from './branch-security';
 // DR-01: chỉ các bảng của migration sau RLS này mới được phép chưa tồn tại.
 const DEFERRED_FEATURES = [
   {
+    label: 'Online Classroom',
+    tables: ['online_session_participant', 'livekit_webhook_event'],
+    migration: 'AddOnlineSessionParticipantAndWebhookEvent1794528000001',
+  },
+  {
     label: 'Shift Report',
     tables: ['shift_report_template', 'shift_report', 'shift_report_revision'],
     migration: 'AddShiftReportFoundation1793836800000',

@@ -1,11 +1,11 @@
 // Real Nest HTTP, PostgreSQL/WASM transactions and RLS. No production config.
 require('ts-node/register'); require('tsconfig-paths/register'); require('reflect-metadata');
+const { HTTP_GLOBAL_PROVIDERS, configureHttpApplication } = require('../src/common/http-pipeline');
 const { PGlite } = require('@electric-sql/pglite');
 const { PGLiteSocketServer } = require('@electric-sql/pglite-socket');
 const { DataSource } = require('typeorm');
 const { Test } = require('@nestjs/testing');
-const { ValidationPipe, Global, Module } = require('@nestjs/common');
-const { Reflector } = require('@nestjs/core');
+const { Global, Module } = require('@nestjs/common');
 const request = require('supertest');
 const assert = require('node:assert/strict');
 const jwt = require('jsonwebtoken');
@@ -14,9 +14,6 @@ const { CRM_ENTITIES, CRM_ENTITY_MAP: E } = require('../src/modules/entities');
 const { installBranchSecurity } = require('../src/database/branch-security');
 const { BranchScopeModule } = require('../src/common/branch-scope/branch-scope.module');
 const { BranchTransactionService } = require('../src/common/branch-scope/branch-transaction.service');
-const { BranchScopeInterceptor } = require('../src/common/branch-scope/branch-scope.interceptor');
-const { AuthGuard } = require('../src/common/guard/auth.guard');
-const { SuccessResponseInterceptor } = require('../src/common/interceptors/success-response.interceptor');
 const { SystemSettingsModule } = require('../src/modules/system-settings/system-settings.module');
 const { sanitizeData } = require('../src/common/utils/sanitize-data.util');
 
@@ -50,12 +47,10 @@ const { sanitizeData } = require('../src/common/utils/sanitize-data.util');
     class TestDatabaseModule {}
     Global()(TestDatabaseModule);
     Module({ providers: [{ provide: DataSource, useValue: db }], exports: [DataSource] })(TestDatabaseModule);
-    const module = await Test.createTestingModule({ imports: [TestDatabaseModule, BranchScopeModule, SystemSettingsModule] }).compile();
+    const module = await Test.createTestingModule({ providers: [...HTTP_GLOBAL_PROVIDERS], imports: [TestDatabaseModule, BranchScopeModule, SystemSettingsModule] }).compile();
     const transactions = module.get(BranchTransactionService);
     app = module.createNestApplication({ logger: false });
-    app.useGlobalGuards(new AuthGuard(new Reflector(), db));
-    app.useGlobalPipes(new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }));
-    app.useGlobalInterceptors(new BranchScopeInterceptor(transactions), new SuccessResponseInterceptor());
+    configureHttpApplication(app);
     await app.init();
     const call = async (method, route, body, expected = 200, token = fixtures.AADMIN) => {
       let pending = request(app.getHttpServer())[method]('/system-settings' + route);

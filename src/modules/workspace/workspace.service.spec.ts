@@ -1,16 +1,19 @@
+import { BranchTransactionService } from 'src/common/branch-scope/branch-transaction.service';
+import { installPgMemHttpFunctions } from '../../../test/support/pg-mem-http';
+import {
+  HTTP_GLOBAL_PROVIDERS,
+  configureHttpApplication,
+} from 'src/common/http-pipeline';
 import { randomUUID } from 'crypto';
 import { DataType, newDb } from 'pg-mem';
 import { DataSource } from 'typeorm';
 import { Test } from '@nestjs/testing';
-import { APP_GUARD } from '@nestjs/core';
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication } from '@nestjs/common';
 import type { Server } from 'http';
 import request from 'supertest';
 import * as jwt from 'jsonwebtoken';
-import { AuthGuard } from 'src/common/guard/auth.guard';
 import { UserType } from 'src/common/enum/user-type.enum';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
-import { SuccessResponseInterceptor } from 'src/common/interceptors/success-response.interceptor';
 import { CRM_ENTITIES, CRM_ENTITY_MAP as E } from '../entities';
 import { UserStatus } from '../user-account/user-account.enum';
 import { createResourceServices } from '../../../test/support/create-resource-services';
@@ -72,6 +75,7 @@ describe('CRM workspace API persistence and aggregation', () => {
       synchronize: true,
     }) as DataSource;
     await db.initialize();
+    installPgMemHttpFunctions(memory, db);
     const branch = await db
       .getRepository(E.branch)
       .save({ code: 'API', name: 'Real Branch', status: 'active' });
@@ -164,24 +168,18 @@ describe('CRM workspace API persistence and aggregation', () => {
     const module = await Test.createTestingModule({
       controllers: [WorkspaceController],
       providers: [
+        ...HTTP_GLOBAL_PROVIDERS,
+        BranchTransactionService,
         WorkspaceService,
         {
           provide: ScheduleOperationsService,
           useValue: createResourceServices(db).schedules,
         },
         { provide: DataSource, useValue: db },
-        { provide: APP_GUARD, useClass: AuthGuard },
       ],
     }).compile();
     app = module.createNestApplication();
-    app.useGlobalPipes(
-      new ValidationPipe({
-        transform: true,
-        whitelist: true,
-        forbidNonWhitelisted: true,
-      }),
-    );
-    app.useGlobalInterceptors(new SuccessResponseInterceptor());
+    configureHttpApplication(app);
     await app.init();
     service = module.get(WorkspaceService);
   });

@@ -3,6 +3,7 @@
 require('ts-node/register');
 require('tsconfig-paths/register');
 require('reflect-metadata');
+const { HTTP_GLOBAL_PROVIDERS, configureHttpApplication } = require('../src/common/http-pipeline');
 const {
   BranchScopeModule,
 } = require('../src/common/branch-scope/branch-scope.module');
@@ -10,8 +11,7 @@ const { PGlite } = require('@electric-sql/pglite');
 const { PGLiteSocketServer } = require('@electric-sql/pglite-socket');
 const { DataSource } = require('typeorm');
 const { Test } = require('@nestjs/testing');
-const { Global, Module, ValidationPipe, Logger } = require('@nestjs/common');
-const { APP_GUARD, APP_INTERCEPTOR, APP_FILTER } = require('@nestjs/core');
+const { Global, Module, Logger } = require('@nestjs/common');
 const request = require('supertest');
 const assert = require('node:assert/strict');
 const { hash } = require('bcryptjs');
@@ -20,19 +20,6 @@ const { installBranchSecurity } = require('../src/database/branch-security');
 const {
   BranchTransactionService,
 } = require('../src/common/branch-scope/branch-transaction.service');
-const {
-  BranchScopeInterceptor,
-} = require('../src/common/branch-scope/branch-scope.interceptor');
-const { AuthGuard } = require('../src/common/guard/auth.guard');
-const {
-  PermissionGuard,
-} = require('../src/modules/permission/permission.guard');
-const {
-  AllExceptionsFilter,
-} = require('../src/common/filter/all-exceptions.filter');
-const {
-  SuccessResponseInterceptor,
-} = require('../src/common/interceptors/success-response.interceptor');
 (async () => {
   const embedded = new PGlite();
   const socket = new PGLiteSocketServer({
@@ -291,22 +278,10 @@ const {
     ];
     const module = await Test.createTestingModule({
       imports,
-      providers: [
-        { provide: APP_GUARD, useClass: AuthGuard },
-        { provide: APP_GUARD, useClass: PermissionGuard },
-        { provide: APP_INTERCEPTOR, useClass: BranchScopeInterceptor },
-        { provide: APP_FILTER, useClass: AllExceptionsFilter },
-      ],
+      providers: [...HTTP_GLOBAL_PROVIDERS],
     }).compile();
     app = module.createNestApplication({ logger: false });
-    app.useGlobalPipes(
-      new ValidationPipe({
-        transform: true,
-        whitelist: true,
-        forbidNonWhitelisted: true,
-      }),
-    );
-    app.useGlobalInterceptors(new SuccessResponseInterceptor());
+    configureHttpApplication(app);
     await app.init();
     // BaseService transactions must roll back writes performed through their callback manager.
     const {
@@ -344,6 +319,63 @@ const {
     assert.equal(a.adminScope, 'branch');
     assert.equal(sup.userType, 'SUPER_ADMIN');
     checks += 3;
+    // R5-MIN-02: write của SUPER_ADMIN đã autocommit; NOTIFY không kiểm tra
+    // readiness hoặc biến lỗi delivery/pool thành HTTP lỗi.
+    const driverFactory = db.driver.createQueryRunner.bind(db.driver);
+    const transactions = app.get(BranchTransactionService);
+    for (const fault of ['readiness', 'notify', 'connect']) {
+      let notifying = false, deliveries = 0, readiness = 0;
+      const originalNotify = transactions.notify;
+      transactions.notify = async function (...args) {
+        notifying = true;
+        try { return await originalNotify.apply(this, args); }
+        finally { notifying = false; }
+      };
+      db.driver.createQueryRunner = (...args) => {
+        const runner = driverFactory(...args);
+        const query = runner.query.bind(runner), connect = runner.connect.bind(runner);
+        runner.connect = async () => {
+          if (notifying && fault === 'connect') throw new Error('isolated pool exhaustion');
+          return connect();
+        };
+        runner.query = async (sql, ...values) => {
+          if (notifying && sql.includes('branch_security.ready')) { readiness++; throw new Error('isolated readiness false'); }
+          if (notifying && sql.includes('pg_notify')) { deliveries++; if (fault === 'notify') throw new Error('isolated lock timeout'); }
+          return query(sql, ...values);
+        };
+        return runner;
+      };
+      try {
+        const name = 'SUPER committed ' + fault;
+        const response = await request(http).patch('/student/' + branches.A.student.id)
+          .auth(sup.accessToken, { type: 'bearer' }).send({ name });
+        assert.equal(response.status, 200, JSON.stringify(response.body));
+        assert.equal((await db.getRepository(E.student).findOneByOrFail({ id: branches.A.student.id })).name, name);
+        assert.equal(readiness, 0);
+        assert.equal(deliveries, fault === 'connect' ? 0 : 1);
+        checks += 4;
+      } finally {
+        transactions.notify = originalNotify;
+        db.driver.createQueryRunner = driverFactory;
+      }
+    }
+    // CRUD chi nhánh vẫn rollback dữ liệu khi NOTIFY trong transaction bị lỗi.
+    const beforeNotifyFailure = (await db.getRepository(E.student).findOneByOrFail({ id: branches.A.student.id })).name;
+    db.driver.createQueryRunner = (...args) => {
+      const runner = driverFactory(...args), query = runner.query.bind(runner);
+      runner.query = (sql, ...values) => {
+        if (sql.includes('pg_notify')) throw new Error('isolated transactional notify failure');
+        return query(sql, ...values);
+      };
+      return runner;
+    };
+    try {
+      const failed = await request(http).patch('/student/' + branches.A.student.id)
+        .auth(a.accessToken, { type: 'bearer' }).send({ name: 'MUST ROLLBACK' });
+      assert.equal(failed.status, 500);
+      assert.equal((await db.getRepository(E.student).findOneByOrFail({ id: branches.A.student.id })).name, beforeNotifyFailure);
+      checks += 2;
+    } finally { db.driver.createQueryRunner = driverFactory; }
     const get = (url, session = a) =>
       request(http).get(url).auth(session.accessToken, { type: 'bearer' });
     const students = await get('/student');

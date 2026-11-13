@@ -18,6 +18,8 @@ describe('LiveClassroomGateway', () => {
     };
     const permissions = { canWriteBoard: false, canControlBoard: false };
     const service = {
+      setOnlineAccessCacheReady: jest.fn(),
+      invalidateOnlineAccess: jest.fn(),
       authorizeSchedule: jest
         .fn()
         .mockResolvedValue({ actor: { role: 'student' } }),

@@ -12,6 +12,7 @@ import {
   type ParticipantInfo,
   type Room,
 } from 'livekit-server-sdk';
+import { onlineManagedEnabled } from '../live-classroom/online-classroom-flags';
 import { BaseService } from 'src/common/sql/base.service';
 import type {
   LiveKitParticipantPermissions,
@@ -108,6 +109,8 @@ export class LiveKitService extends BaseService {
     try {
       await this.getRoomClient().deleteRoom(name);
     } catch (error) {
+      // End lặp lại hoặc phòng đã tự đóng vẫn thành công.
+      if (error instanceof TwirpError && error.code === 'not_found') return;
       this.throwConnectionError(`xóa phòng ${name}`, error);
     }
   }
@@ -167,6 +170,9 @@ export class LiveKitService extends BaseService {
       credentials.internalUrl,
       credentials.apiKey,
       credentials.apiSecret,
+      onlineManagedEnabled()
+        ? { requestTimeout: 5, failover: false }
+        : undefined,
     );
   }
 

@@ -2,10 +2,11 @@ import {
   CallHandler,
   ExecutionContext,
   Injectable,
+  Logger,
   NestInterceptor,
 } from '@nestjs/common';
 import { mergeMap, Observable } from 'rxjs';
-import { DataSource } from 'typeorm';
+import { BranchTransactionService } from 'src/common/branch-scope/branch-transaction.service';
 import { CRM_RESOURCES } from 'src/modules/resource-definitions';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { RESOURCE_CHANGES_CHANNEL } from './realtime-events.service';
@@ -22,7 +23,8 @@ const resources = new Set([
 
 @Injectable()
 export class ResourceChangesInterceptor implements NestInterceptor {
-  constructor(private readonly db: DataSource) {}
+  private readonly logger = new Logger(ResourceChangesInterceptor.name);
+  constructor(private readonly transactions: BranchTransactionService) {}
   intercept(
     context: ExecutionContext,
     next: CallHandler<unknown>,
@@ -48,17 +50,25 @@ export class ResourceChangesInterceptor implements NestInterceptor {
       return next.handle();
     return next.handle().pipe(
       mergeMap(async (value) => {
-        // This interceptor runs INSIDE BranchScopeInterceptor. NOTIFY belongs to
-        // the write transaction and PostgreSQL delivers it only after root COMMIT.
+        // CRUD phải rollback cùng NOTIFY nếu lỗi; workflow/SUPER_ADMIN đã commit
+        // nên notification là best-effort, không đổi response của mutation.
+        const transactional = this.transactions.hasActiveTransaction;
         const userOnly = /\/notifications\/.*read/.test(request.path);
-        await this.db.query('SELECT pg_notify($1, $2)', [
-          RESOURCE_CHANGES_CHANNEL,
-          JSON.stringify({
-            resource,
-            branchId: request.user!.branchId,
-            ...(userOnly ? { userId: request.user!.userId } : {}),
-          }),
-        ]);
+        try {
+          await this.transactions.notify(
+            RESOURCE_CHANGES_CHANNEL,
+            JSON.stringify({
+              resource,
+              branchId: request.user!.branchId,
+              ...(userOnly ? { userId: request.user!.userId } : {}),
+            }),
+          );
+        } catch (error) {
+          if (transactional) throw error;
+          this.logger.warn(
+            `Không gửi được resource notification sau commit: ${resource}`,
+          );
+        }
         return value;
       }),
     );

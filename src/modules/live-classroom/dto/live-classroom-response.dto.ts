@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class ClassroomPermissionsDto {
   @ApiProperty() canUseMic!: boolean;
@@ -9,6 +9,15 @@ export class ClassroomPermissionsDto {
 }
 
 export class LiveClassroomJoinResponseDto {
+  @ApiPropertyOptional({
+    enum: ['not_started', 'active', 'interrupted', 'ended'],
+  })
+  sessionStatus?: string;
+  @ApiPropertyOptional({ nullable: true }) className?: string | null;
+  @ApiPropertyOptional({ nullable: true }) hostIdentity?: string | null;
+  @ApiPropertyOptional({ enum: ['admitted', 'waiting', 'denied', 'removed'] })
+  admission?: string;
+
   @ApiProperty() serverUrl!: string;
   @ApiProperty() room!: string;
   @ApiProperty() scheduleId!: string;
@@ -32,6 +41,7 @@ export class ClassroomParticipantDto {
 }
 
 export class KickParticipantResponseDto {
+  @ApiPropertyOptional({ enum: ['removed'] }) admissionStatus?: string;
   @ApiProperty({ format: 'uuid' }) scheduleId!: string;
   @ApiProperty() identity!: string;
   @ApiProperty({ description: 'false nếu phòng hoặc participant đã offline' })

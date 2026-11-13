@@ -67,6 +67,9 @@ import { LiveKitParticipantSessionEntity } from './livekit/livekit-participant-s
 import { LiveKitRecordingEntity } from './livekit/livekit-recording.entity';
 import { LiveKitSessionEntity } from './livekit/livekit-session.entity';
 
+import { OnlineSessionParticipantEntity } from './livekit/online-session-participant.entity';
+import { LiveKitWebhookEventEntity } from './livekit/livekit-webhook-event.entity';
+
 export const CRM_ENTITIES = [
   HomeworkLessonEntity,
   HomeworkLearnerEntity,
@@ -132,6 +135,8 @@ export const CRM_ENTITIES = [
   LiveKitSessionEntity,
   LiveKitParticipantSessionEntity,
   LiveKitRecordingEntity,
+  OnlineSessionParticipantEntity,
+  LiveKitWebhookEventEntity,
 ];
 
 export const CRM_ENTITY_MAP = {
@@ -189,4 +194,6 @@ export const CRM_ENTITY_MAP = {
   livekitSession: LiveKitSessionEntity,
   livekitParticipantSession: LiveKitParticipantSessionEntity,
   livekitRecording: LiveKitRecordingEntity,
+  onlineSessionParticipant: OnlineSessionParticipantEntity,
+  livekitWebhookEvent: LiveKitWebhookEventEntity,
 } as const;

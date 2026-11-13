@@ -1,13 +1,19 @@
+import { LiveKitSessionEntity } from '../livekit/livekit-session.entity';
+import { intentsOf, launchOf } from '../livekit/online-room-state';
+import { LiveClassroomService } from '../live-classroom/live-classroom.service';
+import { onlineFlag } from '../live-classroom/online-classroom-flags';
 import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Optional,
 } from '@nestjs/common';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { BaseService } from 'src/common/sql/base.service';
 import { CrmService } from 'src/crm/crm.service';
 import type {
   MutationContext,
+  MutationResult,
   Payload,
   ResourcePolicy,
 } from 'src/crm/resource-policy';
@@ -18,15 +24,68 @@ export class ScheduleOperationsService
   extends BaseService
   implements ResourcePolicy
 {
+  get lockOnUpdate() {
+    return onlineFlag('ONLINE_SESSION_LIFECYCLE_ENABLED');
+  }
   readonly readOnlyFields = [
     'teacherConfirmedAt',
     'teacherConfirmedBy',
     'livekitRoomCreatedAt',
   ];
-  constructor(private readonly crm: CrmService) {
+  constructor(
+    private readonly crm: CrmService,
+    @Optional() private readonly classroom?: LiveClassroomService,
+  ) {
     super();
 
     crm.registerPolicy('schedule', this);
+    crm.registerCleanup(this);
+  }
+  async beforeRemove(manager: EntityManager, resource: string, id: string) {
+    if (resource !== 'schedule') return;
+    await manager
+      .getRepository(CRM_ENTITY_MAP.schedule)
+      .findOne({ where: { id }, lock: { mode: 'for_no_key_update' } });
+    const session = await manager.getRepository(LiveKitSessionEntity).findOne({
+      where: { scheduleId: id },
+      lock: { mode: 'pessimistic_write' },
+    });
+    if (
+      session &&
+      ((!!launchOf(session) && !session.finalizedAt) ||
+        intentsOf(session).length ||
+        session.metadata?.reconcilePending ||
+        session.metadata?.cleanupPending ||
+        session.metadata?.launchQuarantine ||
+        (Array.isArray(session.metadata?.quarantinedRooms) &&
+          session.metadata.quarantinedRooms.length > 0))
+    )
+      throw new ConflictException(
+        'Cần kết thúc và dọn phòng trước khi xóa buổi học',
+      );
+  }
+  async afterMutation(ctx: MutationResult) {
+    if (
+      ctx.previous &&
+      ctx.record.status === 'cancelled' &&
+      ctx.previous?.status !== 'cancelled'
+    ) {
+      if (!onlineFlag('ONLINE_SESSION_LIFECYCLE_ENABLED')) {
+        const session = await ctx.manager
+          .getRepository(LiveKitSessionEntity)
+          .findOneBy({ scheduleId: String(ctx.record.id) });
+        // Rollback flag vẫn phải drain session đã được lifecycle quản lý.
+        if (!session || !launchOf(session)) return;
+      }
+      if (!this.classroom)
+        throw new Error('LiveClassroomService chưa được cấu hình');
+      await this.classroom.cancelOnlineSession(
+        String(ctx.record.id),
+        ctx.user?.userId,
+        'schedule_cancelled',
+        ctx.manager,
+      );
+    }
   }
   beforeSave(ctx: MutationContext) {
     return this.ensureScheduleAvailable(

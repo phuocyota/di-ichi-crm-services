@@ -1,3 +1,5 @@
+import { OnlineRoomCleanupService } from './online-room-cleanup.service';
+import { LiveKitService } from './livekit.service';
 import { QueryFailedError, Repository } from 'typeorm';
 import { WebhookEvent } from 'livekit-server-sdk';
 import { LiveKitWebhookService } from './livekit-webhook.service';
@@ -22,6 +24,8 @@ describe('LiveKit webhook persistence', () => {
     {} as Repository<LiveKitRecordingEntity>,
     {} as Repository<UserAccountEntity>,
     store as unknown as LiveKitSessionStoreService,
+    {} as LiveKitService,
+    {} as OnlineRoomCleanupService,
   );
   const joined = () =>
     WebhookEvent.fromJson({
@@ -58,13 +62,35 @@ describe('LiveKit webhook persistence', () => {
   });
   it('publishes room-ended only for the stored matching SID after close', async () => {
     const publishClassroom = jest.fn().mockResolvedValue(undefined);
-    const realtimeService = new LiveKitWebhookService(sessionRepo as never, participantRepo as never, {} as never, {} as never, store as never, { publishClassroom } as unknown as RealtimeEvents);
-    const event = WebhookEvent.fromJson({ event: 'room_finished', room: { name: 'room', sid: 'RM_current' } });
-    sessionRepo.findOneBy.mockResolvedValueOnce({ scheduleId: 'schedule-1', endedAt: new Date() });
+    const realtimeService = new LiveKitWebhookService(
+      sessionRepo as never,
+      participantRepo as never,
+      {} as never,
+      {} as never,
+      store as never,
+      {} as LiveKitService,
+      {} as OnlineRoomCleanupService,
+      { publishClassroom } as unknown as RealtimeEvents,
+    );
+    const event = WebhookEvent.fromJson({
+      event: 'room_finished',
+      room: { name: 'room', sid: 'RM_current' },
+    });
+    sessionRepo.findOneBy.mockResolvedValueOnce({
+      scheduleId: 'schedule-1',
+      endedAt: new Date(),
+    });
     await realtimeService.handle(event);
-    expect(sessionRepo.findOneBy).toHaveBeenCalledWith({ roomName: 'room', livekitRoomSid: 'RM_current' });
-    expect(publishClassroom).toHaveBeenCalledWith({ event: 'classroom:ended', scheduleId: 'schedule-1' });
-    publishClassroom.mockClear(); sessionRepo.findOneBy.mockResolvedValueOnce(null);
+    expect(sessionRepo.findOneBy).toHaveBeenCalledWith({
+      roomName: 'room',
+      livekitRoomSid: 'RM_current',
+    });
+    expect(publishClassroom).toHaveBeenCalledWith({
+      event: 'classroom:ended',
+      scheduleId: 'schedule-1',
+    });
+    publishClassroom.mockClear();
+    sessionRepo.findOneBy.mockResolvedValueOnce(null);
     await realtimeService.handle(event);
     expect(publishClassroom).not.toHaveBeenCalled();
   });

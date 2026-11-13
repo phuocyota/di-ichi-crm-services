@@ -1,3 +1,4 @@
+import { OnlineRoomCleanupService } from '../livekit/online-room-cleanup.service';
 /* eslint-disable @typescript-eslint/no-unsafe-assignment */
 import { randomUUID } from 'crypto';
 import * as jwt from 'jsonwebtoken';
@@ -199,6 +200,7 @@ describe('LiveClassroomService integration', () => {
       new LiveKitSessionStoreService(
         dataSource.getRepository(CRM_ENTITY_MAP.livekitSession),
       ),
+      {} as OnlineRoomCleanupService,
     );
     process.env.LIVEKIT_API_KEY = 'test-api-key';
     process.env.LIVEKIT_API_SECRET = 'test-api-secret-with-enough-length';

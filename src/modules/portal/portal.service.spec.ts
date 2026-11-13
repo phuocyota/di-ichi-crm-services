@@ -1,3 +1,9 @@
+import { BranchTransactionService } from 'src/common/branch-scope/branch-transaction.service';
+import { installPgMemHttpFunctions } from '../../../test/support/pg-mem-http';
+import {
+  HTTP_GLOBAL_PROVIDERS,
+  configureHttpApplication,
+} from 'src/common/http-pipeline';
 import { HomeworkLessonService } from '../homework/homework-lesson.service';
 import { HomeworkLessonController } from '../homework/homework-lesson.controller';
 import {
@@ -11,14 +17,10 @@ import { randomUUID } from 'crypto';
 import { mkdtemp, rm } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { ValidationPipe } from '@nestjs/common';
 import type { INestApplication } from '@nestjs/common';
-import { Reflector } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import * as jwt from 'jsonwebtoken';
-import { AuthGuard } from 'src/common/guard/auth.guard';
-import { SuccessResponseInterceptor } from 'src/common/interceptors/success-response.interceptor';
 import { PortalController } from './portal.controller';
 import { DataType, newDb } from 'pg-mem';
 import { DataSource, EntityManager } from 'typeorm';
@@ -75,6 +77,7 @@ describe('Portal integration: scoped and durable teacher/student workflow', () =
       synchronize: true,
     }) as DataSource;
     await db.initialize();
+    installPgMemHttpFunctions(memory, db);
     service = new PortalService(db);
     const branch = await db
       .getRepository(E.branch)
@@ -150,21 +153,15 @@ describe('Portal integration: scoped and durable teacher/student workflow', () =
     const module = await Test.createTestingModule({
       controllers: [PortalController, HomeworkLessonController],
       providers: [
+        ...HTTP_GLOBAL_PROVIDERS,
+        BranchTransactionService,
         PortalService,
         HomeworkLessonService,
         { provide: DataSource, useValue: db },
       ],
     }).compile();
     app = module.createNestApplication();
-    app.useGlobalPipes(
-      new ValidationPipe({
-        transform: true,
-        whitelist: true,
-        forbidNonWhitelisted: true,
-      }),
-    );
-    app.useGlobalGuards(new AuthGuard(new Reflector(), db));
-    app.useGlobalInterceptors(new SuccessResponseInterceptor());
+    configureHttpApplication(app);
     await app.init();
   });
   afterAll(async () => {

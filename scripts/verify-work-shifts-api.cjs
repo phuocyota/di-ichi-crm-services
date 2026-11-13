@@ -3,12 +3,12 @@
 require('ts-node/register');
 require('tsconfig-paths/register');
 require('reflect-metadata');
+const { HTTP_GLOBAL_PROVIDERS, configureHttpApplication } = require('../src/common/http-pipeline');
 const { PGlite } = require('@electric-sql/pglite');
 const { PGLiteSocketServer } = require('@electric-sql/pglite-socket');
 const { DataSource } = require('typeorm');
 const { Test } = require('@nestjs/testing');
-const { ValidationPipe, Logger, Global, Module } = require('@nestjs/common');
-const { Reflector } = require('@nestjs/core');
+const { Logger, Global, Module } = require('@nestjs/common');
 const request = require('supertest');
 const assert = require('node:assert/strict');
 const jwt = require('jsonwebtoken');
@@ -17,9 +17,6 @@ const { CRM_ENTITIES, CRM_ENTITY_MAP: E } = require('../src/modules/entities');
 const { installBranchSecurity } = require('../src/database/branch-security');
 const { BranchScopeModule } = require('../src/common/branch-scope/branch-scope.module');
 const { BranchTransactionService } = require('../src/common/branch-scope/branch-transaction.service');
-const { BranchScopeInterceptor } = require('../src/common/branch-scope/branch-scope.interceptor');
-const { AuthGuard } = require('../src/common/guard/auth.guard');
-const { SuccessResponseInterceptor } = require('../src/common/interceptors/success-response.interceptor');
 const { WorkShiftsModule } = require('../src/modules/work-shifts/work-shifts.module');
 const { WorkspaceRecordEntity } = require('../src/modules/workspace/workspace-record.entity');
 
@@ -57,11 +54,9 @@ const { WorkspaceRecordEntity } = require('../src/modules/workspace/workspace-re
     class TestDatabaseModule {}
     Global()(TestDatabaseModule);
     Module({ providers: [{ provide: DataSource, useValue: db }], exports: [DataSource] })(TestDatabaseModule);
-    const module = await Test.createTestingModule({ imports: [TestDatabaseModule, BranchScopeModule, WorkShiftsModule] }).compile();
+    const module = await Test.createTestingModule({ providers: [...HTTP_GLOBAL_PROVIDERS], imports: [TestDatabaseModule, BranchScopeModule, WorkShiftsModule] }).compile();
     app = module.createNestApplication({ logger: false });
-    app.useGlobalGuards(new AuthGuard(new Reflector(), db));
-    app.useGlobalPipes(new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }));
-    app.useGlobalInterceptors(new BranchScopeInterceptor(module.get(BranchTransactionService)), new SuccessResponseInterceptor());
+    configureHttpApplication(app);
     await app.init();
     const call = async (method, branchId, token, body, status = 200) => {
       let pending = request(app.getHttpServer())[method]('/work-shifts/branches/' + branchId);

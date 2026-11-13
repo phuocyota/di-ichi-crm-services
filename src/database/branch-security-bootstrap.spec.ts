@@ -55,3 +55,50 @@ it('defers only a complete unapplied homework schema; applied, partial and prote
     ]),
   ).rejects.toThrow('Missing legacy tables');
 });
+
+it('defers Online Classroom only before its migration and rejects applied, partial or registered schema drift', async () => {
+  const names = [
+    'branch',
+    'online_session_participant',
+    'livekit_webhook_event',
+  ];
+  const runner = (
+    present: string[],
+    applied = false,
+    registered = false,
+  ): SqlRunner => ({
+    query: jest.fn((sql: string) =>
+      Promise.resolve(
+        sql.includes('unnest')
+          ? names.map((name) => ({ name, present: present.includes(name) }))
+          : sql.includes('AS ledger')
+            ? [{ ledger: true, registry: true }]
+            : sql.includes('public.migrations')
+              ? applied
+                ? [{}]
+                : []
+              : registered
+                ? [{}]
+                : [],
+      ),
+    ),
+  });
+  await expect(
+    resolveBranchSecurityBootstrapTables(runner(['branch']), names),
+  ).resolves.toEqual(['branch']);
+  await expect(
+    resolveBranchSecurityBootstrapTables(runner(['branch'], true), names),
+  ).rejects.toThrow('Applied Online Classroom');
+  await expect(
+    resolveBranchSecurityBootstrapTables(
+      runner(['branch'], false, true),
+      names,
+    ),
+  ).rejects.toThrow('Protected Online Classroom');
+  await expect(
+    resolveBranchSecurityBootstrapTables(
+      runner(['branch', 'livekit_webhook_event']),
+      names,
+    ),
+  ).rejects.toThrow('Incomplete Online Classroom');
+});

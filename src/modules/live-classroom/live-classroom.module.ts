@@ -1,3 +1,4 @@
+import { OnlineClassroomSettingsService } from './online-classroom-settings.service';
 import { RealtimeModule } from 'src/realtime/realtime.module';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -23,7 +24,12 @@ import { LiveClassroomService } from './live-classroom.service';
       ClassroomParticipantPermissionEntity,
     ]),
   ],
+  exports: [LiveClassroomService],
   controllers: [LiveClassroomController],
-  providers: [LiveClassroomService, LiveClassroomGateway],
+  providers: [
+    LiveClassroomService,
+    LiveClassroomGateway,
+    OnlineClassroomSettingsService,
+  ],
 })
 export class LiveClassroomModule {}

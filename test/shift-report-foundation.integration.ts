@@ -1,3 +1,5 @@
+/* PostgreSQL pg / Supertest trả catalog và HTTP payload động; assertions bên dưới kiểm chứng shape. */
+/* eslint-disable @typescript-eslint/no-unsafe-call, @typescript-eslint/unbound-method, @typescript-eslint/no-require-imports, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-floating-promises */
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { describe, it, before, after, beforeEach } from 'node:test';
@@ -9,7 +11,6 @@ import {
   DataSource,
   EntityManager,
   QueryRunner,
-  Table,
   getMetadataArgsStorage,
 } from 'typeorm';
 import { CRM_ENTITIES } from '../src/modules/entities';
@@ -70,31 +71,14 @@ describe(
         extra: { max: 1 },
       });
       await db.initialize();
-      await expect(db.runMigrations()).rejects.toThrow(
-        'Missing legacy tables for branch security: classroom_participant_permission',
-      );
-      const all = [...db.migrations];
-      db.migrations.splice(
-        0,
-        db.migrations.length,
-        ...all.filter(
-          (m) =>
-            Number(m.constructor.name.slice(-13)) < 1793491200000 ||
-            m.constructor.name.startsWith('CreateCrmWorkspaceRecord'),
+      const applied = await db.runMigrations();
+      expect(
+        applied.findIndex((m) =>
+          m.name.startsWith('EnsureClassroomParticipantPermission'),
         ),
+      ).toBeLessThan(
+        applied.findIndex((m) => m.name.startsWith('EnforceAdminBranchScope')),
       );
-      await db.runMigrations();
-      const runner = db.createQueryRunner();
-      await runner.createTable(
-        Table.create(
-          db.getMetadata('classroom_participant_permission'),
-          db.driver,
-        ),
-        true,
-      );
-      await runner.release();
-      db.migrations.splice(0, db.migrations.length, ...all);
-      await db.runMigrations();
       await db.query('CREATE ROLE report_test_app NOSUPERUSER NOBYPASSRLS');
       await db.query('GRANT USAGE ON SCHEMA public TO report_test_app');
       await db.query(
@@ -303,6 +287,160 @@ describe(
         version: Number(parent.version) + 1,
       });
     }
+    it('runs an older pending migration after a newer ledger entry, preserves existing schema including drift, and reverts without dropping legacy data', async () => {
+      const name = 'EnsureClassroomParticipantPermission1793480000000';
+      const snapshot = () =>
+        db.query(`SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity,
+        (SELECT jsonb_agg(row(a.attname,a.atttypid,a.attnotnull) ORDER BY a.attnum) FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped) cols,
+        (SELECT jsonb_agg(pg_get_constraintdef(k.oid) ORDER BY k.conname) FROM pg_constraint k WHERE k.conrelid=c.oid) constraints,
+        (SELECT jsonb_agg(indexdef ORDER BY indexname) FROM pg_indexes WHERE tablename=c.relname) indexes
+        FROM pg_class c WHERE c.oid='public.classroom_participant_permission'::regclass`);
+      // A deliberate, visible drift must remain unchanged: this repair never owns an existing table.
+      await db.query(
+        'ALTER TABLE classroom_participant_permission ADD COLUMN legacy_extra text',
+      );
+      const before = await snapshot();
+      await db.query('CREATE TABLE online_test_ddl_log(tag text)');
+      await db.query(
+        `CREATE FUNCTION online_test_ddl_capture() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO online_test_ddl_log VALUES(tg_tag); END $$`,
+      );
+      await db.query(
+        'CREATE EVENT TRIGGER online_test_ddl ON ddl_command_end EXECUTE FUNCTION online_test_ddl_capture()',
+      );
+      await db.query('TRUNCATE online_test_ddl_log');
+      await db.query('DELETE FROM migrations WHERE name=$1', [name]);
+      const [newer] = await db.query(
+        'SELECT max(timestamp)::bigint AS timestamp FROM migrations',
+      );
+      expect(Number(newer.timestamp)).toBeGreaterThan(1793480000000);
+      expect((await db.runMigrations()).map((m) => m.name)).toEqual([name]);
+      expect(await snapshot()).toEqual(before);
+      // TypeORM reverts by execution id, not by timestamp: the older migration is last now.
+      await db.undoLastMigration();
+      expect(await snapshot()).toEqual(before);
+      expect((await db.runMigrations()).map((m) => m.name)).toEqual([name]);
+      await db.query(
+        'ALTER TABLE classroom_participant_permission DROP COLUMN legacy_extra',
+      );
+      const constraints = await db.query(
+        `SELECT contype,pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conrelid='classroom_participant_permission'::regclass`,
+      );
+      expect(
+        constraints.filter((r: { contype: string }) => r.contype === 'f'),
+      ).toHaveLength(2);
+      expect(
+        constraints.some((r: { def: string }) =>
+          r.def.includes('UNIQUE (schedule_id, student_id)'),
+        ),
+      ).toBe(true);
+      expect(
+        (
+          await db.query(
+            `SELECT count(*)::int n FROM pg_policies WHERE tablename='classroom_participant_permission'`,
+          )
+        )[0].n,
+      ).toBe(4);
+    });
+    it('round trips additive online migrations, preserves legacy tables, and verifies columns, indexes, foreign keys and forced RLS', async () => {
+      // S1-00 was last executed by the previous test; TypeORM rollback uses execution id.
+      await db.undoLastMigration();
+      await db.undoLastMigration();
+      await db.undoLastMigration();
+      await db.undoLastMigration();
+      expect(
+        (
+          await db.query(
+            "SELECT to_regclass('public.online_session_participant') tbl",
+          )
+        )[0].tbl,
+      ).toBeNull();
+      expect(
+        (
+          await db.query(
+            "SELECT to_regclass('public.classroom_participant_permission') tbl",
+          )
+        )[0].tbl,
+      ).toBeTruthy();
+      expect((await db.runMigrations()).map((m) => m.name)).toEqual([
+        'EnsureClassroomParticipantPermission1793480000000',
+        'ExtendLiveKitSessionLifecycle1794528000000',
+        'AddOnlineSessionParticipantAndWebhookEvent1794528000001',
+        'AddOnlineActorForeignKeys1794528000002',
+      ]);
+      for (const name of [
+        'classroom_participant_permission',
+        'online_session_participant',
+        'livekit_webhook_event',
+      ]) {
+        const [flags] = await db.query(
+          "SELECT relrowsecurity,relforcerowsecurity FROM pg_class WHERE oid=to_regclass('public.'||$1)",
+          [name],
+        );
+        expect(flags).toEqual({
+          relrowsecurity: true,
+          relforcerowsecurity: true,
+        });
+        expect(
+          (
+            await db.query(
+              'SELECT count(*)::int n FROM pg_policies WHERE tablename=$1',
+              [name],
+            )
+          )[0].n,
+        ).toBe(4);
+        const actual = await db.query(
+          "SELECT column_name,data_type,is_nullable FROM information_schema.columns WHERE table_schema='public' AND table_name=$1",
+          [name],
+        );
+        const metadata = db.getMetadata(name);
+        expect(
+          actual.map((r: { column_name: string }) => r.column_name).sort(),
+        ).toEqual(metadata.columns.map((c) => c.databaseName).sort());
+        for (const column of metadata.columns) {
+          const row = actual.find(
+            (r: { column_name: string }) =>
+              r.column_name === column.databaseName,
+          );
+          expect(row.is_nullable).toBe(column.isNullable ? 'YES' : 'NO');
+          expect(row.data_type).toBe(db.driver.normalizeType(column));
+        }
+      }
+      expect(
+        (
+          await db.query(
+            "SELECT count(*)::int n FROM pg_constraint WHERE conrelid='online_session_participant'::regclass AND contype='f'",
+          )
+        )[0].n,
+      ).toBe(5);
+      const indices = await db.query(
+        "SELECT indexdef FROM pg_indexes WHERE tablename IN ('online_session_participant','livekit_webhook_event','livekit_participant_session')",
+      );
+      expect(
+        indices.some((r: { indexdef: string }) =>
+          r.indexdef.includes('WHERE (left_at IS NULL)'),
+        ),
+      ).toBe(true);
+      expect(
+        indices.some((r: { indexdef: string }) =>
+          r.indexdef.includes('computed_at DESC'),
+        ),
+      ).toBe(true);
+      expect(
+        (
+          await db.query(
+            "SELECT count(*)::int n FROM pg_constraint WHERE conrelid='online_session_participant'::regclass AND contype='c'",
+          )
+        )[0].n,
+      ).toBe(6);
+      await branch(fixture.a, async (m) => {
+        for (const name of [
+          'online_session_participant',
+          'livekit_webhook_event',
+        ]) {
+          expect(await m.getRepository(name).count()).toBe(0);
+        }
+      });
+    });
     it('replays trigger-free migrations and removes legacy custom triggers without touching FK triggers', async () => {
       expect(await db.runMigrations()).toEqual([]);
       const { needsTriggerCutover } =

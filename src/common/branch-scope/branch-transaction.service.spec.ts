@@ -47,6 +47,28 @@ describe('Branch-scoped request transactions', () => {
     service.onModuleInit();
     return { service, db, runners };
   }
+  it('R5-MIN-02 notification after workflow commit bypasses readiness and releases native runner', async () => {
+    const { service, runners } = setup(false);
+    await service.workflow(a, () => service.notify('changes', '{}'));
+    expect(runners).toHaveLength(1);
+    expect(runners[0].querySpy).toHaveBeenCalledTimes(1);
+    expect(runners[0].querySpy).toHaveBeenCalledWith(
+      'SELECT pg_notify($1, $2)',
+      ['changes', '{}'],
+    );
+    expect(runners[0].startTransaction).not.toHaveBeenCalled();
+    expect(runners[0].release).toHaveBeenCalledTimes(1);
+  });
+  it('R5-MIN-02 uses the parent runner for NOTIFY and commits it together', async () => {
+    const { service, runners } = setup();
+    await service.run(a, () => service.notify('changes', '{}'));
+    expect(runners).toHaveLength(1);
+    expect(runners[0].querySpy).toHaveBeenCalledWith(
+      'SELECT pg_notify($1, $2)',
+      ['changes', '{}'],
+    );
+    expect(runners[0].commitTransaction).toHaveBeenCalledTimes(1);
+  });
   it('routes repositories/raw SQL to one connection and prevents temporary runner release', async () => {
     const { service, db, runners } = setup();
     await service.run(a, async () => {
@@ -109,5 +131,17 @@ describe('Branch-scoped request transactions', () => {
     await expect(
       service.run(a, () => service.run(b, async () => {})),
     ).rejects.toMatchObject({ status: 403 });
+  });
+  it('rejects workflow queries outside scoped phases before obtaining a runner', async () => {
+    const { service, db, runners } = setup();
+    await service.workflow(a, async () => {
+      expect(() => db.createQueryRunner()).toThrow('DB phase');
+      expect(runners).toHaveLength(0);
+      await service.run(a, async () => {
+        await db.createQueryRunner().query('scoped');
+      });
+      expect(() => db.createQueryRunner()).toThrow('DB phase');
+    });
+    expect(runners[0].release).toHaveBeenCalled();
   });
 });

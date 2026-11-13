@@ -2,12 +2,12 @@
 require('ts-node/register');
 require('tsconfig-paths/register');
 require('reflect-metadata');
+const { HTTP_GLOBAL_PROVIDERS, configureHttpApplication } = require('../src/common/http-pipeline');
 const { PGlite } = require('@electric-sql/pglite');
 const { PGLiteSocketServer } = require('@electric-sql/pglite-socket');
 const { DataSource } = require('typeorm');
 const { Test } = require('@nestjs/testing');
-const { ValidationPipe, Logger, Global, Module } = require('@nestjs/common');
-const { Reflector } = require('@nestjs/core');
+const { Logger, Global, Module } = require('@nestjs/common');
 const request = require('supertest');
 const assert = require('node:assert/strict');
 const jwt = require('jsonwebtoken');
@@ -15,9 +15,6 @@ const { Subject } = require('rxjs');
 const {
   AddSocketClusterAttachments1793750400000,
 } = require('../src/database/migrations/1793750400000-AddSocketClusterAttachments');
-const {
-  ResourceChangesInterceptor,
-} = require('../src/realtime/resource-changes.interceptor');
 const {
   RESOURCE_CHANGES_CHANNEL,
   CLASSROOM_CHANGES_CHANNEL,
@@ -37,13 +34,6 @@ const {
 const {
   BranchTransactionService,
 } = require('../src/common/branch-scope/branch-transaction.service');
-const {
-  BranchScopeInterceptor,
-} = require('../src/common/branch-scope/branch-scope.interceptor');
-const { AuthGuard } = require('../src/common/guard/auth.guard');
-const {
-  SuccessResponseInterceptor,
-} = require('../src/common/interceptors/success-response.interceptor');
 const { PortalModule } = require('../src/modules/portal/portal.module');
 const {
   AllowUnassignedLessonDraft1793577600000,
@@ -305,7 +295,7 @@ const {
       forwardNotifications(client);
     db.driver.master.on('connect', forwardNotifications);
     const module = await Test.createTestingModule({
-      imports: [TestDatabaseModule, PortalModule],
+      providers: [...HTTP_GLOBAL_PROVIDERS], imports: [TestDatabaseModule, PortalModule],
     })
       .overrideProvider(LessonProgressEvents)
       .useValue({
@@ -320,19 +310,7 @@ const {
     // Imported feature modules resolve DataSource from the global DB module in production.
     app = module.createNestApplication();
     const transactions = app.get(BranchTransactionService);
-    app.useGlobalGuards(new AuthGuard(new Reflector(), db));
-    app.useGlobalPipes(
-      new ValidationPipe({
-        transform: true,
-        whitelist: true,
-        forbidNonWhitelisted: true,
-      }),
-    );
-    app.useGlobalInterceptors(
-      new BranchScopeInterceptor(transactions),
-      new ResourceChangesInterceptor(db),
-      new SuccessResponseInterceptor(),
-    );
+    configureHttpApplication(app);
     await app.init();
     await app.listen(0, '127.0.0.1');
     const http = app.getHttpServer();

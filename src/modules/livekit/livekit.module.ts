@@ -1,3 +1,6 @@
+import { OnlineRoomCleanupService } from './online-room-cleanup.service';
+import { BranchScopeModule } from 'src/common/branch-scope/branch-scope.module';
+import { OnlineClassroomCommitSubscriber } from './online-classroom-commit.subscriber';
 import {
   MiddlewareConsumer,
   Module,
@@ -18,6 +21,7 @@ import { LiveKitService } from './livekit.service';
 
 @Module({
   imports: [
+    BranchScopeModule,
     TypeOrmModule.forFeature([
       LiveKitSessionEntity,
       LiveKitParticipantSessionEntity,
@@ -27,11 +31,17 @@ import { LiveKitService } from './livekit.service';
   ],
   controllers: [LiveKitController],
   providers: [
+    OnlineRoomCleanupService,
+    OnlineClassroomCommitSubscriber,
     LiveKitService,
     LiveKitSessionStoreService,
     LiveKitWebhookService,
   ],
-  exports: [LiveKitService, LiveKitSessionStoreService],
+  exports: [
+    LiveKitService,
+    LiveKitSessionStoreService,
+    OnlineRoomCleanupService,
+  ],
 })
 export class LiveKitModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {

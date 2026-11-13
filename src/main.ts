@@ -1,9 +1,7 @@
-import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
-import { ResponseLoggerInterceptor } from './common/interceptors/response-logger.interceptor';
-import { SuccessResponseInterceptor } from './common/interceptors/success-response.interceptor';
+import { configureHttpApplication } from './common/http-pipeline';
 import { DataSource } from 'typeorm';
 import { PostgresIoAdapter } from './realtime/postgres-io.adapter';
 
@@ -17,7 +15,7 @@ async function bootstrap() {
     'https://fe.student.di-ichi.edu.vn',
     'https://fe.teacher.di-ichi.edu.vn',
     'http://localhost:5172',
-    'http://localhost:5171'
+    'http://localhost:5171',
   ];
   const configuredOrigins =
     process.env.CORS_ORIGIN?.split(',')
@@ -30,17 +28,7 @@ async function bootstrap() {
       : true,
     credentials: true,
   });
-  app.useGlobalPipes(
-    new ValidationPipe({
-      transform: true,
-      whitelist: true,
-      forbidNonWhitelisted: true,
-    }),
-  );
-  app.useGlobalInterceptors(
-    new ResponseLoggerInterceptor(),
-    new SuccessResponseInterceptor(),
-  );
+  configureHttpApplication(app);
 
   const swaggerConfig = new DocumentBuilder()
     .setTitle('Di-Ichi CRM API')

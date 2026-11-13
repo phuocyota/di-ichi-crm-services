@@ -50,6 +50,21 @@ describe('LiveKitService', () => {
     expect(payload.exp - payload.nbf).toBe(3600);
   });
 
+  it('deleting an already absent room is idempotent but transport errors propagate', async () => {
+    const deleteRoom = jest
+      .fn()
+      .mockRejectedValueOnce(
+        new TwirpError('Not Found', 'missing', 404, 'not_found'),
+      )
+      .mockRejectedValueOnce(new Error('network'));
+    jest
+      .spyOn(service as never, 'getRoomClient')
+      .mockReturnValue({ deleteRoom } as never);
+    await expect(service.deleteRoom('room')).resolves.toBeUndefined();
+    await expect(service.deleteRoom('room')).rejects.toBeInstanceOf(
+      InternalServerErrorException,
+    );
+  });
   it('trả lại phòng hiện có thay vì tạo trùng', async () => {
     const existingRoom = { name: 'schedule-01' };
     const client = {
@@ -98,6 +113,30 @@ describe('LiveKitService', () => {
       await expect(
         service.removeParticipant('room', 'identity'),
       ).rejects.toBeInstanceOf(InternalServerErrorException);
+    }
+  });
+  it('R2-MIN-01 keeps SDK defaults with flags OFF and bounds enabled transport only', () => {
+    const original = { ...process.env };
+    const client = () =>
+      (
+        service as unknown as {
+          getRoomClient(): {
+            rpc: { requestTimeout: number; failover: boolean };
+          };
+        }
+      ).getRoomClient().rpc;
+    try {
+      delete process.env.ONLINE_SESSION_LIFECYCLE_ENABLED;
+      delete process.env.ONLINE_KICK_BAN_ENABLED;
+      expect(client().failover).toBe(true);
+      expect(client().requestTimeout).toBeGreaterThan(5);
+      process.env.ONLINE_SESSION_LIFECYCLE_ENABLED = 'true';
+      expect(client().failover).toBe(false);
+      expect(client().requestTimeout).toBe(5);
+      delete process.env.ONLINE_SESSION_LIFECYCLE_ENABLED;
+      expect(client().failover).toBe(true);
+    } finally {
+      process.env = original;
     }
   });
 });

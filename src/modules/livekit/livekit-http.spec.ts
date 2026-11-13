@@ -1,22 +1,21 @@
-import { Server } from 'http';
 import {
-  Body,
-  Controller,
-  INestApplication,
-  Post,
-  ValidationPipe,
-} from '@nestjs/common';
+  HTTP_GLOBAL_PROVIDERS,
+  configureHttpApplication,
+} from 'src/common/http-pipeline';
+import { OnlineRoomCleanupService } from './online-room-cleanup.service';
+import { BranchTransactionService } from 'src/common/branch-scope/branch-transaction.service';
+import { BranchScopeSubscriber } from 'src/common/branch-scope/branch-scope.subscriber';
+import { OnlineClassroomCommitSubscriber } from './online-classroom-commit.subscriber';
+import { Server } from 'http';
+import { Body, Controller, INestApplication, Post } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { APP_GUARD } from '@nestjs/core';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { createHash, randomUUID } from 'crypto';
 import * as jwt from 'jsonwebtoken';
 import request from 'supertest';
 import { Public } from 'src/common/decorator/public.decorator';
-import { AuthGuard } from 'src/common/guard/auth.guard';
-import { SuccessResponseInterceptor } from 'src/common/interceptors/success-response.interceptor';
-import { AllExceptionsFilter } from 'src/common/filter/all-exceptions.filter';
 import { UserType } from 'src/common/enum/user-type.enum';
+import { OnlineClassroomSettingsService } from '../live-classroom/online-classroom-settings.service';
 import { LiveClassroomController } from '../live-classroom/live-classroom.controller';
 import { LiveClassroomService } from '../live-classroom/live-classroom.service';
 import { LiveClassroomGateway } from '../live-classroom/live-classroom.gateway';
@@ -70,9 +69,13 @@ describe('LiveKit HTTP contract', () => {
       imports: [LiveKitModule],
       controllers: [JsonController, LiveClassroomController],
       providers: [
+        ...HTTP_GLOBAL_PROVIDERS,
+        { provide: BranchTransactionService, useValue: {} },
+        { provide: OnlineClassroomSettingsService, useValue: {} },
         {
           provide: DataSource,
           useValue: {
+            subscribers: [],
             getRepository: (entity: unknown) => ({
               findOneBy: (where: { id: string }) =>
                 Promise.resolve(
@@ -95,7 +98,6 @@ describe('LiveKit HTTP contract', () => {
             }),
           },
         },
-        { provide: APP_GUARD, useClass: AuthGuard },
         { provide: LiveClassroomService, useValue: { kickParticipant } },
         { provide: LiveClassroomGateway, useValue: { emitParticipantKicked } },
       ],
@@ -108,18 +110,19 @@ describe('LiveKit HTTP contract', () => {
     ]) {
       builder.overrideProvider(getRepositoryToken(entity)).useValue({});
     }
+    builder.overrideProvider(BranchTransactionService).useValue({
+      run: async (_branch: string, work: () => Promise<unknown>) => work(),
+      workflow: async (_branch: string, work: () => Promise<unknown>) => work(),
+      hasActiveTransaction: false,
+      notify: jest.fn().mockResolvedValue(undefined),
+    });
+    builder.overrideProvider(BranchScopeSubscriber).useValue({});
+    builder.overrideProvider(OnlineRoomCleanupService).useValue({});
+    builder.overrideProvider(OnlineClassroomCommitSubscriber).useValue({});
     builder.overrideProvider(LiveKitWebhookService).useValue({ handle });
     const module = await builder.compile();
     app = module.createNestApplication({ rawBody: true, logger: false });
-    app.useGlobalPipes(
-      new ValidationPipe({
-        transform: true,
-        whitelist: true,
-        forbidNonWhitelisted: true,
-      }),
-    );
-    app.useGlobalInterceptors(new SuccessResponseInterceptor());
-    app.useGlobalFilters(new AllExceptionsFilter());
+    configureHttpApplication(app);
     await app.init();
   });
   beforeEach(() => {
@@ -205,7 +208,10 @@ describe('LiveKit HTTP contract', () => {
         success: true,
         data: { scheduleId, identity, removed },
       });
-      expect(emitParticipantKicked).toHaveBeenLastCalledWith({ scheduleId, identity });
+      expect(emitParticipantKicked).toHaveBeenLastCalledWith({
+        scheduleId,
+        identity,
+      });
     }
   });
 });

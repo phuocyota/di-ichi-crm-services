@@ -16,5 +16,5 @@ it('verifies Shift Report foundation against isolated PostgreSQL/WASM', async ()
     { cwd: process.cwd(), timeout: 120_000, maxBuffer: 4 * 1024 * 1024 },
   );
   expect(stdout).toContain('# fail 0');
-  expect(stdout).toContain('# tests 13');
+  expect(Number(/# tests (\d+)/.exec(stdout)?.[1])).toBeGreaterThanOrEqual(13);
 }, 130_000);

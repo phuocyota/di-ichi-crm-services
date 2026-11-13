@@ -1,6 +1,6 @@
+import { BranchTransactionService } from '../common/branch-scope/branch-transaction.service';
 import { ExecutionContext } from '@nestjs/common';
 import { lastValueFrom, of, throwError } from 'rxjs';
-import { DataSource } from 'typeorm';
 import { ResourceChangesInterceptor } from './resource-changes.interceptor';
 import { RESOURCE_CHANGES_CHANNEL } from './realtime-events.service';
 describe('Committed resource invalidations', () => {
@@ -10,25 +10,33 @@ describe('Committed resource invalidations', () => {
     const query = jest
       .fn<Promise<unknown[]>, [string, unknown[]]>()
       .mockResolvedValue([]);
-    const interceptor = new ResourceChangesInterceptor({
-      query,
-    } as unknown as DataSource);
+    const notify = jest.fn((channel: string, payload: string) =>
+      query('SELECT pg_notify($1, $2)', [channel, payload]),
+    );
+    const transactions = { hasActiveTransaction: true, notify };
+    const interceptor = new ResourceChangesInterceptor(
+      transactions as unknown as BranchTransactionService,
+    );
     const context = {
       getType: () => 'http',
       switchToHttp: () => ({
         getRequest: () => ({ path, method, user: { branchId, userId } }),
       }),
     } as unknown as ExecutionContext;
-    return { query, interceptor, context };
+    return { query, interceptor, context, transactions, notify };
   }
   it('publishes only resource/branch metadata inside the write handler transaction', async () => {
-    const { query, interceptor, context } = setup();
+    const { query, interceptor, context, notify } = setup();
     const value = { id: 'private-student-id', name: 'private-name' };
     expect(
       await lastValueFrom(
         interceptor.intercept(context, { handle: () => of(value) }),
       ),
     ).toBe(value);
+    expect(notify).toHaveBeenCalledWith(
+      RESOURCE_CHANGES_CHANNEL,
+      expect.any(String),
+    );
     expect(query).toHaveBeenCalledWith('SELECT pg_notify($1, $2)', [
       RESOURCE_CHANGES_CHANNEL,
       JSON.stringify({ resource: 'class-staff', branchId }),
@@ -87,4 +95,51 @@ describe('Committed resource invalidations', () => {
       userId,
     });
   });
+});
+
+// Sau commit, mọi lỗi delivery đều không được đổi response đã thành công.
+it.each(['readiness false', 'pool exhausted', 'lock timeout'])(
+  'R5-MIN-02 best-effort notification: %s',
+  async (message) => {
+    const notify = jest.fn().mockRejectedValue(new Error(message));
+    const interceptor = new ResourceChangesInterceptor({
+      hasActiveTransaction: false,
+      notify,
+    } as unknown as BranchTransactionService);
+    const context = {
+      getType: () => 'http',
+      switchToHttp: () => ({
+        getRequest: () => ({
+          method: 'POST',
+          path: '/schedule/id/livekit/join',
+          user: { branchId: 'branch' },
+        }),
+      }),
+    } as unknown as ExecutionContext;
+    const value = { token: 'committed' };
+    expect(
+      await lastValueFrom(
+        interceptor.intercept(context, { handle: () => of(value) }),
+      ),
+    ).toBe(value);
+  },
+);
+it('R5-MIN-02 transactional notification failure must propagate for rollback', async () => {
+  const interceptor = new ResourceChangesInterceptor({
+    hasActiveTransaction: true,
+    notify: jest.fn().mockRejectedValue(new Error('notify failed')),
+  } as unknown as BranchTransactionService);
+  const context = {
+    getType: () => 'http',
+    switchToHttp: () => ({
+      getRequest: () => ({
+        method: 'POST',
+        path: '/schedule',
+        user: { branchId: 'branch' },
+      }),
+    }),
+  } as unknown as ExecutionContext;
+  await expect(
+    lastValueFrom(interceptor.intercept(context, { handle: () => of({}) })),
+  ).rejects.toThrow('notify failed');
 });

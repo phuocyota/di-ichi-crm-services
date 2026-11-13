@@ -44,6 +44,11 @@ export class LiveKitParticipantSessionEntity extends BranchScopedEntity {
   @Column({ name: 'duration_seconds', type: 'integer', nullable: true })
   durationSeconds?: number | null;
 
+  @Column({ name: 'livekit_room_sid', type: 'varchar', nullable: true })
+  livekitRoomSid?: string | null;
+  @Column({ name: 'close_source', type: 'varchar', nullable: true })
+  closeSource?: string | null;
+
   @Column({ name: 'disconnect_reason', type: 'varchar', nullable: true })
   disconnectReason?: string | null;
 }

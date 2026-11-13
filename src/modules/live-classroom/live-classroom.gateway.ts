@@ -57,12 +57,14 @@ export class LiveClassroomGateway
 
   onModuleInit() {
     this.subscriptions.add(
-      this.events.availability.subscribe((ready) =>
-        this.server?.local.emit('classroom:transport-status', { ready }),
-      ),
+      this.events.availability.subscribe((ready) => {
+        this.service.setOnlineAccessCacheReady(ready);
+        this.server?.local.emit('classroom:transport-status', { ready });
+      }),
     );
     this.subscriptions.add(
       this.events.classroom.subscribe(({ event, ...data }) => {
+        this.service.invalidateOnlineAccess(data.scheduleId);
         this.server?.local
           .to(this.service.socketRoom(data.scheduleId))
           .emit(event, data);

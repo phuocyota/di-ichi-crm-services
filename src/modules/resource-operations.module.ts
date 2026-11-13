@@ -1,3 +1,4 @@
+import { LiveClassroomModule } from './live-classroom/live-classroom.module';
 import { HomeworkLessonPolicy } from './homework/homework-lesson.policy';
 import { PortalReferenceModule } from './portal/portal-reference.subscriber';
 import { Module } from '@nestjs/common';
@@ -21,7 +22,7 @@ import { AccountProvisioningService } from './user-account/account-provisioning.
 import { UserAccountResourcePolicy } from './user-account/user-account-resource.policy';
 const engine = CrmModule.register(CRM_RESOURCES, CRM_ENTITY_MAP);
 @Module({
-  imports: [engine, PortalReferenceModule],
+  imports: [engine, PortalReferenceModule, LiveClassroomModule],
   providers: [
     HomeworkLessonPolicy,
     AccountProvisioningService,

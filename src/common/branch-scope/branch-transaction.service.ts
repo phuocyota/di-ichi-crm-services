@@ -11,8 +11,9 @@ export class BranchTransactionService
 {
   private readonly current = new AsyncLocalStorage<{
     branchId: string;
-    runner: QueryRunner;
+    runner?: QueryRunner;
   }>();
+  private initialized = false;
   private native!: DataSource['createQueryRunner'];
 
   constructor(private readonly db: DataSource) {
@@ -23,13 +24,21 @@ export class BranchTransactionService
     return this.current.getStore()?.branchId;
   }
 
+  get hasActiveTransaction(): boolean {
+    return this.current.getStore()?.runner?.isTransactionActive === true;
+  }
+
   onModuleInit() {
+    if (this.initialized) return;
+    this.initialized = true;
     this.native = this.db.createQueryRunner.bind(
       this.db,
     ) as DataSource['createQueryRunner'];
     this.db.createQueryRunner = (mode) => {
       const context = this.current.getStore();
-      if (!context) return this.native(mode);
+      if (context && !context.runner)
+        throw new Error('Truy vấn workflow phải nằm trong DB phase');
+      if (!context?.runner) return this.native(mode);
       // Repositories may release their temporary runner. The request transaction
       // owns the connection; nested manager.transaction uses its savepoints.
       return new Proxy(context.runner, {
@@ -45,6 +54,36 @@ export class BranchTransactionService
     };
   }
 
+  /** Workflow nhiều phase: giữ branch từ JWT, mỗi phase DB tự commit. */
+  async workflow<T>(branchId: string, work: () => Promise<T>): Promise<T> {
+    if (!isUUID(branchId))
+      throw new ForbiddenException('Chi nhánh không hợp lệ');
+    const parent = this.current.getStore();
+    if (parent?.runner)
+      throw new Error('Workflow không được chạy trong transaction đang mở');
+    if (parent && parent.branchId !== branchId)
+      throw new ForbiddenException('Không được đổi chi nhánh trong workflow');
+    return this.current.run({ branchId }, work);
+  }
+
+  /** NOTIFY không đọc dữ liệu: dùng transaction cha hoặc runner native autocommit.
+   * Không mở DB phase/readiness sau khi workflow đã commit. */
+  async notify(channel: string, payload: string): Promise<void> {
+    if (this.hasActiveTransaction) {
+      await this.current
+        .getStore()!
+        .runner!.query('SELECT pg_notify($1, $2)', [channel, payload]);
+      return;
+    }
+    const runner = this.native('master');
+    try {
+      await runner.connect();
+      await runner.query('SELECT pg_notify($1, $2)', [channel, payload]);
+    } finally {
+      await runner.release();
+    }
+  }
+
   async run<T>(branchId: string, work: () => Promise<T>): Promise<T> {
     if (!isUUID(branchId))
       throw new ForbiddenException('Admin chưa được gắn chi nhánh hợp lệ');
@@ -54,7 +93,7 @@ export class BranchTransactionService
         throw new ForbiddenException(
           'Không được đổi chi nhánh trong giao dịch',
         );
-      return work();
+      if (parent.runner) return work();
     }
     const runner = this.native('master');
     await runner.connect();

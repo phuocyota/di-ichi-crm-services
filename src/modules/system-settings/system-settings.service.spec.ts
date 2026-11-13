@@ -1,10 +1,15 @@
+import { BranchTransactionService } from 'src/common/branch-scope/branch-transaction.service';
+import { installPgMemHttpFunctions } from '../../../test/support/pg-mem-http';
+import {
+  HTTP_GLOBAL_PROVIDERS,
+  configureHttpApplication,
+} from 'src/common/http-pipeline';
 import type { Server } from 'http';
 import { randomUUID } from 'crypto';
 import { DataType, newDb } from 'pg-mem';
 import { DataSource } from 'typeorm';
 import { Test } from '@nestjs/testing';
-import { APP_GUARD, Reflector } from '@nestjs/core';
-import { ValidationPipe } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
 import type { INestApplication, ExecutionContext } from '@nestjs/common';
 import request from 'supertest';
 import * as jwt from 'jsonwebtoken';
@@ -12,7 +17,6 @@ import { compare } from 'bcryptjs';
 import { CRM_ENTITIES, CRM_ENTITY_MAP as E } from '../entities';
 import { PermissionSeedService } from 'src/modules/permission/permission-seed.service';
 import { AuthGuard } from 'src/common/guard/auth.guard';
-import { SuccessResponseInterceptor } from 'src/common/interceptors/success-response.interceptor';
 import { UserType } from 'src/common/enum/user-type.enum';
 import { UserStatus } from '../user-account/user-account.enum';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
@@ -87,6 +91,7 @@ describe('System Settings real database and HTTP workflow', () => {
       synchronize: true,
     }) as DataSource;
     await db.initialize();
+    installPgMemHttpFunctions(memory, db);
     await db.query(
       'CREATE UNIQUE INDEX uq_user_email_normalized ON "user" (LOWER(BTRIM(email)))',
     );
@@ -115,20 +120,14 @@ describe('System Settings real database and HTTP workflow', () => {
     const module = await Test.createTestingModule({
       controllers: [SystemSettingsController],
       providers: [
+        ...HTTP_GLOBAL_PROVIDERS,
+        BranchTransactionService,
         SystemSettingsService,
         { provide: DataSource, useValue: db },
-        { provide: APP_GUARD, useClass: AuthGuard },
       ],
     }).compile();
     app = module.createNestApplication();
-    app.useGlobalPipes(
-      new ValidationPipe({
-        transform: true,
-        whitelist: true,
-        forbidNonWhitelisted: true,
-      }),
-    );
-    app.useGlobalInterceptors(new SuccessResponseInterceptor());
+    configureHttpApplication(app);
     await app.init();
     readPermission = (
       await db
