@@ -9,6 +9,7 @@ import { Client } from 'pg';
 import { Subject } from 'rxjs';
 import { BaseService } from 'src/common/sql/base.service';
 import { DataSource } from 'typeorm';
+import { BranchTransactionService } from '../common/branch-scope/branch-transaction.service';
 
 export const LESSON_PROGRESS_CHANNEL = 'diichi_lesson_progress';
 export const CLASSROOM_CHANGES_CHANNEL = 'diichi_classroom_changes';
@@ -47,15 +48,18 @@ export class RealtimeEvents
   private timer?: ReturnType<typeof setTimeout>;
   private stopped = false;
   private retryMs = 1000;
-  constructor(private readonly db: DataSource) {
+  constructor(
+    private readonly db: DataSource,
+    private readonly transactions: BranchTransactionService,
+  ) {
     super();
   }
 
   async publishClassroom(change: ClassroomChange) {
-    await this.db.query('SELECT pg_notify($1, $2)', [
+    await this.transactions.notify(
       CLASSROOM_CHANGES_CHANNEL,
       JSON.stringify(change),
-    ]);
+    );
   }
   onModuleInit() {
     void this.connect();
