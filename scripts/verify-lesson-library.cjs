@@ -11,7 +11,7 @@ const { Logger, Global, Module } = require('@nestjs/common');
 const request = require('supertest');
 const assert = require('node:assert/strict');
 const jwt = require('jsonwebtoken');
-const { mkdtemp, rm } = require('node:fs/promises');
+const { mkdtemp, readdir, rm } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { CRM_ENTITIES, CRM_ENTITY_MAP: E } = require('../src/modules/entities');
@@ -113,7 +113,6 @@ const { LessonLibraryModule } = require('../src/modules/lesson-library/lesson-li
     await call('get', '?page=abc', a.ADMIN, null, 400);
     await call('get', '/not-uuid', a.ADMIN, null, 400);
     const input = { title: 'Library algebra', subject: 'Math', grade: '6', topic: 'Algebra', description: 'Durable library', status: 'draft', classIds: [fixtures.A.cls.id], audiences: ['TEACHER','STUDENT'] };
-    await call('post', '', a.TEACHER, input, 403);
     await call('post', '', a.STUDENT, input, 403);
     await call('post', '', a.ADMIN, { ...input, classIds: [fixtures.B.cls.id] }, 400);
     await call('post', '', a.ADMIN, { ...input, title: '   ' }, 400);
@@ -155,6 +154,88 @@ const { LessonLibraryModule } = require('../src/modules/lesson-library/lesson-li
     await call('get', path + '/assets/' + asset.id + '/file', a.ADMIN, null, 404);
     await call('delete', path, a.ADMIN);
     assert.equal((await call('get', '', a.ADMIN)).total, 0); checks++;
+    // Teacher ownership workflow through the real guards, DTOs, SQL and file endpoints.
+    const teacherLesson = await call('post', '', a.TEACHER, input, 201);
+    const teacherPath = '/' + teacherLesson.id;
+    assert.equal(teacherLesson.canEdit, true); checks++;
+    assert.equal((await call('get', '/options', a.TEACHER)).canCreate, true); checks++;
+    assert.equal((await call('get', '/options', a.STUDENT)).canCreate, false); checks++;
+    const secondStaff = await save('staff', { scopeBranchId: fixtures.A.branch.id, branchId: fixtures.A.branch.id, code: 'SECOND', name: 'Second', type: 'TEACHER', status: 'active' });
+    const secondUser = await save('userAccount', { scopeBranchId: fixtures.A.branch.id, staffId: secondStaff.id, email: 'second@test.local', passwordHash: 'test-only', status: 'ACTIVE' });
+    const second = jwt.sign({ userId: secondUser.id, userType: 'TEACHER', branchId: fixtures.A.branch.id, tokenVersion: 0 }, process.env.JWT_SECRET);
+    await save('classStaff', { scopeBranchId: fixtures.A.branch.id, classId: fixtures.A.cls.id, staffId: secondStaff.id, role: 'teacher' });
+    await call('get', teacherPath, second, null, 403);
+    assert.equal((await call('get', '', second)).total, 0); checks++;
+    for (const token of [second, a.STUDENT]) {
+      await call('put', teacherPath, token, input, 403);
+      await call('delete', teacherPath, token, null, 403);
+      await call('delete', teacherPath + '/assets/' + asset.id, token, null, 403);
+      const denied = await request(http).post('/lesson-library' + teacherPath + '/files').auth(token, { type: 'bearer' }).attach('file', Buffer.from('%PDF-1.7'), 'a.pdf');
+      assert.equal(denied.status, 403); checks++;
+    }
+    await call('put', teacherPath, a.TEACHER, { ...input, classIds: [fixtures.B.cls.id] }, 400);
+    const unassigned = await save('class', { scopeBranchId: fixtures.A.branch.id, courseId: fixtures.A.cls.courseId, code: 'UNASSIGNED', name: 'Unassigned', maxSize: 20, startDate: '2026-01-01', endDate: '2027-01-01', status: 'active' });
+    await call('put', teacherPath, a.TEACHER, { ...input, classIds: [unassigned.id] }, 400);
+    await call('post', teacherPath + '/links', a.TEACHER, { name: 'Link', url: 'https://example.org' }, 403);
+    await call('get', teacherPath, b.ADMIN, null, 404);
+    const beforeFiles = (await readdir(dir)).length;
+    for (const [name, bytes] of [['fake.pdf', 'html'], ['file.docx', 'PKzip'], ['video.mp4', '0000ftyp'], ['file.txt', 'text']]) {
+      const invalid = await request(http).post('/lesson-library' + teacherPath + '/files').auth(a.TEACHER, { type: 'bearer' }).attach('file', Buffer.from(bytes), name);
+      assert.equal(invalid.status, 400); checks++;
+    }
+    assert.equal((await readdir(dir)).length, beforeFiles); checks++;
+    const uploadTeacher = () => request(http).post('/lesson-library' + teacherPath + '/files').auth(a.TEACHER, { type: 'bearer' }).attach('file', Buffer.from('%PDF-1.7 teacher bytes'), 'teacher.PDF');
+    const teacherUpload = await uploadTeacher();
+    assert.equal(teacherUpload.status, 201, JSON.stringify(teacherUpload.body)); checks++;
+    const filePath = teacherPath + '/assets/' + teacherUpload.body.data.id + '/file';
+    await call('get', filePath, a.TEACHER);
+    await call('get', filePath, second, null, 403);
+    await call('get', filePath, a.STUDENT, null, 403);
+    assert.equal((await call('get', '?mine=true&status=draft', a.TEACHER)).total, 1); checks++;
+    assert.equal((await call('get', '?mine=true', a.ADMIN)).total, 0); checks++;
+    // Removing the class assignment preserves ownership and the pre-existing class grant.
+    const teacherUser = jwt.decode(a.TEACHER).userId;
+    const owner = await db.getRepository(E.userAccount).findOneByOrFail({ id: teacherUser });
+    await db.getRepository(E.classStaff).delete({ staffId: owner.staffId });
+    assert.equal((await call('get', '?mine=true', a.TEACHER)).items[0].id, teacherLesson.id); checks++;
+    await call('put', teacherPath, a.TEACHER, { ...input, status: 'published' });
+    assert.equal((await call('get', '?mine=true', a.STUDENT)).total, 1); checks++;
+    await call('get', filePath, a.STUDENT);
+    await call('get', filePath, a.OUTSIDER, null, 403);
+    const adminEdited = await call('put', teacherPath, a.ADMIN, { ...input, title: 'Admin edited', status: 'published' });
+    assert.equal(adminEdited.createdBy, teacherUser); checks++;
+    assert.equal((await call('get', teacherPath, second)).canEdit, false); checks++;
+    // Active-account and staff checks are enforced for every write.
+    for (const values of [{ status: 'INACTIVE' }, { status: 'ACTIVE', lockedAt: new Date() }]) {
+      await db.getRepository(E.userAccount).save({ id: teacherUser, ...values });
+      await call('post', '', a.TEACHER, input, 401);
+      await call('put', teacherPath, a.TEACHER, input, 401);
+      await call('delete', teacherPath, a.TEACHER, null, 401);
+      await call('delete', teacherPath + '/assets/' + teacherUpload.body.data.id, a.TEACHER, null, 401);
+      assert.equal((await uploadTeacher()).status, 401); checks++;
+    }
+    await db.getRepository(E.userAccount).save({ id: teacherUser, status: 'ACTIVE', lockedAt: null });
+    await db.getRepository(E.staff).save({ id: owner.staffId, status: 'inactive' });
+    await call('post', '', a.TEACHER, input, 401);
+    await call('put', teacherPath, a.TEACHER, input, 401);
+    await call('delete', teacherPath, a.TEACHER, null, 401);
+    await call('delete', teacherPath + '/assets/' + teacherUpload.body.data.id, a.TEACHER, null, 401);
+    assert.equal((await uploadTeacher()).status, 401); checks++;
+    await db.getRepository(E.staff).save({ id: owner.staffId, status: 'active' });
+    for (let i = 1; i < 20; i++) {
+      const accepted = await uploadTeacher();
+      assert.equal(accepted.status, 201, JSON.stringify(accepted.body)); checks++;
+    }
+    const fullFiles = (await readdir(dir)).length;
+    assert.equal((await uploadTeacher()).status, 400); checks++;
+    assert.equal((await readdir(dir)).length, fullFiles); checks++;
+    const adminWord = await request(http).post('/lesson-library' + teacherPath + '/files').auth(a.ADMIN, { type: 'bearer' }).attach('file', Buffer.from('PKzip'), 'admin.docx');
+    assert.equal(adminWord.status, 201, JSON.stringify(adminWord.body)); checks++;
+    await call('delete', teacherPath + '/assets/' + adminWord.body.data.id, a.ADMIN);
+    await call('delete', teacherPath + '/assets/' + teacherUpload.body.data.id, a.TEACHER);
+    assert.equal((await uploadTeacher()).status, 201); checks++;
+    await call('delete', teacherPath, a.TEACHER);
+    assert.equal((await call('get', '?mine=true', a.TEACHER)).total, 0); checks++;
     console.log(JSON.stringify({ passed: checks, engine: 'PostgreSQL/PGlite + TypeORM + Nest HTTP + RLS', productionDatabaseTouched: false }));
   } finally {
     if (app) await app.close();

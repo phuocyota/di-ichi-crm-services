@@ -8,9 +8,10 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { extname, resolve } from 'node:path';
 import { isAdministrator } from 'src/common/branch-scope/administrator';
+import { UserType } from 'src/common/enum/user-type.enum';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { BaseService } from 'src/common/sql/base.service';
-import { DataSource, In, IsNull } from 'typeorm';
+import { Brackets, DataSource, In, IsNull } from 'typeorm';
 import { ClassEntity } from '../class/class.entity';
 import { PortalService } from '../portal/portal.service';
 import {
@@ -64,6 +65,32 @@ export class LessonLibraryService extends BaseService {
       throw new ForbiddenException('Chỉ quản trị được quản lý thư viện');
     return this.branch(u);
   }
+  private canEdit(u: JwtPayload, lesson: LibraryLessonEntity) {
+    return (
+      isAdministrator(u.userType) ||
+      (u.userType === UserType.TEACHER && lesson.createdBy === u.userId)
+    );
+  }
+  private async writer(u: JwtPayload) {
+    this.branch(u);
+    if (isAdministrator(u.userType))
+      return { admin: true, classIds: [] as string[] };
+    if (u.userType !== UserType.TEACHER)
+      throw new ForbiddenException('Bạn không có quyền quản lý thư viện');
+    const ctx = await this.portal.context(u);
+    return { admin: false, classIds: ctx.classIds };
+  }
+  private async editable(u: JwtPayload, id: string) {
+    const ctx = await this.writer(u);
+    const lesson = await this.db.getRepository(LibraryLessonEntity).findOneBy({
+      id,
+      scopeBranchId: this.branch(u),
+    });
+    if (!lesson) throw new NotFoundException('Không tìm thấy bài giảng');
+    if (!this.canEdit(u, lesson))
+      throw new ForbiddenException('Bạn chỉ sửa được bài giảng do mình tạo');
+    return { ...ctx, lesson };
+  }
   private directory() {
     return resolve(
       process.env.LIBRARY_UPLOAD_DIR || './private-uploads/library',
@@ -79,6 +106,7 @@ export class LessonLibraryService extends BaseService {
       : (await this.portal.context(u)).classes;
     return {
       canManage: isAdministrator(u.userType),
+      canCreate: isAdministrator(u.userType) || u.userType === UserType.TEACHER,
       classes: classes.map((c) => ({ id: c.id, name: c.name })),
     };
   }
@@ -89,13 +117,26 @@ export class LessonLibraryService extends BaseService {
       .where('l.scopeBranchId = :branch', { branch: this.branch(u) });
     if (!isAdministrator(u.userType)) {
       const ctx = await this.portal.context(u);
-      if (!ctx.classIds.length)
-        return { items: [], total: 0, page: query.page, size: query.size };
-      qb.andWhere('l.status = :published', { published: 'published' })
-        .andWhere(':audience = ANY(l.audiences)', { audience: u.userType })
-        .andWhere('l.classIds && CAST(:classes AS uuid[])', {
-          classes: ctx.classIds,
-        });
+      if (u.userType === UserType.TEACHER && query.mine) {
+        qb.andWhere('l.createdBy = :owner', { owner: u.userId });
+      } else {
+        qb.andWhere(
+          new Brackets((visible) => {
+            visible.where(
+              '(l.status = :published AND :audience = ANY(l.audiences) AND l.classIds && CAST(:classes AS uuid[]))',
+              {
+                published: 'published',
+                audience: u.userType,
+                classes: ctx.classIds,
+              },
+            );
+            if (u.userType === UserType.TEACHER)
+              visible.orWhere('l.createdBy = :owner', { owner: u.userId });
+          }),
+        );
+      }
+    } else if (query.mine) {
+      qb.andWhere('l.createdBy = :owner', { owner: u.userId });
     }
     if (query.status)
       qb.andWhere('l.status = :status', { status: query.status });
@@ -120,7 +161,15 @@ export class LessonLibraryService extends BaseService {
       for (const item of items)
         item.assets = assets.filter((a) => a.lessonId === item.id);
     }
-    return { items, total, page: query.page, size: query.size };
+    return {
+      items: items.map((lesson) => ({
+        ...lesson,
+        canEdit: this.canEdit(u, lesson),
+      })),
+      total,
+      page: query.page,
+      size: query.size,
+    };
   }
   async get(u: JwtPayload, id: string) {
     const lesson = await this.db.getRepository(LibraryLessonEntity).findOne({
@@ -131,19 +180,27 @@ export class LessonLibraryService extends BaseService {
     if (!isAdministrator(u.userType)) {
       const ctx = await this.portal.context(u);
       if (
-        lesson.status !== 'published' ||
-        !lesson.audiences.includes(u.userType) ||
-        !lesson.classIds.some((id) => ctx.classIds.includes(id))
+        !this.canEdit(u, lesson) &&
+        (lesson.status !== 'published' ||
+          !lesson.audiences.includes(u.userType) ||
+          !lesson.classIds.some((id) => ctx.classIds.includes(id)))
       )
         throw new ForbiddenException(
           'Bạn chưa được cấp quyền xem bài giảng này',
         );
     }
-    return lesson;
+    return { ...lesson, canEdit: this.canEdit(u, lesson) };
   }
   async save(u: JwtPayload, dto: LibraryLessonDto, id?: string) {
-    const branch = this.admin(u);
-    const existing = id ? await this.get(u, id) : null;
+    const editable = id ? await this.editable(u, id) : null;
+    const ctx = editable || (await this.writer(u));
+    const existing = editable?.lesson;
+    const branch = this.branch(u);
+    if (!ctx.admin) {
+      const allowed = new Set([...ctx.classIds, ...(existing?.classIds || [])]);
+      if (dto.classIds.some((classId) => !allowed.has(classId)))
+        throw new BadRequestException('Chỉ chọn được lớp bạn đang dạy');
+    }
     if (!dto.title.trim())
       throw new BadRequestException('Tên bài giảng là bắt buộc');
     if (
@@ -185,8 +242,7 @@ export class LessonLibraryService extends BaseService {
     return this.get(u, id!);
   }
   async remove(u: JwtPayload, id: string) {
-    this.admin(u);
-    await this.get(u, id);
+    await this.editable(u, id);
     // Keep private bytes for backup/retention; removing metadata revokes all access.
     await this.db
       .getRepository(LibraryLessonEntity)
@@ -219,10 +275,11 @@ export class LessonLibraryService extends BaseService {
     });
   }
   async upload(u: JwtPayload, id: string, file?: LibraryUpload) {
-    this.admin(u);
-    await this.get(u, id);
+    const ctx = await this.editable(u, id);
     if (!file || !file.size || file.size > 100 * 1024 * 1024)
       throw new BadRequestException('Chọn tệp từ 1 byte đến 100 MB');
+    if (!ctx.admin && extname(file.originalname).toLowerCase() !== '.pdf')
+      throw new BadRequestException('Giáo viên chỉ tải lên được tệp PDF');
     const format = formats[extname(file.originalname).toLowerCase()];
     if (!format)
       throw new BadRequestException(
@@ -243,31 +300,45 @@ export class LessonLibraryService extends BaseService {
             : b.subarray(4, 8).toString() === 'ftyp';
     if (!valid)
       throw new BadRequestException('Nội dung tệp không khớp định dạng');
-    const storageKey = randomUUID();
-    await mkdir(this.directory(), { recursive: true });
-    await writeFile(resolve(this.directory(), storageKey), b, { flag: 'wx' });
-    try {
-      const asset = await this.db.getRepository(LibraryAssetEntity).save({
-        lessonId: id,
-        scopeBranchId: u.branchId,
-        name: file.originalname.replace(/[\r\n\\/]/g, '_').slice(0, 300),
-        kind,
-        mimeType,
-        sizeBytes: file.size,
-        storageKey,
-        createdBy: u.userId,
+    return this.db.transaction(async (manager) => {
+      // Khóa bài giảng để các request upload đồng thời không vượt giới hạn tệp.
+      await manager.getRepository(LibraryLessonEntity).findOneOrFail({
+        where: { id, scopeBranchId: this.branch(u) },
+        lock: { mode: 'pessimistic_write' },
       });
-      return this.db
-        .getRepository(LibraryAssetEntity)
-        .findOneByOrFail({ id: asset.id });
-    } catch (e) {
-      await unlink(resolve(this.directory(), storageKey));
-      throw e;
-    }
+      if (
+        !ctx.admin &&
+        (await manager
+          .getRepository(LibraryAssetEntity)
+          .countBy({ lessonId: id, scopeBranchId: u.branchId })) >= 20
+      )
+        throw new BadRequestException('Mỗi bài giảng tối đa 20 tệp');
+      const storageKey = randomUUID();
+      await mkdir(this.directory(), { recursive: true });
+      await writeFile(resolve(this.directory(), storageKey), b, { flag: 'wx' });
+      try {
+        const asset = await manager.getRepository(LibraryAssetEntity).save({
+          lessonId: id,
+          scopeBranchId: u.branchId,
+          name: file.originalname.replace(/[\r\n\\/]/g, '_').slice(0, 300),
+          kind,
+          mimeType,
+          sizeBytes: file.size,
+          storageKey,
+          createdBy: u.userId,
+        });
+        return await manager
+          .getRepository(LibraryAssetEntity)
+          .findOneByOrFail({ id: asset.id });
+      } catch (e) {
+        await unlink(resolve(this.directory(), storageKey));
+        throw e;
+      }
+    });
   }
+
   async removeAsset(u: JwtPayload, id: string, assetId: string) {
-    this.admin(u);
-    await this.get(u, id);
+    await this.editable(u, id);
     const result = await this.db
       .getRepository(LibraryAssetEntity)
       .delete({ id: assetId, lessonId: id, scopeBranchId: u.branchId });
