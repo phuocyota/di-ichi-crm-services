@@ -13,6 +13,9 @@ import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 export class LibraryLessonEntity extends BranchScopedEntity {
   @Column({ type: 'varchar', length: 300 }) title!: string;
   @Column({ type: 'text', default: '' }) description!: string;
+  // Chỉ hệ thống AI ghi; không có trong DTO nên giáo viên/admin không sửa qua API.
+  @Column({ name: 'ai_description', type: 'text', nullable: true })
+  aiDescription!: string | null;
   @Column({ type: 'varchar', default: '' }) subject!: string;
   @Column({ type: 'varchar', default: '' }) grade!: string;
   @Column({ type: 'varchar', default: '' }) topic!: string;

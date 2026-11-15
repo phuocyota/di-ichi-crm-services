@@ -17,6 +17,7 @@ const { join, resolve } = require('node:path');
 const { CRM_ENTITIES, CRM_ENTITY_MAP: E } = require('../src/modules/entities');
 const { installBranchSecurity } = require('../src/database/branch-security');
 const { CreateLessonLibrary1793404800000 } = require('../src/database/migrations/1793404800000-CreateLessonLibrary');
+const { AddLibraryLessonAiDescription1794614400000 } = require('../src/database/migrations/1794614400000-AddLibraryLessonAiDescription');
 const { BranchTransactionService } = require('../src/common/branch-scope/branch-transaction.service');
 const { BranchScopeModule } = require('../src/common/branch-scope/branch-scope.module');
 const { LessonLibraryModule } = require('../src/modules/lesson-library/lesson-library.module');
