@@ -64,6 +64,7 @@ const { LessonLibraryModule } = require('../src/modules/lesson-library/lesson-li
     await db.query('DROP TABLE library_asset'); await db.query('DROP TABLE library_lesson');
     await installBranchSecurity({ query: (s,p) => db.query(s,p) }, db.entityMetadatas.map(m => m.tableName).filter(t => !t.startsWith('library_')));
     await new CreateLessonLibrary1793404800000().up({ query: (s,p) => db.query(s,p) });
+    await new AddLibraryLessonAiDescription1794614400000().up({ query: (s,p) => db.query(s,p) });
     await db.query('CREATE ROLE library_app NOSUPERUSER NOBYPASSRLS');
     await db.query('GRANT USAGE ON SCHEMA public TO library_app');
     await db.query('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO library_app');

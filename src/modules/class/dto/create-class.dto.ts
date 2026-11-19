@@ -50,6 +50,23 @@ export class QuickClassTeacherDto {
 }
 
 export class CreateClassDto {
+  @ApiProperty({
+    required: false,
+    enum: ['planned', 'actual'],
+    default: 'planned',
+    description:
+      'planned: chỉ lưu lịch dự kiến; actual: tạo ngay các buổi học thực tế đến ngày kết thúc (bắt buộc teacherId và lịch tuần)',
+  })
+  @Validator.IsOptional()
+  @Validator.IsIn(['planned', 'actual'])
+  scheduleMode?: 'planned' | 'actual';
+  @ApiProperty({
+    required: false,
+    description: 'Giáo viên chính của lớp (thay giáo viên cũ nếu có)',
+  })
+  @Validator.IsOptional()
+  @Validator.IsUUID()
+  teacherId?: string;
   @ApiProperty({ required: false, default: false })
   @Validator.IsOptional()
   @Validator.IsBoolean()
@@ -110,6 +127,11 @@ export class CreateClassDto {
 }
 
 export class UpdateClassDto extends PartialType(
-  OmitType(CreateClassDto, ['weeklySchedule', 'repeatUntilEnd'] as const),
+  OmitType(CreateClassDto, [
+    'weeklySchedule',
+    'repeatUntilEnd',
+    'scheduleMode',
+    'teacherId',
+  ] as const),
   { skipNullProperties: false },
 ) {}

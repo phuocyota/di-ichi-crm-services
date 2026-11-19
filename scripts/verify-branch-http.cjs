@@ -1031,6 +1031,125 @@ const {
       0,
     );
     checks += 16;
+    // Tạo lớp kèm giáo viên chính: lịch dự kiến hoặc lịch thực tế áp dụng ngay.
+    const createClass = (code, extra, session = a) =>
+      request(http)
+        .post('/class')
+        .auth(session.accessToken, { type: 'bearer' })
+        .send({
+          code,
+          name: code,
+          courseId: branches.A.course.id,
+          maxSize: 20,
+          status: 'upcoming',
+          ...extra,
+        });
+    const actualWeek = {
+      startDate: '2026-12-14',
+      endDate: '2026-12-16',
+      weeklySchedule: [
+        { weekday: 1, startTime: '09:00', endTime: '11:00' },
+        { weekday: 3, startTime: '09:00', endTime: '11:00' },
+      ],
+    };
+    const missingTeacher = await createClass('ACTUAL-NO-TEACHER-A', {
+      ...actualWeek,
+      scheduleMode: 'actual',
+    });
+    assert.equal(missingTeacher.status, 400, JSON.stringify(missingTeacher.body));
+    const foreignTeacher = await createClass('ACTUAL-FOREIGN-A', {
+      ...actualWeek,
+      scheduleMode: 'actual',
+      teacherId: branches.B.staff.id,
+    });
+    assert.equal(foreignTeacher.status, 400, JSON.stringify(foreignTeacher.body));
+    assert.equal(
+      (
+        await createClass(
+          'ACTUAL-BY-TEACHER-A',
+          { ...actualWeek, scheduleMode: 'actual', teacherId: teacherStaff.id },
+          teacher,
+        )
+      ).status,
+      403,
+    );
+    const actualClass = await createClass('ACTUAL-A', {
+      ...actualWeek,
+      scheduleMode: 'actual',
+      teacherId: teacherStaff.id,
+    });
+    assert.equal(actualClass.status, 201, JSON.stringify(actualClass.body));
+    const actualId = actualClass.body.data.id;
+    assert.equal(actualClass.body.data.plannedSchedule.sessions.length, 2);
+    assert.equal(
+      await db.getRepository(E.schedule).countBy({
+        classId: actualId,
+        teacherId: teacherStaff.id,
+        branchId: branches.A.branch.id,
+        status: 'upcoming',
+      }),
+      2,
+    );
+    assert.equal(
+      await db
+        .getRepository(E.classStaff)
+        .countBy({ classId: actualId, staffId: teacherStaff.id, role: 'teacher' }),
+      1,
+    );
+    const actualPreview = await get(
+      '/class/' + actualId + '/planned-schedules/preview',
+    );
+    assert.equal(actualPreview.body.data.pending, 0);
+    // Trùng lịch giáo viên: không lưu lớp, không lưu buổi nào.
+    const clash = await createClass('ACTUAL-CLASH-A', {
+      ...actualWeek,
+      scheduleMode: 'actual',
+      teacherId: teacherStaff.id,
+    });
+    assert.equal(clash.status, 409, JSON.stringify(clash.body));
+    for (const code of [
+      'ACTUAL-NO-TEACHER-A',
+      'ACTUAL-FOREIGN-A',
+      'ACTUAL-BY-TEACHER-A',
+      'ACTUAL-CLASH-A',
+    ])
+      assert.equal(await db.getRepository(E.class).countBy({ code }), 0, code);
+    const plannedWithTeacher = await createClass('PLANNED-TEACHER-A', {
+      startDate: '2026-12-07',
+      endDate: '2026-12-09',
+      repeatUntilEnd: true,
+      weeklySchedule: [{ weekday: 1, startTime: '09:00', endTime: '11:00' }],
+      teacherId: teacherStaff.id,
+    });
+    assert.equal(
+      plannedWithTeacher.status,
+      201,
+      JSON.stringify(plannedWithTeacher.body),
+    );
+    const plannedTeacherId = plannedWithTeacher.body.data.id;
+    assert.equal(
+      await db.getRepository(E.schedule).countBy({ classId: plannedTeacherId }),
+      0,
+    );
+    // Chuyển lịch với giáo viên khác: giáo viên mới thay giáo viên chính cũ.
+    const replacePreview = await get(
+      '/class/' + plannedTeacherId + '/planned-schedules/preview',
+    );
+    const replaced = await convert(
+      plannedTeacherId,
+      a,
+      replacePreview.body.data.planKey,
+      teacherRequestId,
+    );
+    assert.equal(replaced.status, 201, JSON.stringify(replaced.body));
+    const mainTeachers = await db
+      .getRepository(E.classStaff)
+      .findBy({ classId: plannedTeacherId, role: 'teacher' });
+    assert.deepEqual(
+      mainTeachers.map((link) => link.staffId),
+      [teacherRequestId],
+    );
+    checks += 15;
     const unassignedClass = await save('class', {
       code: 'UNASSIGNED-HOMEWORK-A',
       name: 'Unassigned class',
