@@ -49,6 +49,7 @@ import {
   PortalSubmissionDto,
 } from './portal.dto';
 import type { PortalContent } from './portal.types';
+import type { PortalSnapshotSection } from './portal.dto';
 
 @Injectable()
 export class PortalService extends BaseService {
@@ -100,9 +101,49 @@ export class PortalService extends BaseService {
       throw new ForbiddenException('Bạn không có quyền truy cập lớp này');
     return ctx;
   }
-  async snapshot(jwt: JwtPayload) {
+  /** Hồ sơ người dùng cổng; dữ liệu lớp, lịch, bài tập... đọc qua các route GET CRUD theo phạm vi. */
+  async profile(jwt: JwtPayload) {
+    return this.profileOf(jwt, await this.context(jwt));
+  }
+
+  /** Record portal (bài giảng, quiz, học liệu, điểm danh...) kèm metadata tệp được tham chiếu. */
+  async records(jwt: JwtPayload) {
+    const { records, files } = await this.snapshot(jwt, new Set(['records']));
+    return { records, files };
+  }
+
+  private profileOf(
+    jwt: JwtPayload,
+    ctx: Awaited<ReturnType<PortalService['context']>>,
+  ) {
+    const profile = ctx.student ? ctx.user.student! : ctx.user.staff!;
+    return {
+      id: profile.id,
+      userId: ctx.user.id,
+      name: profile.name,
+      email: ctx.user.email,
+      phone: profile.phone,
+      userType: jwt.userType,
+    };
+  }
+
+  /**
+   * Toàn bộ dữ liệu cổng mà người dùng được xem; dùng nội bộ để kiểm tra quyền tải tệp
+   * và dựng GET /portal/records (`sections` giới hạn phần cần truy vấn). Không còn route HTTP.
+   */
+  async snapshot(
+    jwt: JwtPayload,
+    sections?: ReadonlySet<PortalSnapshotSection>,
+  ) {
     const ctx = await this.context(jwt);
     const ids = ctx.classIds;
+    const want = (section: PortalSnapshotSection) =>
+      !sections || sections.has(section);
+    // Phần phụ thuộc: bài nộp cần danh sách bài tập; điểm danh gộp vào records cần lịch học.
+    const needHomework = want('homework') || want('submissions');
+    const needSchedules = want('schedules') || want('records');
+    const needRecords =
+      want('records') || (Boolean(ctx.student) && want('submissions'));
     const enrollments = ids.length
       ? await this.repo(EnrollmentEntity).findBy({
           classId: In(ids),
@@ -123,37 +164,37 @@ export class PortalService extends BaseService {
       notifications,
       classDocuments,
     ] = await Promise.all([
-      ctx.classes.length
+      want('courses') && ctx.classes.length
         ? this.repo(CourseEntity).findBy({
             id: In(ctx.classes.map((c) => c.courseId)),
           })
         : ([] as CourseEntity[]),
-      studentIds.length
+      want('students') && studentIds.length
         ? this.repo(StudentEntity).find({
             where: { id: In(studentIds), deletedAt: IsNull() },
             select: { id: true, name: true, code: true, avatarUrl: true },
           })
         : ([] as StudentEntity[]),
-      ids.length
+      needSchedules && ids.length
         ? this.repo(ScheduleEntity).find({
             where: { classId: In(ids) },
             relations: { room: true, teacher: true },
             order: { startAt: 'ASC' },
           })
         : ([] as ScheduleEntity[]),
-      ids.length
+      needHomework && ids.length
         ? this.repo(HomeworkEntity).find({
             where: { classId: In(ids) },
             order: { deadline: 'DESC' },
           })
         : ([] as HomeworkEntity[]),
-      ids.length && studentIds.length
+      want('scores') && ids.length && studentIds.length
         ? this.repo(ScoreEntity).findBy({
             classId: In(ids),
             studentId: In(studentIds),
           })
         : ([] as ScoreEntity[]),
-      studentIds.length
+      want('certificates') && studentIds.length
         ? this.repo(StudentCertificateEntity).findBy({
             studentId: In(studentIds),
             ...(!ctx.student
@@ -161,7 +202,7 @@ export class PortalService extends BaseService {
               : {}),
           })
         : ([] as StudentCertificateEntity[]),
-      ids.length
+      needRecords && ids.length
         ? this.repo(PortalRecordEntity).find({
             where: {
               classId: In(ids),
@@ -177,22 +218,25 @@ export class PortalService extends BaseService {
             order: { createdAt: 'DESC' },
           })
         : ([] as PortalRecordEntity[]),
-      this.repo(NotificationEntity).find({
-        where: { userId: jwt.userId },
-        order: { createdAt: 'DESC' },
-        take: 100,
-      }),
-      ids.length
+      want('notifications')
+        ? this.repo(NotificationEntity).find({
+            where: { userId: jwt.userId },
+            order: { createdAt: 'DESC' },
+            take: 100,
+          })
+        : ([] as NotificationEntity[]),
+      want('documents') && ids.length
         ? this.repo(ClassDocumentEntity).findBy({ classId: In(ids) })
         : ([] as ClassDocumentEntity[]),
     ]);
-    const lessonLinks = homework.length
-      ? await this.repo(HomeworkLessonEntity).findBy({
-          homeworkId: In(homework.map((h) => h.id)),
-        })
-      : [];
+    const lessonLinks =
+      want('homework') && homework.length
+        ? await this.repo(HomeworkLessonEntity).findBy({
+            homeworkId: In(homework.map((h) => h.id)),
+          })
+        : [];
     const assignedLearners =
-      ctx.student && homework.length
+      want('homework') && ctx.student && homework.length
         ? await this.repo(HomeworkLearnerEntity).findBy({
             homeworkId: In(homework.map((h) => h.id)),
             studentId: ctx.user.studentId!,
@@ -204,7 +248,7 @@ export class PortalService extends BaseService {
         })
       : [];
     const submissions =
-      homework.length && studentIds.length
+      want('submissions') && homework.length && studentIds.length
         ? await this.repo(HomeworkSubmissionEntity).findBy({
             homeworkId: In(homework.map((h) => h.id)),
             studentId: In(studentIds),
@@ -215,9 +259,8 @@ export class PortalService extends BaseService {
           id: In(classDocuments.map((d) => d.documentId)),
         })
       : [];
-    const profile = ctx.student ? ctx.user.student! : ctx.user.staff!;
     const attendance =
-      schedules.length && studentIds.length
+      want('records') && schedules.length && studentIds.length
         ? await this.repo(AttendanceRecordEntity).findBy({
             scheduleId: In(schedules.map((s) => s.id)),
             studentId: In(studentIds),
@@ -260,14 +303,7 @@ export class PortalService extends BaseService {
             ].includes(r.kind) && r.ownerId === ctx.user.studentId),
     );
     return {
-      profile: {
-        id: profile.id,
-        userId: ctx.user.id,
-        name: profile.name,
-        email: ctx.user.email,
-        phone: profile.phone,
-        userType: jwt.userType,
-      },
+      profile: this.profileOf(jwt, ctx),
       classes: ctx.classes,
       courses,
       students,
@@ -720,28 +756,6 @@ export class PortalService extends BaseService {
         updatedBy: jwt.userId,
       }),
     );
-  }
-  async deleteHomework(jwt: JwtPayload, id: string) {
-    const homework = await this.repo(HomeworkEntity).findOneBy({ id });
-    if (!homework) throw new NotFoundException();
-    await this.scope(jwt, homework.classId, true);
-    await requireManualHomework(this.db.manager, id);
-    return this.db.transaction(async (manager) => {
-      const repo = manager.getRepository(HomeworkEntity);
-      const current = await repo.findOne({
-        where: { id },
-        lock: { mode: 'pessimistic_write' },
-      });
-      if (!current) throw new NotFoundException();
-      if (
-        await manager
-          .getRepository(HomeworkSubmissionEntity)
-          .existsBy({ homeworkId: id })
-      )
-        throw new BadRequestException('Bài tập đã có bài nộp, không thể xóa');
-      await repo.remove(current);
-      return { id };
-    });
   }
   async attendance(jwt: JwtPayload, id: string, dto: PortalAttendanceDto) {
     const schedule = await this.repo(ScheduleEntity).findOneBy({ id });

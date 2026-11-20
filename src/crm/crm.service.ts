@@ -1,11 +1,13 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import { UserType } from 'src/common/enum/user-type.enum';
 import { BaseService } from 'src/common/sql/base.service';
 import {
   Brackets,
@@ -25,6 +27,7 @@ import {
   Payload,
   ResourceCleanup,
   ResourcePolicy,
+  ScopedReadContext,
 } from './resource-policy';
 @Injectable()
 export class CrmService extends BaseService {
@@ -107,8 +110,27 @@ export class CrmService extends BaseService {
       return this.toResponse(definition, ctx.record);
     });
   }
-  async findAll(resourceName: string, query: Payload) {
+  async findAll(resourceName: string, query: Payload, user?: JwtPayload) {
     const definition = this.getDefinition(resourceName);
+    // Giáo viên/học viên đọc theo phạm vi lớp của mình; resource chưa khai báo scopeRead thì từ chối.
+    const scopedPolicies =
+      user?.userType === UserType.TEACHER || user?.userType === UserType.STUDENT
+        ? (this.policies.get(definition.name) ?? []).filter(
+            (policy) => 'scopeRead' in policy,
+          )
+        : null;
+    if (scopedPolicies && !scopedPolicies.length)
+      throw new ForbiddenException('Bạn không có quyền xem dữ liệu này');
+    const scopedFields = scopedPolicies?.some(
+      (policy) => policy.scopedReadFields,
+    )
+      ? new Set([
+          'id',
+          ...scopedPolicies.flatMap((policy) => policy.scopedReadFields ?? []),
+        ])
+      : null;
+    const readable = (property: string) =>
+      !scopedFields || scopedFields.has(property);
     const page = Number(query.page ?? 1);
     const size = Number(query.size ?? 10);
     if (
@@ -127,18 +149,19 @@ export class CrmService extends BaseService {
       'size',
       'search',
       ...definition.columns
-        .filter((column) => !column.hidden)
+        .filter((column) => !column.hidden && readable(column.property))
         .map((column) => column.property),
     ]);
+    // DTO query sau transform có sẵn các field khai báo với giá trị undefined: chỉ xét field thực sự gửi lên.
     const invalidQuery = Object.keys(query).find(
-      (key) => !allowedQuery.has(key),
+      (key) => query[key] !== undefined && !allowedQuery.has(key),
     );
     if (invalidQuery) {
       throw new BadRequestException(`Query ${invalidQuery} không hợp lệ`);
     }
 
     for (const column of definition.columns) {
-      if (column.hidden) continue;
+      if (column.hidden || !readable(column.property)) continue;
       const value = query[column.property];
       if (value !== undefined && value !== '') {
         qb.andWhere(`item.${column.property} = :${column.property}`, {
@@ -151,7 +174,9 @@ export class CrmService extends BaseService {
       throw new BadRequestException('search phải là chuỗi');
     }
     const search = (query.search ?? '').trim();
-    const searchable = definition.columns.filter((column) => column.search);
+    const searchable = definition.columns.filter(
+      (column) => column.search && readable(column.property),
+    );
     if (search && searchable.length) {
       qb.andWhere(
         new Brackets((nested) => {
@@ -165,16 +190,29 @@ export class CrmService extends BaseService {
       );
     }
 
+    const scope: ScopedReadContext | null =
+      scopedPolicies && user
+        ? { qb, alias: 'item', manager: repo.manager, user }
+        : null;
+    if (scope)
+      for (const policy of scopedPolicies!) await policy.scopeRead!(scope);
+
     qb.orderBy('item.createdAt', 'DESC')
       .skip((page - 1) * size)
       .take(size);
     const [records, total] = await qb.getManyAndCount();
-    return {
-      page,
-      size,
-      total,
-      data: records.map((record) => this.toResponse(definition, record)),
-    };
+    let data = records.map((record) => this.toResponse(definition, record));
+    if (scope) {
+      if (scopedFields)
+        data = data.map((row) =>
+          Object.fromEntries(
+            Object.entries(row).filter(([key]) => scopedFields.has(key)),
+          ),
+        );
+      for (const policy of scopedPolicies!)
+        await policy.presentScopedRead?.(data, scope);
+    }
+    return { page, size, total, data };
   }
 
   async findOne(resourceName: string, id: string) {

@@ -45,11 +45,11 @@ export class ClassDocumentController {
   }
 
   @Get()
-  @Permission('classDocument.read')
+  @Permission('classDocument.read', { portalScoped: true })
   @ApiOperation({ summary: 'Lấy danh sách Gán tài liệu cho lớp' })
   @ApiOkResponse({ type: ClassDocumentListResponseDto })
-  findAll(@Query() query: GetClassDocumentDto) {
-    return this.classDocumentService.findAll(query);
+  findAll(@Query() query: GetClassDocumentDto, @User() user: JwtPayload) {
+    return this.classDocumentService.findAll(query, user);
   }
 
   @Get(':id')

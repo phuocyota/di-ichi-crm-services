@@ -139,15 +139,16 @@ const c = new Client({
     assert.ok(login.ok && session.accessToken, 'Teacher live login failed');
     assert.equal(session.userType, 'TEACHER');
     assert.equal(session.branchId, branch.id);
-    const snapshot = await fetch(api + '/portal/snapshot', {
+    // Cổng giáo viên: hồ sơ qua /portal/profile, lớp được phân công qua GET /class (đã lọc theo phạm vi).
+    const snapshot = await fetch(api + '/class?size=100', {
       headers: { Authorization: 'Bearer ' + session.accessToken },
       signal: AbortSignal.timeout(15000),
     });
     const snapshotBody = await snapshot.json();
-    const portal = snapshotBody.data ?? snapshotBody;
+    const classes = (snapshotBody.data ?? snapshotBody).data;
     assert.ok(
-      snapshot.ok && Array.isArray(portal.classes),
-      'Teacher portal snapshot failed',
+      snapshot.ok && Array.isArray(classes),
+      'Teacher portal classes failed',
     );
     console.log(
       JSON.stringify({
@@ -159,7 +160,7 @@ const c = new Client({
         initialPassword: password,
         fullName: verify[0].name,
         branch: branch.name,
-        assignedClasses: portal.classes.length,
+        assignedClasses: classes.length,
       }),
     );
   } catch (e) {

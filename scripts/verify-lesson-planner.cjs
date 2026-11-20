@@ -774,7 +774,7 @@ const {
     await imageGet(a.STUDENT, 200);
     await imageGet(b.STUDENT, 404);
     const privateSnapshot = await request(http)
-      .get('/portal/snapshot')
+      .get('/portal/records')
       .auth(a.TEACHER, { type: 'bearer' });
     assert.ok(
       !privateSnapshot.body.data.records.some((r) =>
@@ -1245,7 +1245,7 @@ const {
       6,
     );
     const snapshot = await request(http)
-      .get('/portal/snapshot')
+      .get('/portal/records')
       .auth(a.STUDENT, { type: 'bearer' });
     assert.equal(snapshot.status, 200);
     assert.ok(
@@ -1363,7 +1363,7 @@ const {
     checks++;
     for (const token of [a.TEACHER, second, a.STUDENT]) {
       const snapshot = await request(http)
-        .get('/portal/snapshot')
+        .get('/portal/records')
         .auth(token, { type: 'bearer' });
       assert.equal(snapshot.status, 200, JSON.stringify(snapshot.body));
       assert.ok(!snapshot.body.data.records.some((r) => r.id === plan.id));

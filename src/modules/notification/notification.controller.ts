@@ -45,11 +45,11 @@ export class NotificationController {
   }
 
   @Get()
-  @Permission('notification.read')
+  @Permission('notification.read', { portalScoped: true })
   @ApiOperation({ summary: 'Lấy danh sách Thông báo' })
   @ApiOkResponse({ type: NotificationListResponseDto })
-  findAll(@Query() query: GetNotificationDto) {
-    return this.notificationService.findAll(query);
+  findAll(@Query() query: GetNotificationDto, @User() user: JwtPayload) {
+    return this.notificationService.findAll(query, user);
   }
 
   @Get(':id')

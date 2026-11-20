@@ -32,7 +32,7 @@ export interface ResourceCrudArguments<
   Query,
 > extends CrudArguments {
   create: [dto: Create, user: JwtPayload];
-  findAll: [query?: Query];
+  findAll: [query?: Query, user?: JwtPayload];
   findOne: [id: string];
   update: [id: string, dto: Update, user: JwtPayload];
   remove: [id: string];
@@ -40,7 +40,11 @@ export interface ResourceCrudArguments<
 /** Persistence engine contract, independent of a concrete CRM implementation. */
 export interface CrudEngine {
   create(resource: string, body: Row, user: JwtPayload): Promise<Row>;
-  findAll(resource: string, query: Row): Promise<CrudPage<Row>>;
+  findAll(
+    resource: string,
+    query: Row,
+    user?: JwtPayload,
+  ): Promise<CrudPage<Row>>;
   findOne(resource: string, id: string): Promise<Row>;
   update(
     resource: string,
@@ -92,9 +96,11 @@ export abstract class BaseService<
   }
   findAll(...args: Args['findAll']): Promise<List> {
     if (this.baseBinding)
-      return this.baseBinding.engine.findAll(this.baseBinding.resource, {
-        ...(args[0] as Row),
-      }) as Promise<List>;
+      return this.baseBinding.engine.findAll(
+        this.baseBinding.resource,
+        { ...(args[0] as Row) },
+        args[1] as JwtPayload | undefined,
+      ) as Promise<List>;
     return this.repository('findAll').find(
       args[0] as FindManyOptions<Entity> | undefined,
     ) as Promise<List>;

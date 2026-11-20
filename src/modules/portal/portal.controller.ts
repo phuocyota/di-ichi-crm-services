@@ -12,7 +12,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { User } from 'src/common/decorator/user.decorator';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
@@ -33,8 +33,18 @@ import { CreateScoreDto } from '../score/dto/create-score.dto';
 @Controller('portal')
 export class PortalController {
   constructor(private readonly service: PortalService) {}
-  @Get('snapshot') snapshot(@User() user: JwtPayload) {
-    return this.service.snapshot(user);
+  @Get('profile')
+  @ApiOperation({ summary: 'Hồ sơ người dùng cổng giáo viên/học viên' })
+  profile(@User() user: JwtPayload) {
+    return this.service.profile(user);
+  }
+  @Get('records')
+  @ApiOperation({
+    summary:
+      'Bài giảng, quiz, học liệu, điểm danh... của các lớp được phân công, kèm tệp đính kèm',
+  })
+  records(@User() user: JwtPayload) {
+    return this.service.records(user);
   }
   @Post('records') create(@User() u: JwtPayload, @Body() dto: PortalRecordDto) {
     return this.service.saveRecord(u, dto);
@@ -64,12 +74,6 @@ export class PortalController {
     @Body() dto: PortalHomeworkDto,
   ) {
     return this.service.homework(u, dto, id);
-  }
-  @Delete('homework/:id') deleteHomework(
-    @User() u: JwtPayload,
-    @Param('id', ParseUUIDPipe) id: string,
-  ) {
-    return this.service.deleteHomework(u, id);
   }
   @Post('scores') score(@User() u: JwtPayload, @Body() dto: CreateScoreDto) {
     return this.service.saveScore(u, dto);

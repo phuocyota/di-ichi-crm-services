@@ -13,6 +13,20 @@ import {
   ValidateIf,
 } from 'class-validator';
 
+/** Các phần của snapshot portal; dùng nội bộ để chỉ truy vấn phần cần thiết. */
+export type PortalSnapshotSection =
+  | 'courses'
+  | 'students'
+  | 'enrollments'
+  | 'schedules'
+  | 'homework'
+  | 'submissions'
+  | 'scores'
+  | 'certificates'
+  | 'records'
+  | 'notifications'
+  | 'documents';
+
 export class PortalRecordDto {
   @IsUUID() classId!: string;
   @IsIn([

@@ -45,11 +45,11 @@ export class ClassController {
   }
 
   @Get()
-  @Permission('class.read')
+  @Permission('class.read', { portalScoped: true })
   @ApiOperation({ summary: 'Lấy danh sách Lớp học' })
   @ApiOkResponse({ type: ClassListResponseDto })
-  findAll(@Query() query: GetClassDto) {
-    return this.classService.findAll(query);
+  findAll(@Query() query: GetClassDto, @User() user: JwtPayload) {
+    return this.classService.findAll(query, user);
   }
 
   @Get('summary')

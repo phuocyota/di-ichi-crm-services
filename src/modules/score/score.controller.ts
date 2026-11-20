@@ -39,11 +39,11 @@ export class ScoreController {
   }
 
   @Get()
-  @Permission('score.read')
+  @Permission('score.read', { portalScoped: true })
   @ApiOperation({ summary: 'Lấy danh sách Điểm số' })
   @ApiOkResponse({ type: ScoreListResponseDto })
-  findAll(@Query() query: GetScoreDto) {
-    return this.scoreService.findAll(query);
+  findAll(@Query() query: GetScoreDto, @User() user: JwtPayload) {
+    return this.scoreService.findAll(query, user);
   }
 
   @Get(':id')

@@ -47,11 +47,11 @@ export class StudentCertificateController {
   }
 
   @Get()
-  @Permission('studentCertificate.read')
+  @Permission('studentCertificate.read', { portalScoped: true })
   @ApiOperation({ summary: 'Lấy danh sách Chứng chỉ học viên' })
   @ApiOkResponse({ type: StudentCertificateListResponseDto })
-  findAll(@Query() query: GetStudentCertificateDto) {
-    return this.studentCertificateService.findAll(query);
+  findAll(@Query() query: GetStudentCertificateDto, @User() user: JwtPayload) {
+    return this.studentCertificateService.findAll(query, user);
   }
 
   @Get(':id')

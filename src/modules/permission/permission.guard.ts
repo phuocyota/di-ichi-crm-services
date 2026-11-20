@@ -8,7 +8,11 @@ import {
 import { Reflector } from '@nestjs/core';
 import { DataSource } from 'typeorm';
 import { JwtPayload } from 'src/common/interface/jwt-payload.interface';
-import { PERMISSION_KEY, TEACHER_SELF_READ_KEY } from './permission.decorator';
+import {
+  PERMISSION_KEY,
+  PORTAL_SCOPED_READ_KEY,
+  TEACHER_SELF_READ_KEY,
+} from './permission.decorator';
 import { CRM_ENTITY_MAP } from 'src/modules/entities';
 import { UserType } from 'src/common/enum/user-type.enum';
 
@@ -35,6 +39,17 @@ export class PermissionGuard implements CanActivate {
     if (isAdministrator(user?.userType)) return true;
     if (!user) throw new ForbiddenException('Bạn không có quyền truy cập');
 
+    // Giáo viên/học viên đọc danh sách theo phạm vi lớp: CrmService.findAll bắt buộc áp scopeRead hoặc từ chối.
+    if (
+      (user.userType === UserType.TEACHER ||
+        user.userType === UserType.STUDENT) &&
+      request.method === 'GET' &&
+      this.reflector.getAllAndOverride<boolean>(PORTAL_SCOPED_READ_KEY, [
+        context.getHandler(),
+        context.getClass(),
+      ])
+    )
+      return true;
     const teacherSelfRead = this.reflector.getAllAndOverride<boolean>(
       TEACHER_SELF_READ_KEY,
       [context.getHandler(), context.getClass()],

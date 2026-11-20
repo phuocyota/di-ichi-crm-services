@@ -26,6 +26,9 @@ import { DataType, newDb } from 'pg-mem';
 import { DataSource, EntityManager } from 'typeorm';
 import { CRM_ENTITIES, CRM_ENTITY_MAP as E } from '../entities';
 import { PortalService } from './portal.service';
+import { PortalReadScopePolicies } from './portal-read-scope.policy';
+import { CrmService } from 'src/crm/crm.service';
+import { CRM_RESOURCES } from '../resource-definitions';
 import { PortalRecordEntity } from './portal-record.entity';
 import { UserType } from 'src/common/enum/user-type.enum';
 import { UserStatus } from '../user-account/user-account.enum';
@@ -38,6 +41,7 @@ describe('Portal integration: scoped and durable teacher/student workflow', () =
   const previousUploadDir = process.env.PORTAL_UPLOAD_DIR;
   const previousSecret = process.env.JWT_SECRET;
   let db: DataSource,
+    crm: CrmService,
     service: PortalService,
     teacher: JwtPayload,
     student: JwtPayload,
@@ -79,6 +83,8 @@ describe('Portal integration: scoped and durable teacher/student workflow', () =
     await db.initialize();
     installPgMemHttpFunctions(memory, db);
     service = new PortalService(db);
+    crm = new CrmService(db, CRM_RESOURCES, E);
+    new PortalReadScopePolicies(crm);
     const branch = await db
       .getRepository(E.branch)
       .save({ code: 'PORTAL', name: 'Portal', status: 'active' });
@@ -186,18 +192,21 @@ describe('Portal integration: scoped and durable teacher/student workflow', () =
       ),
     ).toBe(0);
     await request(app.getHttpServer() as Server)
-      .get('/portal/snapshot')
+      .get('/portal/profile')
       .expect(401);
     const token = jwt.sign(student, process.env.JWT_SECRET!);
     await request(app.getHttpServer() as Server)
       .get('/portal/snapshot')
       .set('Authorization', `Bearer ${token}`)
+      .expect(404);
+    await request(app.getHttpServer() as Server)
+      .get('/portal/profile')
+      .set('Authorization', `Bearer ${token}`)
       .expect(200)
       .expect((res) => {
-        expect(
-          (res.body as { data: { profile: { name: string } } }).data.profile
-            .name,
-        ).toBe('Student 0');
+        expect((res.body as { data: { name: string } }).data.name).toBe(
+          'Student 0',
+        );
       });
     await request(app.getHttpServer() as Server)
       .post(`/portal/homework/${randomUUID()}/submissions`)
@@ -209,6 +218,29 @@ describe('Portal integration: scoped and durable teacher/student workflow', () =
       .set('Authorization', `Bearer ${token}`)
       .send({ percent: 100 })
       .expect(400);
+  });
+  it('GET /portal/profile và /portal/records trả đúng phần của cổng giáo viên', async () => {
+    const token = jwt.sign(teacher, process.env.JWT_SECRET!);
+    const full = await service.snapshot(teacher);
+    await request(app.getHttpServer() as Server)
+      .get('/portal/profile')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(200)
+      .expect((res) => {
+        expect((res.body as { data: unknown }).data).toEqual(full.profile);
+      });
+    await request(app.getHttpServer() as Server)
+      .get('/portal/records')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(200)
+      .expect((res) => {
+        const data = (res.body as { data: Record<string, unknown> }).data;
+        expect(Object.keys(data).sort()).toEqual(['files', 'records']);
+        expect(data.records).toEqual(JSON.parse(JSON.stringify(full.records)));
+      });
+    await request(app.getHttpServer() as Server)
+      .get('/portal/records')
+      .expect(401);
   });
   it('uploads and downloads actual bytes with authorization and shares only attached submission files', async () => {
     const token = jwt.sign(student, process.env.JWT_SECRET!);
@@ -305,6 +337,12 @@ describe('Portal integration: scoped and durable teacher/student workflow', () =
     expect(
       snapshot.submissions.find((s) => s.id === submission.id)?.score,
     ).toBeNull();
+    // GET /homework-submission của học viên ẩn điểm giống cổng học tập.
+    const ownSubmission = async () =>
+      (
+        await crm.findAll('homeworkSubmission', { size: 100 }, student)
+      ).data.find((s) => s.id === submission.id);
+    expect((await ownSubmission())?.score).toBeNull();
     expect(
       snapshot.records.some((r) =>
         JSON.stringify(r.content).includes('Draft feedback'),
@@ -319,7 +357,11 @@ describe('Portal integration: scoped and durable teacher/student workflow', () =
     expect(
       Number(snapshot.submissions.find((s) => s.id === submission.id)?.score),
     ).toBe(83);
+    expect(Number((await ownSubmission())?.score)).toBe(83);
     expect((await service.snapshot(outsider)).submissions).toEqual([]);
+    expect(
+      (await crm.findAll('homeworkSubmission', { size: 100 }, outsider)).data,
+    ).toEqual([]);
     await expect(
       service.submit(student, homework.id, {
         note: 'Replace graded work',
@@ -428,14 +470,15 @@ describe('Portal integration: scoped and durable teacher/student workflow', () =
       title: 'Edited',
       status: 'closed',
     });
-    await service.deleteHomework(teacher, hw.id);
-    expect(await repo.findOneBy({ id: hw.id })).toBeNull();
-    const used = await service.homework(teacher, dto);
-    await service.submit(student, used.id, { fileIds: [], note: 'Submitted' });
-    await expect(
-      service.deleteHomework(teacher, used.id),
-    ).rejects.toMatchObject({ status: 400 });
-    expect(await repo.findOneBy({ id: used.id })).not.toBeNull();
+    // Route xóa bài tập của portal đã bỏ.
+    await request(app.getHttpServer() as Server)
+      .delete(`/portal/homework/${hw.id}`)
+      .set(
+        'Authorization',
+        `Bearer ${jwt.sign(teacher, process.env.JWT_SECRET!)}`,
+      )
+      .expect(404);
+    expect(await repo.findOneBy({ id: hw.id })).not.toBeNull();
   });
   it.each(['initial-homework', 'locked-homework', 'locked-submission'])(
     'returns HTTP 404 without grading when data disappears at %s',
@@ -625,11 +668,15 @@ describe('Portal integration: scoped and durable teacher/student workflow', () =
       lessonProgress: { answered: 2, score: 50 },
     });
     expect(JSON.stringify(snapshot)).not.toContain('"snapshot"');
+    // GET /homework của học viên trả cùng giáo án/tiến độ như cổng học tập.
+    const listed = await crm.findAll('homework', { size: 100 }, student);
+    expect(listed.data.find((h) => h.id === assigned.id)).toMatchObject({
+      lessonPlanId: source.id,
+      lessonProgress: { answered: 2, score: 50 },
+    });
+    expect(JSON.stringify(listed)).not.toContain('"snapshot"');
     await expect(
       service.submit(student, assigned.id, { fileIds: [], note: 'Bypass' }),
-    ).rejects.toMatchObject({ status: 400 });
-    await expect(
-      service.deleteHomework(teacher, assigned.id),
     ).rejects.toMatchObject({ status: 400 });
     await expect(workflow.get(outsider, assigned.id)).rejects.toMatchObject({
       status: 403,

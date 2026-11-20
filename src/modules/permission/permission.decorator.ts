@@ -2,11 +2,17 @@ import { applyDecorators, SetMetadata } from '@nestjs/common';
 
 export const PERMISSION_KEY = 'crm_permission';
 export const TEACHER_SELF_READ_KEY = 'crm_teacher_self_read';
+export const PORTAL_SCOPED_READ_KEY = 'crm_portal_scoped_read';
 export const Permission = (
   permission: string,
-  options: { teacherSelfRead?: boolean } = {},
+  options: {
+    teacherSelfRead?: boolean;
+    /** GET danh sách cho giáo viên/học viên: engine lọc theo lớp của họ qua ResourcePolicy.scopeRead. */
+    portalScoped?: boolean;
+  } = {},
 ) =>
   applyDecorators(
     SetMetadata(PERMISSION_KEY, permission),
     SetMetadata(TEACHER_SELF_READ_KEY, options.teacherSelfRead === true),
+    SetMetadata(PORTAL_SCOPED_READ_KEY, options.portalScoped === true),
   );

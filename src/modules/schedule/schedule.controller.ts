@@ -47,11 +47,11 @@ export class ScheduleController {
   }
 
   @Get()
-  @Permission('schedule.read')
+  @Permission('schedule.read', { portalScoped: true })
   @ApiOperation({ summary: 'Lấy danh sách Buổi học' })
   @ApiOkResponse({ type: ScheduleListResponseDto })
-  findAll(@Query() query: GetScheduleDto) {
-    return this.scheduleService.findAll(query);
+  findAll(@Query() query: GetScheduleDto, @User() user: JwtPayload) {
+    return this.scheduleService.findAll(query, user);
   }
 
   @Get('summary')

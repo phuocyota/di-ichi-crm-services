@@ -116,11 +116,11 @@ export class StudentController {
   }
 
   @Get()
-  @Permission('student.read')
+  @Permission('student.read', { portalScoped: true })
   @ApiOperation({ summary: 'Lấy danh sách Học viên' })
   @ApiOkResponse({ type: StudentListResponseDto })
-  findAll(@Query() query: GetStudentDto) {
-    return this.studentService.findAll(query);
+  findAll(@Query() query: GetStudentDto, @User() user: JwtPayload) {
+    return this.studentService.findAll(query, user);
   }
 
   @Get('summary')

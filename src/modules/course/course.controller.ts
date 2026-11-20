@@ -39,11 +39,11 @@ export class CourseController {
   }
 
   @Get()
-  @Permission('course.read')
+  @Permission('course.read', { portalScoped: true })
   @ApiOperation({ summary: 'Lấy danh sách Khóa học' })
   @ApiOkResponse({ type: CourseListResponseDto })
-  findAll(@Query() query: GetCourseDto) {
-    return this.courseService.findAll(query);
+  findAll(@Query() query: GetCourseDto, @User() user: JwtPayload) {
+    return this.courseService.findAll(query, user);
   }
 
   @Get(':id')

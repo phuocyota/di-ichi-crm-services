@@ -48,7 +48,10 @@ const c=new Client({host:process.env.DB_HOST,port:Number(process.env.DB_PORT||54
  const payload=await login.json();const session=payload.data??payload;
  if(!login.ok||!session.accessToken){console.log(JSON.stringify({liveLoginVerified:false,status:login.status,message:payload.error?.message||payload.message}));return}
  assert.equal(session.userType,'TEACHER');assert.equal(session.branchId,branch.id);
- const snapshot=await fetch(api+'/portal/snapshot',{headers:{Authorization:'Bearer '+session.accessToken},signal:AbortSignal.timeout(15000)});
- const data=await snapshot.json();const portal=data.data??data;
- console.log(JSON.stringify({liveLoginVerified:true,userType:session.userType,branchId:session.branchId,portalSnapshotStatus:snapshot.status,portalProfile:snapshot.ok?portal.profile:null,assignedClasses:snapshot.ok?portal.classes.length:null,message:snapshot.ok?undefined:data.error?.message||data.message},null,2));
+ // Cổng giáo viên: hồ sơ qua /portal/profile, lớp được phân công qua GET /class (đã lọc theo phạm vi).
+ const auth={headers:{Authorization:'Bearer '+session.accessToken},signal:AbortSignal.timeout(15000)};
+ const profileRes=await fetch(api+'/portal/profile',auth);const profileBody=await profileRes.json();
+ const snapshot=await fetch(api+'/class?size=100',auth);
+ const data=await snapshot.json();const page=data.data??data;
+ console.log(JSON.stringify({liveLoginVerified:true,userType:session.userType,branchId:session.branchId,portalProfileStatus:profileRes.status,portalProfile:profileRes.ok?(profileBody.data??profileBody):null,assignedClasses:snapshot.ok?page.total:null,message:snapshot.ok?undefined:data.error?.message||data.message},null,2));
 }catch(e){if(!committed)await c.query('ROLLBACK').catch(()=>{});console.error(JSON.stringify({committed,error:e.message}));process.exitCode=1}finally{await c.end()}})();

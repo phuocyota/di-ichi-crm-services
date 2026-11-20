@@ -7,6 +7,7 @@ import { CrmService } from 'src/crm/crm.service';
 import { AuditLogCleanup } from './audit-log/resource-cleanup';
 import { AuthSessionResourcePolicy } from './auth-session/auth-session-resource.policy';
 import { ClassOperationsService } from './class/class-operations.service';
+import { PortalReadScopePolicies } from './portal/portal-read-scope.policy';
 import { CRM_ENTITY_MAP } from './entities';
 import { FinanceResourcePolicy } from './finance-transaction/finance-resource.policy';
 import { MessageRecipientCleanup } from './message-recipient/resource-cleanup';
@@ -35,6 +36,7 @@ const engine = CrmModule.register(CRM_RESOURCES, CRM_ENTITY_MAP);
     FinanceResourcePolicy,
     ScoreResourcePolicy,
     ReceiptResourcePolicy,
+    PortalReadScopePolicies,
     AuditLogCleanup,
     MessageRecipientCleanup,
     PermissionSeedService,

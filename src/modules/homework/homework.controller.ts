@@ -45,11 +45,11 @@ export class HomeworkController {
   }
 
   @Get()
-  @Permission('homework.read')
+  @Permission('homework.read', { portalScoped: true })
   @ApiOperation({ summary: 'Lấy danh sách Bài tập' })
   @ApiOkResponse({ type: HomeworkListResponseDto })
-  findAll(@Query() query: GetHomeworkDto) {
-    return this.homeworkService.findAll(query);
+  findAll(@Query() query: GetHomeworkDto, @User() user: JwtPayload) {
+    return this.homeworkService.findAll(query, user);
   }
 
   @Get(':id')

@@ -1,3 +1,4 @@
+import { UserType } from 'src/common/enum/user-type.enum';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
@@ -49,8 +50,10 @@ export class StudentService extends BaseService<
     );
   }
 
-  async findAll(query: GetStudentDto) {
-    const page = await super.findAll({ ...query });
+  async findAll(query: GetStudentDto, user?: JwtPayload) {
+    const page = await super.findAll({ ...query }, user);
+    // Giáo viên chỉ nhận các cột được phép; không kèm thông tin tài khoản học viên.
+    if (user?.userType === UserType.TEACHER) return page;
     return { ...page, data: await this.withAccountInfo(page.data) };
   }
 

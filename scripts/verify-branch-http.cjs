@@ -483,16 +483,21 @@ const {
     );
     checks++;
     const teacher = await login(teacherUser.email);
-    const portal = await get('/portal/snapshot', teacher);
-    assert.equal(portal.status, 200, JSON.stringify(portal.body));
+    // Cổng giáo viên đọc qua GET CRUD theo phạm vi lớp được phân công (/portal/snapshot đã bỏ).
+    assert.equal((await get('/portal/snapshot', teacher)).status, 404);
+    const teacherClasses = await get('/class?size=100', teacher);
+    assert.equal(teacherClasses.status, 200, JSON.stringify(teacherClasses.body));
     assert.deepEqual(
-      portal.body.data.classes.map((c) => c.id),
+      teacherClasses.body.data.data.map((c) => c.id),
       [branches.A.cls.id],
     );
+    const teacherStudents = await get('/student?size=100', teacher);
+    assert.equal(teacherStudents.status, 200, JSON.stringify(teacherStudents.body));
     assert.deepEqual(
-      portal.body.data.students.map((s) => s.id),
+      teacherStudents.body.data.data.map((s) => s.id),
       [branches.A.student.id],
     );
+    assert.equal(teacherStudents.body.data.data[0].phone, undefined);
     checks++;
     assert.equal(
       (
@@ -526,6 +531,7 @@ const {
         .patch('/portal/submissions/' + sub.id + '/grade')
         .auth(session.accessToken, { type: 'bearer' })
         .send({ score: 81, note: 'Nhận xét', returned: false });
+    // Route xóa bài tập của portal đã bỏ: mọi lời gọi trả 404 và không xóa dữ liệu.
     const removeHomework = (hw, session = teacher) =>
       request(http)
         .delete('/portal/homework/' + hw.id)
@@ -544,15 +550,15 @@ const {
     const protectedDeletion = await removeHomework(ownHomework);
     assert.equal(
       protectedDeletion.status,
-      400,
+      404,
       JSON.stringify(protectedDeletion.body),
     );
     const unusedHomework = await fixtureHomework(branches.A, 'Unused homework');
     const removed = await removeHomework(unusedHomework);
-    assert.equal(removed.status, 200, JSON.stringify(removed.body));
+    assert.equal(removed.status, 404, JSON.stringify(removed.body));
     assert.equal(
       await db.getRepository(E.homework).countBy({ id: unusedHomework.id }),
-      0,
+      1,
     );
     checks += 3;
     const foreignHomework = await fixtureHomework(
@@ -830,13 +836,12 @@ const {
       await db.getRepository(E.schedule).countBy({ classId: plannedId }),
       2,
     );
-    const teacherAfter = await get('/portal/snapshot', teacher);
-    assert.equal(teacherAfter.status, 200, JSON.stringify(teacherAfter.body));
-    assert.equal(
-      teacherAfter.body.data.schedules.filter((s) => s.classId === plannedId)
-        .length,
-      2,
+    const teacherAfter = await get(
+      '/schedule?size=100&classId=' + plannedId,
+      teacher,
     );
+    assert.equal(teacherAfter.status, 200, JSON.stringify(teacherAfter.body));
+    assert.equal(teacherAfter.body.data.data.length, 2);
     const alertsAfter = await get('/workspace/schedule-alerts');
     assert.ok(
       !alertsAfter.body.data.some((alert) => alert.classId === plannedId),
@@ -1170,7 +1175,7 @@ const {
       unassignedBranch,
     );
     assert.equal((await gradeHomework(unassignedSubmission)).status, 403);
-    assert.equal((await removeHomework(unassignedHomework)).status, 403);
+    assert.equal((await removeHomework(unassignedHomework)).status, 404);
     const studentSession = studentLogin.body.data;
     assert.equal(
       (await gradeHomework(unassignedSubmission, studentSession)).status,
@@ -1178,7 +1183,7 @@ const {
     );
     assert.equal(
       (await removeHomework(unassignedHomework, studentSession)).status,
-      403,
+      404,
     );
     checks += 4;
     // Homework lesson workflow: real HTTP, RLS and the migration's new schema.
@@ -1349,15 +1354,15 @@ const {
           .delete('/portal/homework/' + homeworkId)
           .auth(teacher.accessToken, { type: 'bearer' })
       ).status,
-      400,
+      404,
     );
-    const ownSnapshot = (await get('/portal/snapshot', pupil)).body.data;
+    const ownHomeworkList = (await get('/homework?size=100', pupil)).body.data;
     assert.equal(
-      ownSnapshot.homework.find((h) => h.id === homeworkId).lessonProgress
+      ownHomeworkList.data.find((h) => h.id === homeworkId).lessonProgress
         .score,
       50,
     );
-    assert.equal(JSON.stringify(ownSnapshot).includes('"snapshot"'), false);
+    assert.equal(JSON.stringify(ownHomeworkList).includes('"snapshot"'), false);
     // Changing the source or withdrawing it leaves the assigned snapshot usable.
     source.content.plan.blocks[0].answer = 0;
     source.content.status = 'draft';

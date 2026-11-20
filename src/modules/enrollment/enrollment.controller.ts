@@ -45,11 +45,11 @@ export class EnrollmentController {
   }
 
   @Get()
-  @Permission('enrollment.read')
+  @Permission('enrollment.read', { portalScoped: true })
   @ApiOperation({ summary: 'Lấy danh sách Ghi danh' })
   @ApiOkResponse({ type: EnrollmentListResponseDto })
-  findAll(@Query() query: GetEnrollmentDto) {
-    return this.enrollmentService.findAll(query);
+  findAll(@Query() query: GetEnrollmentDto, @User() user: JwtPayload) {
+    return this.enrollmentService.findAll(query, user);
   }
 
   @Get(':id')
