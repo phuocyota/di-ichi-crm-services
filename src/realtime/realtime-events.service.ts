@@ -18,7 +18,8 @@ export interface ClassroomChange {
     | 'classroom:started'
     | 'classroom:ended'
     | 'classroom:permission-changed'
-    | 'classroom:participant-kicked';
+    | 'classroom:participant-kicked'
+    | 'classroom:admission-changed';
   scheduleId: string;
   [key: string]: unknown;
 }
@@ -115,6 +116,7 @@ export class RealtimeEvents
                 'classroom:ended',
                 'classroom:permission-changed',
                 'classroom:participant-kicked',
+                'classroom:admission-changed',
               ].includes(change.event)
             )
               this.classroom.next(change);

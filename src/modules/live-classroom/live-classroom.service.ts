@@ -801,6 +801,11 @@ export class LiveClassroomService extends BaseService {
         participant.admissionDecidedAt = new Date();
         participant.admissionDecidedBy = actor.userId;
         await m.save(participant);
+        // Báo học sinh đang ở màn "đã bị mời ra" và giáo viên khác; chỉ phát sau commit.
+        await this.notify(m, 'classroom:admission-changed', scheduleId, {
+          studentId,
+          admissionStatus: participant.admissionStatus,
+        });
         return { studentId, admissionStatus: participant.admissionStatus };
       },
     );
@@ -881,6 +886,9 @@ export class LiveClassroomService extends BaseService {
         meetingStarted: activeScheduleIds.has(schedule.id),
         canStart: availability.canJoin,
         startReason: availability.joinReason,
+        // Client tự hẹn giờ tải lại đúng mốc mở/đóng lớp thay vì polling.
+        joinAvailableAt: availability.joinAvailableAt,
+        joinClosesAt: availability.joinClosesAt,
       };
     });
   }

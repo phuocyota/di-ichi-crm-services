@@ -123,6 +123,23 @@ describe('LiveClassroomGateway', () => {
     });
     gateway.onModuleDestroy();
   });
+  it('chuyển tiếp classroom:admission-changed và xóa cache truy cập của buổi học', () => {
+    const { gateway, events, service, to, emit } = setup();
+    gateway.onModuleInit();
+    const change = { studentId: 'student-1', admissionStatus: 'admitted' };
+    events.classroom.next({
+      event: 'classroom:admission-changed',
+      scheduleId,
+      ...change,
+    });
+    expect(service.invalidateOnlineAccess).toHaveBeenCalledWith(scheduleId);
+    expect(to).toHaveBeenCalledWith(`schedule:${scheduleId}`);
+    expect(emit).toHaveBeenCalledWith('classroom:admission-changed', {
+      scheduleId,
+      ...change,
+    });
+    gateway.onModuleDestroy();
+  });
   it('rejects revoked authentication on every interaction', async () => {
     const { gateway, client, auth, join } = setup();
     auth.authenticateToken.mockRejectedValue(new Error('revoked'));
