@@ -432,6 +432,43 @@ describe('LiveClassroomService integration', () => {
       permissions: expect.objectContaining({ canUseMic: false }),
     });
   });
+  it('giữ ràng buộc điều khiển bảng bao hàm viết bảng', async () => {
+    const teacher = { userId: teacherUserId, userType: UserType.TEACHER };
+    await expect(
+      service.updateStudentPermissions(
+        scheduleId,
+        studentId,
+        { canControlBoard: true },
+        teacher,
+      ),
+    ).resolves.toMatchObject({
+      permissions: expect.objectContaining({
+        canWriteBoard: true,
+        canControlBoard: true,
+      }),
+    });
+    await expect(
+      service.updateStudentPermissions(
+        scheduleId,
+        studentId,
+        { canWriteBoard: false },
+        teacher,
+      ),
+    ).resolves.toMatchObject({
+      permissions: expect.objectContaining({
+        canWriteBoard: false,
+        canControlBoard: false,
+      }),
+    });
+    await expect(
+      service.updateStudentPermissions(
+        scheduleId,
+        studentId,
+        { canWriteBoard: false, canControlBoard: true },
+        teacher,
+      ),
+    ).rejects.toMatchObject({ status: 400 });
+  });
   it('preserves the join window and cancelled schedule rules', async () => {
     const repo = dataSource.getRepository(CRM_ENTITY_MAP.schedule);
     const original = await repo.findOneByOrFail({ id: scheduleId });

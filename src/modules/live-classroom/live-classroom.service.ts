@@ -1103,31 +1103,33 @@ export class LiveClassroomService extends BaseService {
         createdBy: user.userId,
       });
     }
-    Object.assign(entity, dto, { updatedBy: user.userId });
-    if (onlineManagedEnabled()) {
-      return this.liveKitSessionStore.phase(async (m) => {
-        const saved = await m
-          .getRepository(ClassroomParticipantPermissionEntity)
-          .save(entity);
-        const permissions = this.toPermissions(saved),
-          identity = this.identity(account.id);
-        const roomName = await this.managedRoomName(scheduleId);
-        afterOnlineCommit(m.queryRunner!, () =>
-          this.updateConnectedParticipant(
-            scheduleId,
-            identity,
-            permissions,
-            roomName,
-          ),
-        );
-        return { scheduleId, identity, permissions };
-      });
+    if (dto.canControlBoard === true && dto.canWriteBoard === false) {
+      throw new BadRequestException(
+        'Quyền điều khiển bảng yêu cầu quyền viết bảng',
+      );
     }
-    const saved = await this.permissionRepo.save(entity);
-    const permissions = this.toPermissions(saved);
-    const identity = this.identity(account.id);
-    await this.updateConnectedParticipant(scheduleId, identity, permissions);
-    return { scheduleId, identity, permissions };
+    Object.assign(entity, dto, { updatedBy: user.userId });
+    // Điều khiển bảng bao hàm viết bảng: bật điều khiển thì bật viết, tắt viết thì tắt điều khiển.
+    if (dto.canControlBoard === true) entity.canWriteBoard = true;
+    if (dto.canWriteBoard === false) entity.canControlBoard = false;
+    // Cả hai chế độ đều chỉ gọi LiveKit sau outer commit, không giữ khóa dòng khi gọi ra ngoài.
+    return this.liveKitSessionStore.phase(async (m) => {
+      const saved = await m
+        .getRepository(ClassroomParticipantPermissionEntity)
+        .save(entity);
+      const permissions = this.toPermissions(saved),
+        identity = this.identity(account.id);
+      const roomName = await this.managedRoomName(scheduleId);
+      afterOnlineCommit(m.queryRunner!, () =>
+        this.updateConnectedParticipant(
+          scheduleId,
+          identity,
+          permissions,
+          roomName,
+        ),
+      );
+      return { scheduleId, identity, permissions };
+    });
   }
 
   async authorizeSchedule(

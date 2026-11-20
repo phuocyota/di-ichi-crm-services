@@ -17,6 +17,10 @@ import { Subscription } from 'rxjs';
 import { Server, Socket } from 'socket.io';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { LiveClassroomService } from './live-classroom.service';
+import type { ClassroomPermissions } from './live-classroom.types';
+
+/** Thời gian cache quyền bảng theo socket; chỉ dùng khi LISTEN khỏe. */
+const BOARD_ACCESS_TTL_MS = 1000;
 
 interface ClassroomSocketData {
   user?: JwtPayload;
@@ -48,6 +52,10 @@ export class LiveClassroomGateway
 
   private readonly subscriptions = new Subscription();
   private readonly expiry = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly boardAccess = new Map<
+    string,
+    { until: number; userId: string; permissions: ClassroomPermissions }
+  >();
   constructor(
     private readonly service: LiveClassroomService,
     private readonly auth: AuthGuard,
@@ -59,12 +67,14 @@ export class LiveClassroomGateway
     this.subscriptions.add(
       this.events.availability.subscribe((ready) => {
         this.service.setOnlineAccessCacheReady(ready);
+        this.boardAccess.clear();
         this.server?.local.emit('classroom:transport-status', { ready });
       }),
     );
     this.subscriptions.add(
       this.events.classroom.subscribe(({ event, ...data }) => {
         this.service.invalidateOnlineAccess(data.scheduleId);
+        this.invalidateBoardAccess(data.scheduleId);
         this.server?.local
           .to(this.service.socketRoom(data.scheduleId))
           .emit(event, data);
@@ -75,6 +85,7 @@ export class LiveClassroomGateway
     this.subscriptions.unsubscribe();
     for (const timer of this.expiry.values()) clearTimeout(timer);
     this.expiry.clear();
+    this.boardAccess.clear();
   }
   async handleConnection(client: AuthenticatedSocket) {
     try {
@@ -107,6 +118,8 @@ export class LiveClassroomGateway
     clearTimeout(this.expiry.get(client.id));
     this.expiry.delete(client.id);
     const data = this.socketData(client);
+    for (const key of this.boardAccess.keys())
+      if (key.endsWith(`:${client.id}`)) this.boardAccess.delete(key);
     for (const scheduleId of data.schedules ?? []) {
       client
         .to(this.service.socketRoom(scheduleId))
@@ -337,11 +350,10 @@ export class LiveClassroomGateway
     payload: ScheduleEvent,
     requiresControl: boolean,
   ) {
-    const user = await this.requireUser(client);
     const scheduleId = this.requireScheduleId(payload?.scheduleId);
-    const { actor } = await this.safeAuthorize(scheduleId, user);
-    const permissions = await this.transactions.run(user.branchId!, () =>
-      this.service.getPermissions(scheduleId, actor),
+    const { userId, permissions } = await this.resolveBoardAccess(
+      client,
+      scheduleId,
     );
     const allowed = requiresControl
       ? permissions.canControlBoard
@@ -354,11 +366,45 @@ export class LiveClassroomGateway
       throw new WsException('Dữ liệu bảng vượt giới hạn');
     const event = {
       scheduleId,
-      userId: actor.userId,
+      userId,
       data: payload.data,
     };
     client.to(this.service.socketRoom(scheduleId)).emit(eventName, event);
     return event;
+  }
+
+  /**
+   * Sự kiện bảng (nhất là con trỏ) đến dày đặc: cache xác thực + quyền theo socket trong thời gian ngắn.
+   * Cache bị xóa khi có sự kiện lớp (đổi quyền, mời ra, kết thúc) hoặc khi mất LISTEN.
+   */
+  private async resolveBoardAccess(
+    client: AuthenticatedSocket,
+    scheduleId: string,
+  ) {
+    const key = `${scheduleId}:${client.id}`;
+    const cached = this.boardAccess.get(key);
+    if (cached && cached.until > Date.now()) return cached;
+    this.boardAccess.delete(key);
+    const user = await this.requireUser(client);
+    const { actor } = await this.safeAuthorize(scheduleId, user);
+    const permissions = await this.transactions.run(user.branchId!, () =>
+      this.service.getPermissions(scheduleId, actor),
+    );
+    const access = {
+      until: Date.now() + BOARD_ACCESS_TTL_MS,
+      userId: actor.userId,
+      permissions,
+    };
+    if (this.events.ready && client.connected) {
+      if (this.boardAccess.size >= 10000) this.boardAccess.clear();
+      this.boardAccess.set(key, access);
+    }
+    return access;
+  }
+
+  private invalidateBoardAccess(scheduleId: string) {
+    for (const key of this.boardAccess.keys())
+      if (key.startsWith(scheduleId + ':')) this.boardAccess.delete(key);
   }
 
   private async requireUser(client: AuthenticatedSocket): Promise<JwtPayload> {

@@ -179,4 +179,39 @@ describe('LiveClassroomGateway', () => {
     ).rejects.toThrow('Bạn không có quyền');
     expect(emit).not.toHaveBeenCalled();
   });
+  it('cache quyền bảng theo socket và làm mới khi quyền thay đổi', async () => {
+    const { gateway, client, service, auth, events, permissions, emit } =
+      setup();
+    gateway.onModuleInit();
+    Object.assign(permissions, { canWriteBoard: true });
+    await gateway.pointer(client, { scheduleId, data: { x: 1 } });
+    await gateway.pointer(client, { scheduleId, data: { x: 2 } });
+    expect(auth.authenticateToken).toHaveBeenCalledTimes(1);
+    expect(service.getPermissions).toHaveBeenCalledTimes(1);
+    expect(emit).toHaveBeenCalledTimes(2);
+
+    service.getPermissions.mockResolvedValue({
+      canWriteBoard: false,
+      canControlBoard: false,
+    });
+    events.classroom.next({
+      event: 'classroom:permission-changed',
+      scheduleId,
+    });
+    emit.mockClear();
+    await expect(
+      gateway.pointer(client, { scheduleId, data: { x: 3 } }),
+    ).rejects.toThrow('Bạn không có quyền');
+    expect(emit).not.toHaveBeenCalled();
+    expect(service.getPermissions).toHaveBeenCalledTimes(2);
+    gateway.onModuleDestroy();
+  });
+  it('không cache quyền bảng khi LISTEN chưa sẵn sàng', async () => {
+    const { gateway, client, service, events, permissions } = setup();
+    events.ready = false;
+    Object.assign(permissions, { canWriteBoard: true });
+    await gateway.pointer(client, { scheduleId, data: { x: 1 } });
+    await gateway.pointer(client, { scheduleId, data: { x: 2 } });
+    expect(service.getPermissions).toHaveBeenCalledTimes(2);
+  });
 });
