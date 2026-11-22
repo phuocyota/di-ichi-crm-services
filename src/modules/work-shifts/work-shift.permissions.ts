@@ -19,6 +19,17 @@ export const HR_SCHEDULER_ROLE = {
   permissions: [WORK_SHIFT_READ_PERMISSION, WORK_SHIFT_ASSIGN_PERMISSION],
 };
 
+/**
+ * Vai trò toàn cục nhân sự phân lịch mọi chi nhánh trên HRM.
+ * Không nằm trong danh sách vai trò đọc được theo chi nhánh (RLS) nên chỉ SUPER_ADMIN gán được;
+ * quyền liên chi nhánh chỉ công nhận bản ghi vai trò toàn cục (`scope_branch_id IS NULL`).
+ */
+export const SUPER_HRM_ROLE = {
+  code: 'super_hrm',
+  name: 'Nhân sự phân lịch toàn hệ thống',
+  permissions: [WORK_SHIFT_READ_PERMISSION, WORK_SHIFT_ASSIGN_PERMISSION],
+};
+
 export const WORK_SHIFT_PERMISSION_GROUPS = [
   { key: 'workShift', label: 'Ca làm' },
 ];

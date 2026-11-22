@@ -1,3 +1,4 @@
+import type { BranchTransactionService } from 'src/common/branch-scope/branch-transaction.service';
 import { NotImplementedException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { DataSource, type EntityManager } from 'typeorm';
@@ -46,6 +47,9 @@ it('keeps WorkShiftsService a workflow-only BaseService without changing authori
       getRepository: () => ({ createQueryBuilder: () => query }),
     } as unknown as DataSource,
     new WorkRosterService(),
+    {
+      hasGrant: () => false,
+    } as unknown as BranchTransactionService,
   );
   expect(service).toBeInstanceOf(BaseService);
   const branchId = randomUUID();

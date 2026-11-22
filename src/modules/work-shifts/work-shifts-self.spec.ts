@@ -56,6 +56,8 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
     noPermission: JwtPayload,
     viewer: JwtPayload,
     otherBranchScheduler: JwtPayload,
+    superHrm: JwtPayload,
+    otherBranchId: string,
     employeeStaffId: string,
     otherStaffId: string;
   let now = Date.parse('2026-11-23T07:10:00+07:00');
@@ -196,7 +198,7 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
     await db
       .getRepository(E.staff)
       .update(other.staffId, { positionId: careDesk.id });
-    const otherBranchId = (
+    otherBranchId = (
       await db
         .getRepository(E.branch)
         .save({ code: 'WS2', name: 'Other Branch', status: 'active' })
@@ -219,6 +221,31 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
       .save({ userId: outsiderAccount.id, roleId: scheduler.id });
     otherBranchScheduler = {
       userId: outsiderAccount.id,
+      userType: UserType.KINH_DOANH,
+      branchId: otherBranchId,
+    };
+    // super_hrm thuộc cơ sở khác nhưng được phân lịch mọi cơ sở.
+    const hrmStaff = await db.getRepository(E.staff).save({
+      code: 'SUPERHRM',
+      branchId: otherBranchId,
+      name: 'SUPERHRM',
+      type: 'KINH_DOANH',
+      status: 'active',
+    });
+    const hrmAccount = await db.getRepository(E.userAccount).save({
+      staffId: hrmStaff.id,
+      email: 'super-hrm@example.test',
+      status: UserStatus.ACTIVE,
+      passwordHash: 'not-used-for-login',
+    });
+    const superHrmRole = await db
+      .getRepository(E.role)
+      .findOneByOrFail({ code: 'super_hrm' });
+    await db
+      .getRepository(E.userRole)
+      .save({ userId: hrmAccount.id, roleId: superHrmRole.id });
+    superHrm = {
+      userId: hrmAccount.id,
       userType: UserType.KINH_DOANH,
       branchId: otherBranchId,
     };
@@ -484,6 +511,73 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
         ],
       })
       .expect(403);
+  });
+
+  it('super_hrm xem và phân lịch được cơ sở khác cơ sở của tài khoản', async () => {
+    const list = (
+      (await http()
+        .get('/work-shifts/branches')
+        .set('Authorization', token(superHrm))
+        .expect(200)) as Body<{
+        allBranches: boolean;
+        branches: { id: string }[];
+      }>
+    ).body.data;
+    expect(list.allBranches).toBe(true);
+    expect(list.branches.map((b) => b.id).sort()).toEqual(
+      [branchId, otherBranchId].sort(),
+    );
+    const own = (
+      (await http()
+        .get('/work-shifts/branches')
+        .set('Authorization', token(otherBranchScheduler))
+        .expect(200)) as Body<{
+        allBranches: boolean;
+        branches: { id: string }[];
+      }>
+    ).body.data;
+    expect(own.allBranches).toBe(false);
+    expect(own.branches.map((b) => b.id)).toEqual([otherBranchId]);
+
+    const snapshot = (
+      (await http()
+        .get(`/work-shifts/branches/${branchId}`)
+        .set('Authorization', token(superHrm))
+        .expect(200)) as Body<AdminSnapshot & { canAssign: boolean }>
+    ).body.data;
+    expect(snapshot.canAssign).toBe(true);
+    await http()
+      .get(`/work-shifts/branches/${branchId}/employees`)
+      .set('Authorization', token(superHrm))
+      .expect(200);
+    const next = (
+      (await http()
+        .post(`/work-shifts/branches/${branchId}/employee-assignments`)
+        .set('Authorization', token(superHrm))
+        .send({
+          revision: snapshot.revision,
+          assignments: [
+            {
+              personId: otherStaffId,
+              date: '2026-11-26',
+              shiftId: `${branchId}-evening`,
+              employeeType: 'cskh',
+            },
+          ],
+        })
+        .expect(201)) as Body<AdminSnapshot>
+    ).body.data;
+    expect(next.revision).toBe(snapshot.revision + 1);
+    expect(
+      next.roster.assignments.some(
+        (a) => a.personId === otherStaffId && a.date === '2026-11-26',
+      ),
+    ).toBe(true);
+    const audit = await db.getRepository(E.auditLog).findOneOrFail({
+      where: { entityType: 'work-shifts', createdBy: superHrm.userId },
+    });
+    expect(audit.scopeBranchId).toBe(branchId);
+    expect(audit.actorUserId).toBeNull();
   });
 
   it('super_admin không tự có quyền phân lịch qua seed', async () => {

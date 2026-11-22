@@ -35,9 +35,10 @@ export class WorkRosterService extends BaseService {
     shifts: { id: string }[],
     auditAction = 'Cập nhật phân lịch / chấm công',
     /** `selfAssignmentId`: lịch mà luồng tự chấm công của server đang ghi bản ghi `self`. */
-    options: { selfAssignmentId?: string } = {},
+    /** `branchId`: cơ sở của roster (super_hrm phân lịch cơ sở khác cơ sở của tài khoản). */
+    options: { selfAssignmentId?: string; branchId?: string } = {},
   ): Promise<WorkRosterSnapshot> {
-    const branchId = user.branchId!;
+    const branchId = options.branchId ?? user.branchId!;
     const fail = () => {
       throw new BadRequestException('Phân lịch hoặc chấm công không hợp lệ.');
     };

@@ -36,6 +36,9 @@ const { WorkspaceRecordEntity } = require('../src/modules/workspace/workspace-re
     const assignPermission = await db.getRepository(E.permission).save({ code: 'workShift.assign', name: 'Phân nhân viên vào ca làm (HRM)' });
     const schedulerRole = await db.getRepository(E.role).save({ code: 'hr_scheduler', name: 'Nhân sự phân lịch' });
     await db.getRepository(E.rolePermission).save({ roleId: schedulerRole.id, permissionId: assignPermission.id });
+    // super_hrm: vai trò toàn cục, tài khoản thuộc cơ sở B nhưng phân lịch được mọi cơ sở.
+    const superHrmRole = await db.getRepository(E.role).save({ code: 'super_hrm', name: 'Nhân sự phân lịch toàn hệ thống' });
+    await db.getRepository(E.rolePermission).save({ roleId: superHrmRole.id, permissionId: assignPermission.id });
     for (const suffix of ['A', 'B']) {
       const branch = await db.getRepository(E.branch).save({ code: suffix, name: suffix, status: 'active' });
       for (const type of ['ADMIN', 'TEACHER']) {
@@ -48,6 +51,13 @@ const { WorkspaceRecordEntity } = require('../src/modules/workspace/workspace-re
       const viewerAccount = await db.getRepository(E.userAccount).save({ scopeBranchId: branch.id, staffId: viewerStaff.id, email: suffix + 'VIEWER@test.local', passwordHash: 'unused', status: 'ACTIVE' });
       fixtures[suffix + 'VIEWER'] = jwt.sign({ userId: viewerAccount.id, userType: 'ADMIN', branchId: branch.id, tokenVersion: 0 }, process.env.JWT_SECRET);
       fixtures[suffix] = branch.id;
+      if (suffix === 'B') {
+        const hrmStaff = await db.getRepository(E.staff).save({ scopeBranchId: branch.id, branchId: branch.id, code: 'BSUPERHRM', name: 'Super HRM', type: 'KINH_DOANH', status: 'active' });
+        const hrmAccount = await db.getRepository(E.userAccount).save({ scopeBranchId: branch.id, staffId: hrmStaff.id, email: 'BSUPERHRM@test.local', passwordHash: 'unused', status: 'ACTIVE' });
+        await db.getRepository(E.userRole).save({ scopeBranchId: branch.id, userId: hrmAccount.id, roleId: superHrmRole.id });
+        fixtures.BSUPERHRM = jwt.sign({ userId: hrmAccount.id, userType: 'KINH_DOANH', branchId: branch.id, tokenVersion: 0 }, process.env.JWT_SECRET);
+        fixtures.BSUPERHRM_USER = hrmAccount.id;
+      }
       fixtures[suffix + 'EMPLOYEES'] = [];
       for (let i = 0; i < 2; i++) {
         const staff = await db.getRepository(E.staff).save({ scopeBranchId: branch.id, branchId: branch.id, code: suffix + 'SALE' + i, name: suffix + ' Sale ' + i, type: 'KINH_DOANH', status: 'active' });
@@ -197,7 +207,39 @@ const { WorkspaceRecordEntity } = require('../src/modules/workspace/workspace-re
     assert.equal(await db.getRepository(E.auditLog).countBy({ entityType: 'work-shifts' }), auditsBeforeFailure); checks++;
     assert.equal(await db.getRepository(WorkspaceRecordEntity).countBy({ kind: 'work-shifts' }), 1); checks++;
     assert.equal(await db.getRepository(WorkspaceRecordEntity).countBy({ kind: 'work-schedule' }), 0); checks++;
-    console.log(`PASS: ${checks} checks: real HTTP/SQL persistence, defaults, extra shifts, branch/RLS isolation, roles, DTO validation, revision conflicts and transaction rollback.`);
+    // super_hrm dưới RLS thật: vai trò toàn cục không đọc được trong phạm vi chi nhánh.
+    await db.query('SET ROLE shifts_app');
+    assert.equal((await db.query(`SELECT scope_branch_id FROM role WHERE code='super_hrm'`))[0].scope_branch_id, null); checks++;
+    // Admin cơ sở không thấy vai trò super_hrm nên không gán được (BranchWriteGuard chặn tham chiếu).
+    await db.query('BEGIN');
+    await db.query("SELECT set_config('crm.branch_id',$1,true)", [fixtures.B]);
+    assert.equal((await db.query(`SELECT id FROM role WHERE code='super_hrm'`)).length, 0); checks++;
+    assert.equal((await db.query(`SELECT id FROM role WHERE code='hr_scheduler'`)).length, 1); checks++;
+    await db.query('ROLLBACK');
+    const listBranches = async (token) => {
+      const response = await request(app.getHttpServer()).get('/work-shifts/branches').set('Authorization', 'Bearer ' + token);
+      assert.equal(response.status, 200, JSON.stringify(response.body)); checks++;
+      return response.body.data;
+    };
+    const everywhere = await listBranches(fixtures.BSUPERHRM);
+    assert.equal(everywhere.allBranches, true); assert.deepEqual(everywhere.branches.map(b => b.id).sort(), [fixtures.A, fixtures.B].sort()); checks++;
+    const ownOnly = await listBranches(fixtures.BADMIN);
+    assert.equal(ownOnly.allBranches, false); assert.deepEqual(ownOnly.branches.map(b => b.id), [fixtures.B]); checks++;
+    const crossView = await call('get', fixtures.A, fixtures.BSUPERHRM);
+    assert.equal(crossView.canAssign, true); assert.equal(crossView.branchId, fixtures.A); checks++;
+    const homeView = await call('get', fixtures.B, fixtures.BSUPERHRM);
+    assert.equal(homeView.canAssign, true); checks++;
+    await call('get', fixtures.A, fixtures.BADMIN, null, 403);
+    const crossSaved = await act('post', '/employee-assignments', fixtures.BSUPERHRM, assignBody(crossView.revision, e0, morning.id));
+    assert.equal(crossSaved.revision, crossView.revision + 1);
+    assert.equal(crossSaved.roster.assignments.at(-1).branchId, fixtures.A); assert.equal(crossSaved.roster.assignments.at(-1).personName, 'A Sale 0'); checks++;
+    // Nhân viên cơ sở khác vẫn bị chặn khi phân vào cơ sở A.
+    await act('post', '/employee-assignments', fixtures.BSUPERHRM, assignBody(crossSaved.revision, fixtures.BEMPLOYEES[0]), 400);
+    await db.query('RESET ROLE');
+    const crossAudit = await db.getRepository(E.auditLog).findOneOrFail({ where: { entityType: 'work-shifts', createdBy: fixtures.BSUPERHRM_USER } });
+    assert.equal(crossAudit.scopeBranchId, fixtures.A); assert.equal(crossAudit.actorUserId, null); checks++;
+    assert.equal(await db.getRepository(WorkspaceRecordEntity).countBy({ kind: 'work-shifts', scopeBranchId: fixtures.B }), 0); checks++;
+    console.log(`PASS: ${checks} checks: real HTTP/SQL persistence, defaults, extra shifts, branch/RLS isolation, roles, super_hrm cross-branch, DTO validation, revision conflicts and transaction rollback.`);
   } finally {
     await app?.close();
     if (db?.isInitialized) await db.destroy();

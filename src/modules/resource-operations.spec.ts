@@ -327,8 +327,8 @@ describe('CrmService integration', () => {
 
   it('seed đầy đủ role và permission theo resource.action', async () => {
     await new PermissionSeedService(dataSource).onApplicationBootstrap();
-    // super_admin + hr_scheduler (vai trò phân lịch HRM).
-    expect(await dataSource.getRepository(CRM_ENTITY_MAP.role).count()).toBe(2);
+    // super_admin + hr_scheduler + super_hrm (vai trò phân lịch HRM một/mọi cơ sở).
+    expect(await dataSource.getRepository(CRM_ENTITY_MAP.role).count()).toBe(3);
     expect(
       await dataSource.getRepository(CRM_ENTITY_MAP.permission).count(),
     ).toBe(
@@ -336,7 +336,7 @@ describe('CrmService integration', () => {
         SHIFT_REPORT_PERMISSIONS.length +
         WORK_SHIFT_PERMISSIONS.length,
     );
-    // super_admin có mọi quyền trừ workShift.assign; hr_scheduler có workShift.read + workShift.assign.
+    // super_admin có mọi quyền trừ workShift.assign; hr_scheduler và super_hrm mỗi vai trò có workShift.read + workShift.assign.
     expect(
       await dataSource.getRepository(CRM_ENTITY_MAP.rolePermission).count(),
     ).toBe(
@@ -344,6 +344,7 @@ describe('CrmService integration', () => {
         SHIFT_REPORT_PERMISSIONS.length +
         WORK_SHIFT_PERMISSIONS.length -
         1 +
+        2 +
         2,
     );
   });

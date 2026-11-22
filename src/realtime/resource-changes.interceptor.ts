@@ -59,7 +59,8 @@ export class ResourceChangesInterceptor implements NestInterceptor {
             RESOURCE_CHANGES_CHANNEL,
             JSON.stringify({
               resource,
-              branchId: request.user!.branchId,
+              // Request liên chi nhánh (super_hrm) báo cho chi nhánh đích.
+              branchId: this.transactions.branchId ?? request.user!.branchId,
               ...(userOnly ? { userId: request.user!.userId } : {}),
             }),
           );

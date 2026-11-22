@@ -12,6 +12,8 @@ export class BranchTransactionService
   private readonly current = new AsyncLocalStorage<{
     branchId: string;
     runner?: QueryRunner;
+    /** Vai trò toàn cục `BranchScopeInterceptor` đã xác minh (ngoài RLS) cho request này. */
+    grants?: ReadonlySet<string>;
   }>();
   private initialized = false;
   private native!: DataSource['createQueryRunner'];
@@ -54,6 +56,11 @@ export class BranchTransactionService
     };
   }
 
+  /** Request hiện tại có vai trò toàn cục `role` đã được interceptor xác minh trước khi mở transaction. */
+  hasGrant(role: string): boolean {
+    return this.current.getStore()?.grants?.has(role) === true;
+  }
+
   /** Workflow nhiều phase: giữ branch từ JWT, mỗi phase DB tự commit. */
   async workflow<T>(branchId: string, work: () => Promise<T>): Promise<T> {
     if (!isUUID(branchId))
@@ -84,7 +91,11 @@ export class BranchTransactionService
     }
   }
 
-  async run<T>(branchId: string, work: () => Promise<T>): Promise<T> {
+  async run<T>(
+    branchId: string,
+    work: () => Promise<T>,
+    grants?: ReadonlySet<string>,
+  ): Promise<T> {
     if (!isUUID(branchId))
       throw new ForbiddenException('Admin chưa được gắn chi nhánh hợp lệ');
     const parent = this.current.getStore();
@@ -135,7 +146,7 @@ export class BranchTransactionService
         );
         return result;
       }) as QueryRunner['query'];
-      const result = await this.current.run({ branchId, runner }, work);
+      const result = await this.current.run({ branchId, runner, grants }, work);
       await runner.commitTransaction();
       if (runner.isTransactionActive)
         throw new Error('Nested transaction was not closed');

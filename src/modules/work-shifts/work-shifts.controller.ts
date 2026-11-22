@@ -22,6 +22,8 @@ import {
   RevisionQueryDto,
   SwapWorkShiftDto,
 } from './work-roster-actions.dto';
+import { CrossBranchScope } from 'src/common/branch-scope/cross-branch.decorator';
+import { SUPER_HRM_ROLE } from './work-shift.permissions';
 
 @ApiTags('Ca làm')
 @ApiBearerAuth('access-token')
@@ -29,10 +31,22 @@ import {
  * Đọc: quản trị viên của cơ sở hoặc người có `workShift.read`/`workShift.assign`.
  * Ghi: chỉ người có `workShift.assign` qua vai trò (ứng dụng HRM); quản trị viên CRM chỉ xem.
  * Kiểm tra quyền nằm trong `WorkShiftsService.authorize`.
+ * Tài khoản có vai trò toàn cục `super_hrm` được thao tác mọi cơ sở: request chạy trong phạm vi
+ * chi nhánh ở route `:branchId` (`CrossBranchScope`).
  */
+@CrossBranchScope({ param: 'branchId', role: SUPER_HRM_ROLE.code })
 @Controller('work-shifts')
 export class WorkShiftsController {
   constructor(private readonly service: WorkShiftsService) {}
+  @Get('branches')
+  @CrossBranchScope({ role: SUPER_HRM_ROLE.code })
+  @ApiOperation({
+    summary:
+      'Danh sách cơ sở được phân lịch trên HRM (super_hrm: mọi cơ sở; còn lại: cơ sở của tài khoản)',
+  })
+  branches(@User() user: JwtPayload) {
+    return this.service.branches(user);
+  }
   @Get('branches/:branchId')
   @ApiOperation({
     summary:

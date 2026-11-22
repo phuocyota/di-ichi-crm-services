@@ -210,7 +210,7 @@ export async function installBranchSecurity(q: SqlRunner, names: string[]) {
     await q.query('UPDATE public.permission SET scope_branch_id=NULL');
   if (tables.includes('role'))
     await q.query(
-      `UPDATE public.role SET scope_branch_id=NULL WHERE code IN ('super_admin','branch_admin','teacher','student','hr_scheduler')`,
+      `UPDATE public.role SET scope_branch_id=NULL WHERE code IN ('super_admin','branch_admin','teacher','student','hr_scheduler','super_hrm')`,
     );
   if (tables.includes('role_permission'))
     await q.query(

@@ -6,6 +6,7 @@ import { CRM_RESOURCES } from '../resource-definitions';
 import { SHIFT_REPORT_PERMISSIONS } from '../shift-report/shift-report.permissions';
 import {
   HR_SCHEDULER_ROLE,
+  SUPER_HRM_ROLE,
   WORK_SHIFT_ASSIGN_PERMISSION,
   WORK_SHIFT_PERMISSIONS,
 } from '../work-shifts/work-shift.permissions';
@@ -60,24 +61,27 @@ export class PermissionSeedService
           })),
         ['roleId', 'permissionId'],
       );
-      await roleRepo.upsert(
-        { code: HR_SCHEDULER_ROLE.code, name: HR_SCHEDULER_ROLE.name },
-        ['code'],
-      );
-      const scheduler = (await roleRepo.findOneByOrFail({
-        code: HR_SCHEDULER_ROLE.code,
-      })) as { id: string };
-      await rolePermissionRepo.upsert(
-        permissions
-          .filter((permission) =>
-            HR_SCHEDULER_ROLE.permissions.includes(permission.code),
-          )
-          .map((permission) => ({
-            roleId: scheduler.id,
-            permissionId: permission.id,
-          })),
-        ['roleId', 'permissionId'],
-      );
+      // hr_scheduler: một chi nhánh; super_hrm: mọi chi nhánh (chỉ SUPER_ADMIN gán).
+      for (const definition of [HR_SCHEDULER_ROLE, SUPER_HRM_ROLE]) {
+        await roleRepo.upsert(
+          { code: definition.code, name: definition.name },
+          ['code'],
+        );
+        const scheduler = (await roleRepo.findOneByOrFail({
+          code: definition.code,
+        })) as { id: string };
+        await rolePermissionRepo.upsert(
+          permissions
+            .filter((permission) =>
+              definition.permissions.includes(permission.code),
+            )
+            .map((permission) => ({
+              roleId: scheduler.id,
+              permissionId: permission.id,
+            })),
+          ['roleId', 'permissionId'],
+        );
+      }
     });
   }
 }

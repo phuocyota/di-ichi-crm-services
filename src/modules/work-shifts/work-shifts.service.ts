@@ -26,11 +26,16 @@ import { classifyWorkEmployee, isSchedulableStaff } from './work-employee-type';
 import { selfCheckInWindow, vnDate } from './work-shift-time';
 import { randomUUID } from 'node:crypto';
 import type { WorkRosterDto } from './work-roster.dto';
-import { hasRolePermission } from '../permission/role-permission.query';
 import {
+  hasGlobalRole,
+  hasRolePermission,
+} from '../permission/role-permission.query';
+import {
+  SUPER_HRM_ROLE,
   WORK_SHIFT_ASSIGN_PERMISSION,
   WORK_SHIFT_READ_PERMISSION,
 } from './work-shift.permissions';
+import { BranchTransactionService } from 'src/common/branch-scope/branch-transaction.service';
 import {
   AssignEmployeeShiftsDto,
   CreateDayOffDto,
@@ -70,6 +75,7 @@ export class WorkShiftsService extends BaseService {
   constructor(
     private readonly db: DataSource,
     private readonly roster: WorkRosterService,
+    private readonly transactions: BranchTransactionService,
   ) {
     super();
   }
@@ -82,11 +88,11 @@ export class WorkShiftsService extends BaseService {
     branchId: string,
     mode: 'read' | 'assign',
   ) {
-    if (!user.branchId || user.branchId !== branchId)
+    if (!user.branchId || (user.branchId !== branchId && !this.isSuperHrm()))
       throw new ForbiddenException(
         'Chỉ được xem hoặc phân lịch ca làm của cơ sở mình.',
       );
-    const canAssign = await this.canAssign(user);
+    const canAssign = await this.permitted(user, WORK_SHIFT_ASSIGN_PERMISSION);
     if (mode === 'assign' && !canAssign)
       throw new ForbiddenException(
         'Chỉ nhân sự được cấp quyền phân lịch (HRM) mới được thay đổi lịch làm việc. Quản trị viên chỉ được xem.',
@@ -95,21 +101,45 @@ export class WorkShiftsService extends BaseService {
       mode === 'read' &&
       !canAssign &&
       !isAdministrator(user.userType) &&
-      !(await hasRolePermission(
-        this.db,
-        user.userId,
-        WORK_SHIFT_READ_PERMISSION,
-      ))
+      !(await this.permitted(user, WORK_SHIFT_READ_PERMISSION))
     )
       throw new ForbiddenException('Bạn không có quyền xem phân lịch ca làm.');
     return canAssign;
   }
-  private canAssign(user: JwtPayload) {
-    return hasRolePermission(
+  /**
+   * super_hrm: vai trò đã được `BranchScopeInterceptor` xác minh trước khi mở transaction, vì dưới RLS
+   * (nhất là ở chi nhánh đích) không đọc được vai trò toàn cục và gán vai trò của tài khoản.
+   */
+  private isSuperHrm() {
+    return this.transactions.hasGrant(SUPER_HRM_ROLE.code);
+  }
+  private async permitted(user: JwtPayload, code: string) {
+    if (this.isSuperHrm() && SUPER_HRM_ROLE.permissions.includes(code))
+      return true;
+    return hasRolePermission(this.db, user.userId, code);
+  }
+  /**
+   * Các cơ sở tài khoản được phân lịch trên HRM: super_hrm thấy mọi cơ sở, người khác chỉ cơ sở của mình.
+   */
+  async branches(user: JwtPayload) {
+    if (!user.branchId)
+      throw new ForbiddenException('Tài khoản chưa được gắn chi nhánh');
+    // super_hrm: interceptor chạy handler này ngoài phạm vi chi nhánh (`CrossBranchScope` không param).
+    const allBranches = await hasGlobalRole(
       this.db,
       user.userId,
-      WORK_SHIFT_ASSIGN_PERMISSION,
+      SUPER_HRM_ROLE.code,
     );
+    const rows = allBranches
+      ? await this.db.getRepository(BranchEntity).find()
+      : await this.db.getRepository(BranchEntity).findBy({ id: user.branchId });
+    return {
+      homeBranchId: user.branchId,
+      allBranches,
+      branches: rows
+        .map((row) => ({ id: row.id, code: row.code, name: row.name }))
+        .sort((a, b) => a.name.localeCompare(b.name, 'vi')),
+    };
   }
   private async branch(manager: EntityManager, branchId: string, lock = false) {
     const branch = await manager.getRepository(BranchEntity).findOne({
@@ -320,6 +350,8 @@ export class WorkShiftsService extends BaseService {
             dto.roster,
             before.roster,
             shifts,
+            undefined,
+            { branchId },
           )
         : before.roster;
       return this.persist(
@@ -360,7 +392,9 @@ export class WorkShiftsService extends BaseService {
     const after = this.response(branchId, row);
     await manager.getRepository(AuditLogEntity).save({
       scopeBranchId: branchId,
-      actorUserId: user.userId,
+      // Tài khoản super_hrm thuộc chi nhánh khác: FK actor bị chặn tham chiếu liên chi nhánh,
+      // người thao tác vẫn được ghi ở `createdBy`.
+      actorUserId: user.branchId === branchId ? user.userId : null,
       entityType: kind,
       entityId: row.id,
       action,
@@ -429,7 +463,7 @@ export class WorkShiftsService extends BaseService {
       before.roster,
       before.shifts,
       label,
-      options,
+      { ...options, branchId },
     );
     return this.persist(
       manager,
