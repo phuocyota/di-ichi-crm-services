@@ -53,7 +53,10 @@ export class WorkAttendanceDto {
   @ApiProperty() @IsUUID() assignmentId!: string;
   @ApiPropertyOptional() @IsOptional() @IsDateString() checkIn?: string | null;
   @ApiPropertyOptional() @IsOptional() @IsDateString() checkOut?: string | null;
-  @ApiProperty({ enum: ['admin'] }) @IsIn(['admin']) source!: string;
+  /** `admin`: quản trị viên bổ sung/điều chỉnh; `self`: nhân viên tự chấm công (server ghi). */
+  @ApiProperty({ enum: ['admin', 'self'] })
+  @IsIn(['admin', 'self'])
+  source!: string;
   @ApiProperty() @IsString() @MaxLength(2000) note!: string;
 }
 

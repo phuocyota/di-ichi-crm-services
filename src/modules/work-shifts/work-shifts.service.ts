@@ -18,6 +18,8 @@ import {
   WorkShiftDto,
 } from './work-shifts.dto';
 import { StaffEntity } from '../staff/staff.entity';
+import { UserAccountEntity } from '../user-account/user-account.entity';
+import { selfCheckInWindow, vnDate } from './work-shift-time';
 import { randomUUID } from 'node:crypto';
 import type { WorkRosterDto } from './work-roster.dto';
 import {
@@ -269,7 +271,7 @@ export class WorkShiftsService extends BaseService {
    * Thao tác đơn lẻ trên roster: khóa cơ sở, kiểm tra revision, áp dụng thay đổi
    * lên bản sao roster rồi chạy lại toàn bộ kiểm tra của `WorkRosterService`.
    */
-  private async mutate(
+  private mutate(
     user: JwtPayload,
     branchId: string,
     revision: number,
@@ -278,39 +280,64 @@ export class WorkShiftsService extends BaseService {
     change: (roster: WorkRosterDto, before: Snapshot) => void,
   ) {
     this.authorize(user, branchId);
-    return this.db.transaction(async (manager) => {
-      await this.branch(manager, branchId, true);
-      const old = await this.read(manager, branchId);
-      const before = this.response(branchId, old);
-      if (revision !== before.revision)
-        throw new ConflictException(
-          'Ca làm đã được cập nhật ở nơi khác. Tải lại dữ liệu trước khi lưu.',
-        );
-      const draft: WorkRosterDto = structuredClone({
-        assignments: before.roster.assignments,
-        attendance: before.roster.attendance,
-        preferences: before.roster.preferences,
-      });
-      change(draft, before);
-      const roster = await this.roster.prepare(
-        manager,
-        user,
-        draft,
-        before.roster,
-        before.shifts,
-        label,
-      );
-      return this.persist(
+    return this.db.transaction((manager) =>
+      this.applyRosterChange(
         manager,
         user,
         branchId,
-        old,
-        before,
-        before.shifts,
-        roster,
+        revision,
         action,
+        label,
+        change,
+      ),
+    );
+  }
+  /**
+   * Lõi dùng chung của thao tác admin và tự chấm công: khóa cơ sở, kiểm tra revision
+   * (nếu có), sửa bản sao roster, chạy lại `WorkRosterService.prepare` rồi lưu kèm audit.
+   */
+  private async applyRosterChange(
+    manager: EntityManager,
+    user: JwtPayload,
+    branchId: string,
+    revision: number | null,
+    action: string,
+    label: string,
+    change: (roster: WorkRosterDto, before: Snapshot) => void,
+    options: { selfAssignmentId?: string } = {},
+  ) {
+    await this.branch(manager, branchId, true);
+    const old = await this.read(manager, branchId);
+    const before = this.response(branchId, old);
+    if (revision !== null && revision !== before.revision)
+      throw new ConflictException(
+        'Ca làm đã được cập nhật ở nơi khác. Tải lại dữ liệu trước khi lưu.',
       );
+    const draft: WorkRosterDto = structuredClone({
+      assignments: before.roster.assignments,
+      attendance: before.roster.attendance,
+      preferences: before.roster.preferences,
     });
+    change(draft, before);
+    const roster = await this.roster.prepare(
+      manager,
+      user,
+      draft,
+      before.roster,
+      before.shifts,
+      label,
+      options,
+    );
+    return this.persist(
+      manager,
+      user,
+      branchId,
+      old,
+      before,
+      before.shifts,
+      roster,
+      action,
+    );
   }
   private find(roster: WorkRosterDto, assignmentId: string) {
     const item = roster.assignments.find((a) => a.id === assignmentId);
@@ -492,5 +519,161 @@ export class WorkShiftsService extends BaseService {
         roster.preferences = next;
       },
     );
+  }
+
+  /**
+   * Nhân viên đang đăng nhập: danh tính và cơ sở lấy từ JWT + tài khoản, không nhận từ client.
+   * Quản trị viên/giáo viên không có lịch nhân viên nên không dùng luồng tự chấm công.
+   */
+  private async resolveSelfStaff(manager: EntityManager, user: JwtPayload) {
+    const account = user.branchId
+      ? await manager
+          .getRepository(UserAccountEntity)
+          .findOneBy({ id: user.userId })
+      : null;
+    const staff = account?.staffId
+      ? await manager
+          .getRepository(StaffEntity)
+          .findOneBy({ id: account.staffId })
+      : null;
+    if (
+      !staff ||
+      staff.deletedAt ||
+      staff.branchId !== user.branchId ||
+      ['ADMIN', 'SUPER_ADMIN', 'STUDENT', 'TEACHER'].includes(
+        String(staff.type).trim().toUpperCase(),
+      )
+    )
+      throw new ForbiddenException(
+        'Tài khoản chưa được gắn với nhân viên của cơ sở.',
+      );
+    return staff;
+  }
+  /** Chỉ trả lịch hôm nay của chính nhân viên; không lộ roster của người khác. */
+  private selfView(snapshot: Snapshot, staff: StaffEntity, now: number) {
+    const date = vnDate(now);
+    const assignments = snapshot.roster.assignments
+      .filter(
+        (a) =>
+          a.kind === 'employee' && a.personId === staff.id && a.date === date,
+      )
+      .sort((a, b) => a.start.localeCompare(b.start))
+      .map((a) => {
+        const record =
+          snapshot.roster.attendance.find((r) => r.assignmentId === a.id) ||
+          null;
+        const window = selfCheckInWindow(a);
+        return {
+          id: a.id,
+          date: a.date,
+          start: a.start,
+          end: a.end,
+          shiftId: a.shiftId || null,
+          shiftName: a.shiftName || null,
+          employeeType: a.employeeType || null,
+          attendance: record
+            ? {
+                checkIn: record.checkIn || null,
+                checkOut: record.checkOut || null,
+                source: record.source,
+              }
+            : null,
+          checkInOpensAt: new Date(window.open).toISOString(),
+          checkInClosesAt: new Date(window.close).toISOString(),
+          canCheckIn: !record && now >= window.open && now <= window.close,
+          canCheckOut:
+            record?.source === 'self' && !!record.checkIn && !record.checkOut,
+        };
+      });
+    return {
+      serverTime: new Date(now).toISOString(),
+      date,
+      staff: { id: staff.id, name: staff.name },
+      assignments,
+    };
+  }
+  /** Lịch làm hôm nay (giờ Việt Nam) của nhân viên đang đăng nhập kèm trạng thái chấm công. */
+  async todayForSelf(user: JwtPayload) {
+    const manager = this.db.manager;
+    const staff = await this.resolveSelfStaff(manager, user);
+    const snapshot = this.response(
+      staff.branchId,
+      await this.read(manager, staff.branchId),
+    );
+    return this.selfView(snapshot, staff, Date.now());
+  }
+  /** Nhân viên tự check-in ca hôm nay; giờ ghi nhận là giờ server. */
+  selfCheckIn(user: JwtPayload, assignmentId: string) {
+    return this.selfAttendance(user, assignmentId, 'check-in');
+  }
+  /** Nhân viên tự check-out ca đã check-in; giờ ghi nhận là giờ server. */
+  selfCheckOut(user: JwtPayload, assignmentId: string) {
+    return this.selfAttendance(user, assignmentId, 'check-out');
+  }
+  private selfAttendance(
+    user: JwtPayload,
+    assignmentId: string,
+    mode: 'check-in' | 'check-out',
+  ) {
+    return this.db.transaction(async (manager) => {
+      const staff = await this.resolveSelfStaff(manager, user);
+      let at = Date.now();
+      const after = await this.applyRosterChange(
+        manager,
+        user,
+        staff.branchId,
+        null,
+        `self-${mode}`,
+        mode === 'check-in'
+          ? 'Nhân viên tự check-in'
+          : 'Nhân viên tự check-out',
+        (roster) => {
+          // Lấy giờ sau khi đã khóa cơ sở để giờ ghi nhận khớp thứ tự ghi.
+          at = Date.now();
+          const item = roster.assignments.find(
+            (a) =>
+              a.id === assignmentId &&
+              a.kind === 'employee' &&
+              a.personId === staff.id,
+          );
+          if (!item)
+            throw new NotFoundException('Không tìm thấy ca làm của bạn.');
+          if (item.date !== vnDate(at))
+            throw new BadRequestException('Chỉ được chấm công ca làm hôm nay.');
+          const index = roster.attendance.findIndex(
+            (r) => r.assignmentId === item.id,
+          );
+          const record = index >= 0 ? roster.attendance[index] : undefined;
+          if (record && record.source !== 'self')
+            throw new ConflictException('Ca đã được quản trị viên chấm công.');
+          const timestamp = new Date(at).toISOString();
+          if (mode === 'check-in') {
+            if (record) throw new ConflictException('Bạn đã check-in ca này.');
+            const window = selfCheckInWindow(item);
+            if (at < window.open || at > window.close)
+              throw new BadRequestException(
+                'Chưa đến hoặc đã quá giờ check-in của ca.',
+              );
+            roster.attendance.push({
+              assignmentId: item.id,
+              checkIn: timestamp,
+              checkOut: null,
+              source: 'self',
+              note: '',
+            });
+            return;
+          }
+          if (!record?.checkIn)
+            throw new BadRequestException(
+              'Bạn cần check-in trước khi check-out.',
+            );
+          if (record.checkOut)
+            throw new ConflictException('Bạn đã check-out ca này.');
+          roster.attendance[index] = { ...record, checkOut: timestamp };
+        },
+        { selfAssignmentId: assignmentId },
+      );
+      return this.selfView(after, staff, at);
+    });
   }
 }

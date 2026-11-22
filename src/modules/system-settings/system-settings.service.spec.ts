@@ -351,29 +351,43 @@ describe('System Settings real database and HTTP workflow', () => {
         .countBy({ entityId: created.id, action: 'role.delete' }),
     ).toBe(1);
   });
-  it('creates and edits a profile without email, then provisions an account when email is added', async () => {
+  it('rejects a profile without email and provisions an account when a legacy profile gets an email', async () => {
     const fields = {
       ...dto(),
       code: 'PROFILE-ONLY',
       type: 'KINH_DOANH',
-      email: undefined,
+      email: undefined as unknown as string,
       password: undefined,
       roleIds: [],
     };
-    const created = await service.saveEmployee(admin, fields);
-    expect(created.accountId).toBeNull();
+    await expect(service.saveEmployee(admin, fields)).rejects.toMatchObject({
+      status: 400,
+    });
+    expect(
+      await db.getRepository(E.staff).countBy({ code: 'PROFILE-ONLY' }),
+    ).toBe(0);
+    // Hồ sơ cũ được tạo trước khi email bắt buộc: chưa có tài khoản.
+    const legacy = await db.getRepository(E.staff).save(
+      db.getRepository(E.staff).create({
+        code: 'PROFILE-ONLY',
+        branchId,
+        name: 'Legacy Profile',
+        type: 'KINH_DOANH',
+        status: 'active',
+        createdBy: admin.userId,
+      }),
+    );
+    const created = { id: legacy.id };
+    await expect(
+      service.saveEmployee(
+        admin,
+        { ...fields, name: 'Updated Profile' },
+        created.id,
+      ),
+    ).rejects.toMatchObject({ status: 400 });
     expect(
       await db.getRepository(E.userAccount).countBy({ staffId: created.id }),
     ).toBe(0);
-    await service.saveEmployee(
-      admin,
-      { ...fields, name: 'Updated Profile' },
-      created.id,
-    );
-    expect(
-      (await db.getRepository(E.staff).findOneByOrFail({ id: created.id }))
-        .name,
-    ).toBe('Updated Profile');
     const linked = await service.saveEmployee(
       admin,
       { ...fields, email: ' Auto.Employee@Example.test ' },

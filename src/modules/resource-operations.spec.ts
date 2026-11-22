@@ -6,6 +6,7 @@ import { UserType } from 'src/common/enum/user-type.enum';
 import { CRM_ENTITIES, CRM_ENTITY_MAP } from './entities';
 import { CrmService } from '../crm/crm.service';
 import { SHIFT_REPORT_PERMISSIONS } from './shift-report/shift-report.permissions';
+import { WORK_SHIFT_PERMISSIONS } from './work-shifts/work-shift.permissions';
 import { CRM_RESOURCES } from './resource-definitions';
 import { PermissionSeedService } from './permission/permission-seed.service';
 import { AuthService } from './auth/auth.service';
@@ -329,10 +330,18 @@ describe('CrmService integration', () => {
     expect(await dataSource.getRepository(CRM_ENTITY_MAP.role).count()).toBe(1);
     expect(
       await dataSource.getRepository(CRM_ENTITY_MAP.permission).count(),
-    ).toBe(CRM_RESOURCES.length * 4 + SHIFT_REPORT_PERMISSIONS.length);
+    ).toBe(
+      CRM_RESOURCES.length * 4 +
+        SHIFT_REPORT_PERMISSIONS.length +
+        WORK_SHIFT_PERMISSIONS.length,
+    );
     expect(
       await dataSource.getRepository(CRM_ENTITY_MAP.rolePermission).count(),
-    ).toBe(CRM_RESOURCES.length * 4 + SHIFT_REPORT_PERMISSIONS.length);
+    ).toBe(
+      CRM_RESOURCES.length * 4 +
+        SHIFT_REPORT_PERMISSIONS.length +
+        WORK_SHIFT_PERMISSIONS.length,
+    );
   });
 
   it('requires teacher email and provisions a linked account that can log in', async () => {

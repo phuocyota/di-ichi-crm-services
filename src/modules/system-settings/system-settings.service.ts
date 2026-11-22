@@ -21,6 +21,7 @@ import {
 } from 'typeorm';
 import { CRM_ENTITY_MAP as E } from '../entities';
 import { SHIFT_REPORT_PERMISSION_GROUPS } from '../shift-report/shift-report.permissions';
+import { WORK_SHIFT_PERMISSION_GROUPS } from '../work-shifts/work-shift.permissions';
 import { UserStatus } from '../user-account/user-account.enum';
 import { SettingsEmployeeDto, SettingsRoleDto } from './system-settings.dto';
 
@@ -152,6 +153,7 @@ export class SystemSettingsService extends BaseService {
       modules: [
         ...CRM_RESOURCES.map((r) => ({ key: r.name, label: r.label })),
         ...SHIFT_REPORT_PERMISSION_GROUPS,
+        ...WORK_SHIFT_PERMISSION_GROUPS,
       ],
       currentUserId: user.userId,
     };
@@ -196,8 +198,11 @@ export class SystemSettingsService extends BaseService {
     if (!dto.name.trim() || !dto.code.trim())
       throw new BadRequestException('Mã và tên nhân viên là bắt buộc');
     const requestedEmail = dto.email?.trim().toLowerCase() || null;
-    if (dto.type === 'TEACHER' && !requestedEmail)
-      throw new BadRequestException('Email là bắt buộc đối với giáo viên.');
+    // Mỗi nhân viên luôn có tài khoản đăng nhập (app nhân viên/giáo viên), nên email là bắt buộc.
+    if (!requestedEmail)
+      throw new BadRequestException(
+        'Email là bắt buộc để tạo tài khoản đăng nhập.',
+      );
     const passwordHash = password ? await hash(password, 12) : null;
     return this.write(async (m) => {
       const staffRepo = m.getRepository(E.staff),

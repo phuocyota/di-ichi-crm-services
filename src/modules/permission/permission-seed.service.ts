@@ -4,6 +4,7 @@ import { CRM_ENTITY_MAP } from 'src/modules/entities';
 import { DataSource, In } from 'typeorm';
 import { CRM_RESOURCES } from '../resource-definitions';
 import { SHIFT_REPORT_PERMISSIONS } from '../shift-report/shift-report.permissions';
+import { WORK_SHIFT_PERMISSIONS } from '../work-shifts/work-shift.permissions';
 
 @Injectable()
 export class PermissionSeedService
@@ -37,6 +38,7 @@ export class PermissionSeedService
           })),
         ),
         ...SHIFT_REPORT_PERMISSIONS.map((permission) => ({ ...permission })),
+        ...WORK_SHIFT_PERMISSIONS.map((permission) => ({ ...permission })),
       ];
       await permissionRepo.upsert(definitions, ['code']);
       const permissions = (await permissionRepo.findBy({

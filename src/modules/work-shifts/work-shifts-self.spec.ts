@@ -1,0 +1,362 @@
+import { BranchTransactionService } from 'src/common/branch-scope/branch-transaction.service';
+import { installPgMemHttpFunctions } from '../../../test/support/pg-mem-http';
+import {
+  HTTP_GLOBAL_PROVIDERS,
+  configureHttpApplication,
+} from 'src/common/http-pipeline';
+import type { Server } from 'http';
+import { randomUUID } from 'crypto';
+import { DataType, newDb } from 'pg-mem';
+import { DataSource } from 'typeorm';
+import { Test } from '@nestjs/testing';
+import type { INestApplication } from '@nestjs/common';
+import request from 'supertest';
+import * as jwt from 'jsonwebtoken';
+import { CRM_ENTITIES, CRM_ENTITY_MAP as E } from '../entities';
+import { PermissionSeedService } from 'src/modules/permission/permission-seed.service';
+import { UserType } from 'src/common/enum/user-type.enum';
+import { UserStatus } from '../user-account/user-account.enum';
+import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import { WorkShiftsController } from './work-shifts.controller';
+import { WorkShiftsSelfController } from './work-shifts-self.controller';
+import { WorkShiftsService } from './work-shifts.service';
+import { WorkRosterService } from './work-roster.service';
+
+type Body<T> = { body: { data: T } };
+type SelfView = {
+  date: string;
+  serverTime: string;
+  assignments: {
+    id: string;
+    start: string;
+    canCheckIn: boolean;
+    canCheckOut: boolean;
+    attendance: {
+      checkIn: string | null;
+      checkOut: string | null;
+      source: string;
+    } | null;
+  }[];
+};
+type AdminSnapshot = {
+  revision: number;
+  shifts: { id: string; name: string; start: string; end: string }[];
+  roster: {
+    assignments: Record<string, unknown>[];
+    attendance: Record<string, unknown>[];
+    preferences: Record<string, unknown>[];
+  };
+};
+
+describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
+  let db: DataSource, app: INestApplication<Server>, service: WorkShiftsService;
+  let branchId: string,
+    admin: JwtPayload,
+    employee: JwtPayload,
+    noPermission: JwtPayload,
+    employeeStaffId: string,
+    otherStaffId: string;
+  let now = Date.parse('2026-11-23T07:10:00+07:00');
+  const secret = 'work-shifts-self-test-secret';
+  const originalSecret = process.env.JWT_SECRET;
+  const at = (iso: string) => {
+    now = Date.parse(iso);
+  };
+  const token = (actor: JwtPayload) =>
+    `Bearer ${jwt.sign({ ...actor, tokenVersion: 0 }, secret, { expiresIn: '5m' })}`;
+  const http = () => request(app.getHttpServer());
+  const today = () =>
+    http().get('/work-shifts/me/today').set('Authorization', token(employee));
+  const self = (id: string, mode: 'check-in' | 'check-out', actor = employee) =>
+    http()
+      .post(`/work-shifts/me/assignments/${id}/${mode}`)
+      .set('Authorization', token(actor));
+  const adminSnapshot = async () =>
+    (
+      (await http()
+        .get(`/work-shifts/branches/${branchId}`)
+        .set('Authorization', token(admin))
+        .expect(200)) as Body<AdminSnapshot>
+    ).body.data;
+  const adminPut = (snapshot: AdminSnapshot, attendance: unknown[]) =>
+    http()
+      .put(`/work-shifts/branches/${branchId}`)
+      .set('Authorization', token(admin))
+      .send({
+        revision: snapshot.revision,
+        shifts: snapshot.shifts,
+        roster: {
+          assignments: snapshot.roster.assignments,
+          attendance,
+          preferences: snapshot.roster.preferences,
+        },
+      });
+  let morning: string, evening: string, tomorrow: string, others: string;
+
+  beforeAll(async () => {
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+    const memory = newDb({ autoCreateForeignKeyIndices: true });
+    memory.public.registerFunction({
+      name: 'current_database',
+      implementation: () => 'work_shifts_self_test',
+    });
+    memory.public.registerFunction({
+      name: 'version',
+      implementation: () => 'PostgreSQL 16',
+    });
+    memory.public.registerFunction({
+      name: 'uuid_generate_v4',
+      returns: DataType.uuid,
+      impure: true,
+      implementation: randomUUID,
+    });
+    memory.public.registerFunction({
+      name: 'quote_ident',
+      args: [DataType.text],
+      returns: DataType.text,
+      implementation: (s: string) => s,
+    });
+    memory.public.registerFunction({
+      name: 'obj_description',
+      args: [DataType.regclass, DataType.text],
+      returns: DataType.text,
+      implementation: () => null,
+    });
+    db = memory.adapters.createTypeormDataSource({
+      type: 'postgres',
+      entities: CRM_ENTITIES,
+      synchronize: true,
+    }) as DataSource;
+    await db.initialize();
+    installPgMemHttpFunctions(memory, db);
+    await new PermissionSeedService(db).onApplicationBootstrap();
+    branchId = (
+      await db
+        .getRepository(E.branch)
+        .save({ code: 'WS', name: 'Work Shift Branch', status: 'active' })
+    ).id;
+    const person = async (code: string, type: string) => {
+      const staff = await db.getRepository(E.staff).save({
+        code,
+        branchId,
+        name: code,
+        type,
+        status: 'active',
+      });
+      const account = await db.getRepository(E.userAccount).save({
+        staffId: staff.id,
+        email: `${code.toLowerCase()}@example.test`,
+        status: UserStatus.ACTIVE,
+        passwordHash: 'not-used-for-login',
+      });
+      return { staffId: staff.id, userId: account.id };
+    };
+    const owner = await person('OWNER', 'ADMIN');
+    admin = { userId: owner.userId, userType: UserType.ADMIN, branchId };
+    const worker = await person('WORKER', 'KINH_DOANH');
+    employeeStaffId = worker.staffId;
+    employee = {
+      userId: worker.userId,
+      userType: UserType.KINH_DOANH,
+      branchId,
+    };
+    const other = await person('OTHER', 'KINH_DOANH');
+    otherStaffId = other.staffId;
+    noPermission = {
+      userId: other.userId,
+      userType: UserType.KINH_DOANH,
+      branchId,
+    };
+    const permission = await db
+      .getRepository(E.permission)
+      .findOneByOrFail({ code: 'workShift.checkIn' });
+    const role = await db
+      .getRepository(E.role)
+      .save({ code: 'checkin_staff', name: 'Nhân viên chấm công' });
+    await db
+      .getRepository(E.rolePermission)
+      .save({ roleId: role.id, permissionId: permission.id });
+    await db
+      .getRepository(E.userRole)
+      .save({ userId: worker.userId, roleId: role.id });
+    process.env.JWT_SECRET = secret;
+    const module = await Test.createTestingModule({
+      controllers: [WorkShiftsController, WorkShiftsSelfController],
+      providers: [
+        ...HTTP_GLOBAL_PROVIDERS,
+        BranchTransactionService,
+        WorkShiftsService,
+        WorkRosterService,
+        { provide: DataSource, useValue: db },
+      ],
+    }).compile();
+    app = module.createNestApplication();
+    configureHttpApplication(app);
+    await app.init();
+    service = module.get(WorkShiftsService);
+    const created = await service.assignEmployees(admin, branchId, {
+      revision: 0,
+      assignments: [
+        {
+          personId: employeeStaffId,
+          date: '2026-11-23',
+          shiftId: `${branchId}-morning`,
+          employeeType: 'sale',
+        },
+        {
+          personId: employeeStaffId,
+          date: '2026-11-23',
+          shiftId: `${branchId}-evening`,
+          employeeType: 'sale',
+        },
+        {
+          personId: employeeStaffId,
+          date: '2026-11-24',
+          shiftId: `${branchId}-morning`,
+          employeeType: 'sale',
+        },
+        {
+          personId: otherStaffId,
+          date: '2026-11-23',
+          shiftId: `${branchId}-morning`,
+          employeeType: 'cskh',
+        },
+      ],
+    });
+    const find = (personId: string, date: string, start: string) =>
+      created.roster.assignments.find(
+        (a) => a.personId === personId && a.date === date && a.start === start,
+      )!.id;
+    morning = find(employeeStaffId, '2026-11-23', '07:30');
+    evening = find(employeeStaffId, '2026-11-23', '13:30');
+    tomorrow = find(employeeStaffId, '2026-11-24', '07:30');
+    others = find(otherStaffId, '2026-11-23', '07:30');
+  });
+  afterAll(async () => {
+    jest.restoreAllMocks();
+    await app?.close();
+    if (db?.isInitialized) await db.destroy();
+    if (originalSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = originalSecret;
+  });
+
+  it('chặn tài khoản chưa được cấp quyền workShift.checkIn', async () => {
+    await http()
+      .get('/work-shifts/me/today')
+      .set('Authorization', token(noPermission))
+      .expect(403);
+    await self(others, 'check-in', noPermission).expect(403);
+    await http().get('/work-shifts/me/today').expect(401);
+  });
+
+  it('chỉ trả ca hôm nay (giờ Việt Nam) của chính nhân viên', async () => {
+    at('2026-11-23T06:59:00+07:00');
+    const view = ((await today().expect(200)) as Body<SelfView>).body.data;
+    expect(view.date).toBe('2026-11-23');
+    expect(view.assignments.map((a) => a.id)).toEqual([morning, evening]);
+    expect(view.assignments[0].canCheckIn).toBe(false); // Mở lúc 07:00.
+    at('2026-11-23T07:00:00+07:00');
+    const opened = ((await today().expect(200)) as Body<SelfView>).body.data;
+    expect(opened.assignments[0]).toMatchObject({
+      canCheckIn: true,
+      canCheckOut: false,
+      attendance: null,
+    });
+    expect(JSON.stringify(view)).not.toContain(otherStaffId);
+  });
+
+  it('kiểm tra cửa sổ giờ, quyền sở hữu và ngày của ca trước khi ghi', async () => {
+    at('2026-11-23T06:59:00+07:00');
+    await self(morning, 'check-in').expect(400); // Sớm hơn 30 phút trước 07:30.
+    await self(others, 'check-in').expect(404);
+    await self(tomorrow, 'check-in').expect(400);
+    await self(randomUUID(), 'check-in').expect(404);
+    await self(evening, 'check-out').expect(400); // Chưa check-in.
+    at('2026-11-23T20:01:00+07:00');
+    await self(evening, 'check-in').expect(400); // Quá giờ kết thúc ca.
+    const snapshot = await adminSnapshot();
+    expect(snapshot.roster.attendance).toEqual([]);
+  });
+
+  it('check-in/check-out bằng giờ server và chặn thao tác lặp', async () => {
+    at('2026-11-23T07:10:00+07:00');
+    const checkedIn = (
+      (await self(morning, 'check-in').expect(201)) as Body<SelfView>
+    ).body.data;
+    expect(checkedIn.assignments[0].attendance).toEqual({
+      checkIn: new Date(now).toISOString(),
+      checkOut: null,
+      source: 'self',
+    });
+    expect(checkedIn.assignments[0].canCheckOut).toBe(true);
+    await self(morning, 'check-in').expect(409);
+    at('2026-11-23T13:31:00+07:00');
+    const checkedOut = (
+      (await self(morning, 'check-out').expect(201)) as Body<SelfView>
+    ).body.data;
+    expect(checkedOut.assignments[0].attendance?.checkOut).toBe(
+      new Date(now).toISOString(),
+    );
+    await self(morning, 'check-out').expect(409);
+    const audit = await db
+      .getRepository(E.auditLog)
+      .findBy({ entityType: 'work-shifts', actorUserId: employee.userId });
+    expect(audit.map((a) => a.action).sort()).toEqual([
+      'self-check-in',
+      'self-check-out',
+    ]);
+  });
+
+  it('admin giữ nguyên được bản ghi self, không được giả mạo/sửa, nhưng được thay bằng bản ghi admin', async () => {
+    at('2026-11-23T14:00:00+07:00');
+    await self(evening, 'check-in').expect(201);
+    let snapshot = await adminSnapshot();
+    const selfRecords = snapshot.roster.attendance;
+    expect(selfRecords).toHaveLength(2);
+    await adminPut(snapshot, selfRecords).expect(200);
+    snapshot = await adminSnapshot();
+    const morningRecord = selfRecords.find((r) => r.assignmentId === morning)!;
+    const eveningRecord = selfRecords.find((r) => r.assignmentId === evening)!;
+    // Sửa giờ bản ghi self.
+    await adminPut(snapshot, [
+      { ...morningRecord, checkIn: '2026-11-23T07:00:00+07:00' },
+      eveningRecord,
+    ]).expect(400);
+    // Tạo bản ghi self giả cho người khác.
+    await adminPut(snapshot, [
+      ...selfRecords,
+      {
+        assignmentId: others,
+        checkIn: '2026-11-23T07:35:00+07:00',
+        checkOut: null,
+        source: 'self',
+        note: '',
+      },
+    ]).expect(400);
+    // Thay bản ghi self bằng bản ghi admin có ghi chú.
+    await adminPut(snapshot, [
+      {
+        assignmentId: evening,
+        checkIn: '2026-11-23T13:30:00+07:00',
+        checkOut: null,
+        source: 'admin',
+        note: 'Điều chỉnh theo camera',
+      },
+      morningRecord,
+    ]).expect(200);
+    await self(evening, 'check-out').expect(409);
+  });
+
+  it('xóa lịch cũng xóa bản ghi tự chấm công gắn với lịch đó', async () => {
+    const snapshot = await adminSnapshot();
+    await http()
+      .delete(`/work-shifts/branches/${branchId}/assignments/${morning}`)
+      .query({ revision: snapshot.revision })
+      .set('Authorization', token(admin))
+      .expect(200);
+    const after = await adminSnapshot();
+    expect(after.roster.attendance.map((r) => r.assignmentId)).toEqual([
+      evening,
+    ]);
+  });
+});

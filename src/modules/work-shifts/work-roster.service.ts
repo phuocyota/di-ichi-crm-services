@@ -11,6 +11,7 @@ import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { StaffEntity } from '../staff/staff.entity';
 import { ClassEntity } from '../class/class.entity';
 import { WorkRosterDto } from './work-roster.dto';
+import { vnDate } from './work-shift-time';
 
 const dateValid = (v: string) =>
   /^\d{4}-\d{2}-\d{2}$/.test(v) &&
@@ -33,6 +34,8 @@ export class WorkRosterService extends BaseService {
     before: WorkRosterSnapshot,
     shifts: { id: string }[],
     auditAction = 'Cập nhật phân lịch / chấm công',
+    /** `selfAssignmentId`: lịch mà luồng tự chấm công của server đang ghi bản ghi `self`. */
+    options: { selfAssignmentId?: string } = {},
   ): Promise<WorkRosterSnapshot> {
     const branchId = user.branchId!;
     const fail = () => {
@@ -141,21 +144,53 @@ export class WorkRosterService extends BaseService {
       }
     }
     const attendanceIds = new Set();
+    const previousAttendance = new Map(
+      (Array.isArray(before.attendance) ? before.attendance : []).map((r) => [
+        r.assignmentId,
+        r,
+      ]),
+    );
+    const previousAssignments = new Map(
+      (Array.isArray(before.assignments) ? before.assignments : []).map((a) => [
+        a.id,
+        a,
+      ]),
+    );
+    const sameValue = (a: unknown, b: unknown) => (a || null) === (b || null);
     for (const r of dto.attendance) {
       if (
         !ids.has(String(r.assignmentId)) ||
         attendanceIds.has(r.assignmentId) ||
-        r.source !== 'admin'
+        !['admin', 'self'].includes(r.source)
       )
         fail();
       attendanceIds.add(r.assignmentId);
       const assignment = dto.assignments.find((a) => a.id === r.assignmentId)!;
-      if (
-        !r.note?.trim() ||
-        (!r.checkIn && !r.checkOut) ||
-        (!r.checkIn && r.checkOut)
-      )
-        fail();
+      if (r.source === 'admin') {
+        if (
+          !r.note?.trim() ||
+          (!r.checkIn && !r.checkOut) ||
+          (!r.checkIn && r.checkOut)
+        )
+          fail();
+      } else {
+        // Bản ghi tự chấm công do server sở hữu: chỉ luồng tự chấm công được tạo/sửa,
+        // các lần lưu của admin phải giữ nguyên hoặc thay bằng bản ghi nguồn admin.
+        if (assignment.kind !== 'employee' || !r.checkIn) fail();
+        if (options.selfAssignmentId !== r.assignmentId) {
+          const previous = previousAttendance.get(r.assignmentId);
+          const previousAssignment = previousAssignments.get(r.assignmentId);
+          if (
+            previous?.source !== 'self' ||
+            !sameValue(previous.checkIn, r.checkIn) ||
+            !sameValue(previous.checkOut, r.checkOut) ||
+            !sameValue(previous.note, r.note) ||
+            previousAssignment?.personId !== assignment.personId ||
+            previousAssignment?.date !== assignment.date
+          )
+            fail();
+        }
+      }
       for (const key of ['checkIn', 'checkOut'] as const)
         if (
           r[key] != null &&
@@ -166,11 +201,7 @@ export class WorkRosterService extends BaseService {
       for (const timestamp of [r.checkIn, r.checkOut]) {
         if (!timestamp) continue;
         const ms = Date.parse(timestamp);
-        if (
-          ms > Date.now() ||
-          new Date(ms + 7 * 3600000).toISOString().slice(0, 10) !==
-            assignment.date
-        )
+        if (ms > Date.now() || vnDate(ms) !== assignment.date)
           throw new BadRequestException(
             'Giờ chấm công phải cùng ngày phân lịch và không ở tương lai.',
           );
