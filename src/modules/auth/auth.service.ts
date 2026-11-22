@@ -19,6 +19,8 @@ import { BranchEntity } from '../branch/branch.entity';
 import { UserAccountEntity } from '../user-account/user-account.entity';
 import { UserStatus } from '../user-account/user-account.enum';
 import { UserRoleEntity } from '../user-role/user-role.entity';
+import { hasGlobalRole } from '../permission/role-permission.query';
+import { SUPER_HRM_ROLE } from '../work-shifts/work-shift.permissions';
 import { ChangeStudentPasswordDto } from './dto/change-student-password.dto';
 import { LoginDto } from './dto/login.dto';
 
@@ -192,6 +194,24 @@ export class AuthService extends BaseService {
     }
 
     const staff = user.staff;
+    // super_hrm: tài khoản chỉ có `user` (không nhân sự, không học viên), phân lịch mọi chi nhánh.
+    if (!staff && !user.student) {
+      const superHrm = await hasGlobalRole(
+        this.userRepo.manager,
+        user.id,
+        SUPER_HRM_ROLE.code,
+      );
+      if (superHrm)
+        return {
+          ...(await this.createLoginResponse(
+            user.id,
+            UserType.SUPER_HRM,
+            null,
+            user.tokenVersion,
+          )),
+          fullName: SUPER_HRM_ROLE.name,
+        };
+    }
     const branch = staff
       ? await this.userRepo.manager
           .getRepository(BranchEntity)
@@ -290,6 +310,9 @@ export class AuthService extends BaseService {
       throw new ForbiddenException(
         'Tài khoản chưa được cấp quyền quản trị toàn hệ thống',
       );
+    // SUPER_HRM chỉ cấp cho tài khoản không gắn nhân sự (xem `staffLogin`), không lấy từ loại nhân sự.
+    if (normalized === UserType.SUPER_HRM)
+      throw new ForbiddenException('Loại người dùng chưa được cấu hình');
     if (
       normalized &&
       Object.values(UserType).includes(normalized as UserType)

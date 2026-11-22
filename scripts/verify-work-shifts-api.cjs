@@ -57,6 +57,11 @@ const { WorkspaceRecordEntity } = require('../src/modules/workspace/workspace-re
         await db.getRepository(E.userRole).save({ scopeBranchId: branch.id, userId: hrmAccount.id, roleId: superHrmRole.id });
         fixtures.BSUPERHRM = jwt.sign({ userId: hrmAccount.id, userType: 'KINH_DOANH', branchId: branch.id, tokenVersion: 0 }, process.env.JWT_SECRET);
         fixtures.BSUPERHRM_USER = hrmAccount.id;
+        // SUPER_HRM chỉ có `user`: không nhân sự, không chi nhánh (scope NULL).
+        const hrmOnly = await db.getRepository(E.userAccount).save({ email: 'HRMONLY@test.local', passwordHash: 'unused', status: 'ACTIVE' });
+        await db.getRepository(E.userRole).save({ userId: hrmOnly.id, roleId: superHrmRole.id });
+        fixtures.HRMONLY = jwt.sign({ userId: hrmOnly.id, userType: 'SUPER_HRM', tokenVersion: 0 }, process.env.JWT_SECRET);
+        fixtures.HRMONLY_USER = hrmOnly.id;
       }
       fixtures[suffix + 'EMPLOYEES'] = [];
       for (let i = 0; i < 2; i++) {
@@ -239,6 +244,23 @@ const { WorkspaceRecordEntity } = require('../src/modules/workspace/workspace-re
     const crossAudit = await db.getRepository(E.auditLog).findOneOrFail({ where: { entityType: 'work-shifts', createdBy: fixtures.BSUPERHRM_USER } });
     assert.equal(crossAudit.scopeBranchId, fixtures.A); assert.equal(crossAudit.actorUserId, null); checks++;
     assert.equal(await db.getRepository(WorkspaceRecordEntity).countBy({ kind: 'work-shifts', scopeBranchId: fixtures.B }), 0); checks++;
+    // SUPER_HRM không chi nhánh dưới RLS thật: mọi cơ sở, chỉ route phân lịch.
+    await db.query('SET ROLE shifts_app');
+    const hrmList = await listBranches(fixtures.HRMONLY);
+    assert.equal(hrmList.allBranches, true); assert.equal(hrmList.homeBranchId, null); assert.deepEqual(hrmList.branches.map(b => b.id).sort(), [fixtures.A, fixtures.B].sort()); checks++;
+    assert.equal((await call('get', fixtures.B, fixtures.HRMONLY)).canAssign, true); checks++;
+    const hrmView = await call('get', fixtures.A, fixtures.HRMONLY);
+    assert.equal(hrmView.canAssign, true); assert.equal(hrmView.branchId, fixtures.A); checks++;
+    const hrmSaved = await act('post', '/employee-assignments', fixtures.HRMONLY, assignBody(hrmView.revision, e1, morning.id));
+    assert.equal(hrmSaved.revision, hrmView.revision + 1); assert.equal(hrmSaved.roster.assignments.at(-1).branchId, fixtures.A); checks++;
+    await act('post', '/employee-assignments', fixtures.HRMONLY, assignBody(hrmSaved.revision, fixtures.BEMPLOYEES[0]), 400);
+    const hrmSelf = await request(app.getHttpServer()).get('/work-shifts/me/today').set('Authorization', 'Bearer ' + fixtures.HRMONLY);
+    assert.equal(hrmSelf.status, 403, JSON.stringify(hrmSelf.body)); checks++;
+    const forged = jwt.sign({ userId: fixtures.HRMONLY_USER, userType: 'SUPER_HRM', branchId: fixtures.B, tokenVersion: 0 }, process.env.JWT_SECRET);
+    await call('get', fixtures.A, forged, null, 401);
+    await db.query('RESET ROLE');
+    const hrmAudit = await db.getRepository(E.auditLog).findOneOrFail({ where: { entityType: 'work-shifts', createdBy: fixtures.HRMONLY_USER } });
+    assert.equal(hrmAudit.scopeBranchId, fixtures.A); assert.equal(hrmAudit.actorUserId, null); checks++;
     console.log(`PASS: ${checks} checks: real HTTP/SQL persistence, defaults, extra shifts, branch/RLS isolation, roles, super_hrm cross-branch, DTO validation, revision conflicts and transaction rollback.`);
   } finally {
     await app?.close();

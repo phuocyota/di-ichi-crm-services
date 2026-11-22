@@ -4,4 +4,6 @@ export enum UserType {
   TEACHER = 'TEACHER',
   STUDENT = 'STUDENT',
   KINH_DOANH = 'KINH_DOANH',
+  /** Tài khoản phân lịch HRM toàn hệ thống: chỉ có `user`, không gắn nhân sự/chi nhánh. */
+  SUPER_HRM = 'SUPER_HRM',
 }

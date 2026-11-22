@@ -8,6 +8,7 @@ import { StudentStatus } from 'src/common/enum/student-status.enum';
 import { CRM_ENTITIES, CRM_ENTITY_MAP } from '../entities';
 import { UserStatus } from '../user-account/user-account.enum';
 import { AuthService } from './auth.service';
+import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 
 describe('AuthService integration', () => {
   let dataSource: DataSource;
@@ -221,6 +222,55 @@ describe('AuthService integration', () => {
         password: 'StrongPassword123',
       }),
     ).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('đăng nhập SUPER_HRM chỉ có tài khoản user, không gắn chi nhánh', async () => {
+    const repo = dataSource.getRepository(CRM_ENTITY_MAP.userAccount);
+    const role = await dataSource
+      .getRepository(CRM_ENTITY_MAP.role)
+      .save({ code: 'super_hrm', name: 'Nhân sự phân lịch toàn hệ thống' });
+    const hrm = await repo.save({
+      email: 'hrm@example.com',
+      passwordHash: await hash('hrm-password', 12),
+      status: UserStatus.ACTIVE,
+    });
+    await dataSource
+      .getRepository(CRM_ENTITY_MAP.userRole)
+      .save({ userId: hrm.id, roleId: role.id });
+
+    const result = await service.staffLogin({
+      email: 'hrm@example.com',
+      password: 'hrm-password',
+    });
+    expect(result).toMatchObject({
+      userId: hrm.id,
+      userType: UserType.SUPER_HRM,
+    });
+    expect(result.branchId).toBeUndefined();
+    const payload = jwt.verify(result.accessToken, jwtSecret) as JwtPayload;
+    expect(payload.userType).toBe(UserType.SUPER_HRM);
+    expect(payload.branchId).toBeUndefined();
+    // Không dùng được đăng nhập CRM.
+    await expect(
+      service.login({ email: 'hrm@example.com', password: 'hrm-password' }),
+    ).rejects.toMatchObject({ status: 403 });
+
+    // Vai trò cùng mã nhưng thuộc một chi nhánh không được công nhận.
+    const branch = await dataSource
+      .getRepository(CRM_ENTITY_MAP.branch)
+      .findOneByOrFail({ code: 'TEST-BRANCH' });
+    await dataSource
+      .getRepository(CRM_ENTITY_MAP.role)
+      .update(role.id, { scopeBranchId: branch.id });
+    await expect(
+      service.staffLogin({
+        email: 'hrm@example.com',
+        password: 'hrm-password',
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+    await dataSource
+      .getRepository(CRM_ENTITY_MAP.role)
+      .update(role.id, { scopeBranchId: null });
   });
 
   it('đăng nhập tài khoản học sinh không cần liên kết staff', async () => {

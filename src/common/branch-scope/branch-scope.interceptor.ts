@@ -17,6 +17,7 @@ import {
   CROSS_BRANCH_SCOPE,
   type CrossBranchScopeOptions,
 } from './cross-branch.decorator';
+import { SUPER_HRM_ROLE } from 'src/modules/work-shifts/work-shift.permissions';
 
 @Injectable()
 export class BranchScopeInterceptor implements NestInterceptor {
@@ -32,6 +33,8 @@ export class BranchScopeInterceptor implements NestInterceptor {
       .getRequest<{ user?: JwtPayload; params?: Record<string, string> }>();
     const { user } = request;
     if (!user || user.userType === UserType.SUPER_ADMIN) return next.handle();
+    if (user.userType === UserType.SUPER_HRM)
+      return this.superHrm(context, request, next);
     if (!user.branchId)
       throw new ForbiddenException('Tài khoản chưa được gắn chi nhánh');
     // Chỉ Start/Join mới cần nhiều transaction độc lập; đường legacy giữ nguyên.
@@ -66,6 +69,41 @@ export class BranchScopeInterceptor implements NestInterceptor {
         handle,
         granted ? new Set([options.role]) : undefined,
       );
+    });
+  }
+
+  /**
+   * Tài khoản SUPER_HRM không có chi nhánh: chỉ chạy handler khai báo `CrossBranchScope` của super_hrm.
+   * Có route param: chạy trong phạm vi RLS của chi nhánh đích; không param: handler đọc danh mục toàn hệ thống.
+   * Mọi route khác bị chặn để request không chi nhánh không bao giờ chạy ngoài RLS.
+   */
+  private superHrm(
+    context: ExecutionContext,
+    request: { user?: JwtPayload; params?: Record<string, string> },
+    next: CallHandler,
+  ): Observable<unknown> {
+    const options = this.reflector.getAllAndOverride<
+      CrossBranchScopeOptions | undefined
+    >(CROSS_BRANCH_SCOPE, [context.getHandler(), context.getClass()]);
+    if (
+      options?.role !== SUPER_HRM_ROLE.code ||
+      this.reflector.get<boolean>('onlineWorkflow', context.getHandler())
+    )
+      throw new ForbiddenException(
+        'Tài khoản chỉ được dùng cho phân lịch ca làm trên HRM',
+      );
+    const target = options.param ? request.params?.[options.param] : undefined;
+    if (options.param && !(target && isUUID(target)))
+      throw new ForbiddenException('Chi nhánh không hợp lệ');
+    const handle = (): Promise<unknown> => lastValueFrom(next.handle());
+    return defer(async () => {
+      // Tra vai trò trước khi mở transaction: dưới RLS chi nhánh không thấy vai trò toàn cục.
+      if (!(await hasGlobalRole(this.db, request.user!.userId, options.role)))
+        throw new ForbiddenException(
+          'Tài khoản không có quyền phân lịch toàn hệ thống',
+        );
+      if (!target) return handle();
+      return this.transactions.run(target, handle, new Set([options.role]));
     });
   }
 }

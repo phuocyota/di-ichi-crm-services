@@ -22,8 +22,11 @@ export class LoginResponseDto {
 }
 
 export class StaffLoginResponseDto extends LoginResponseDto {
-  @ApiProperty()
-  declare branchId: string;
+  @ApiPropertyOptional({
+    description:
+      'Chi nhánh của nhân sự; không có với tài khoản SUPER_HRM (phân lịch mọi chi nhánh)',
+  })
+  declare branchId?: string;
 
   @ApiProperty()
   fullName!: string;

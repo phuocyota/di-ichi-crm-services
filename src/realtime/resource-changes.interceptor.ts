@@ -43,7 +43,8 @@ export class ResourceChangesInterceptor implements NestInterceptor {
     )
       return next.handle();
     if (
-      !request.user?.branchId ||
+      // SUPER_HRM không có chi nhánh trong JWT: dùng chi nhánh đích của transaction.
+      !(this.transactions.branchId ?? request.user?.branchId) ||
       !['POST', 'PATCH', 'PUT', 'DELETE'].includes(request.method) ||
       !resources.has(resource)
     )

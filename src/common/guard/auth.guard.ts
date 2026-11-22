@@ -19,6 +19,8 @@ import { BranchEntity } from 'src/modules/branch/branch.entity';
 import { UserRoleEntity } from 'src/modules/user-role/user-role.entity';
 import { StudentEntity } from 'src/modules/student/student.entity';
 import { StudentStatus } from '../enum/student-status.enum';
+import { hasGlobalRole } from 'src/modules/permission/role-permission.query';
+import { SUPER_HRM_ROLE } from 'src/modules/work-shifts/work-shift.permissions';
 
 type AuthenticatedRequest = Request & { user?: JwtPayload };
 
@@ -82,7 +84,19 @@ export class AuthGuard implements CanActivate {
     ) {
       throw new UnauthorizedException('Phiên đăng nhập đã hết hiệu lực');
     }
-    if (decoded.userType === UserType.STUDENT) {
+    if (decoded.userType === UserType.SUPER_HRM) {
+      // Tài khoản chỉ có `user`: không gắn nhân sự/học viên/chi nhánh và vẫn giữ vai trò toàn cục super_hrm.
+      if (
+        account.staffId ||
+        account.studentId ||
+        decoded.branchId ||
+        !(await hasGlobalRole(this.dataSource, account.id, SUPER_HRM_ROLE.code))
+      )
+        throw new UnauthorizedException(
+          'Quyền hoặc chi nhánh tài khoản đã thay đổi. Vui lòng đăng nhập lại.',
+        );
+      delete decoded.branchId;
+    } else if (decoded.userType === UserType.STUDENT) {
       const student = account.studentId
         ? await this.dataSource
             .getRepository(StudentEntity)

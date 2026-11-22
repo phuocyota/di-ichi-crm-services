@@ -88,7 +88,7 @@ export class WorkShiftsService extends BaseService {
     branchId: string,
     mode: 'read' | 'assign',
   ) {
-    if (!user.branchId || (user.branchId !== branchId && !this.isSuperHrm()))
+    if (!this.isSuperHrm() && (!user.branchId || user.branchId !== branchId))
       throw new ForbiddenException(
         'Chỉ được xem hoặc phân lịch ca làm của cơ sở mình.',
       );
@@ -122,19 +122,20 @@ export class WorkShiftsService extends BaseService {
    * Các cơ sở tài khoản được phân lịch trên HRM: super_hrm thấy mọi cơ sở, người khác chỉ cơ sở của mình.
    */
   async branches(user: JwtPayload) {
-    if (!user.branchId)
-      throw new ForbiddenException('Tài khoản chưa được gắn chi nhánh');
     // super_hrm: interceptor chạy handler này ngoài phạm vi chi nhánh (`CrossBranchScope` không param).
     const allBranches = await hasGlobalRole(
       this.db,
       user.userId,
       SUPER_HRM_ROLE.code,
     );
+    if (!allBranches && !user.branchId)
+      throw new ForbiddenException('Tài khoản chưa được gắn chi nhánh');
     const rows = allBranches
       ? await this.db.getRepository(BranchEntity).find()
       : await this.db.getRepository(BranchEntity).findBy({ id: user.branchId });
     return {
-      homeBranchId: user.branchId,
+      // Tài khoản SUPER_HRM không gắn chi nhánh: null.
+      homeBranchId: user.branchId ?? null,
       allBranches,
       branches: rows
         .map((row) => ({ id: row.id, code: row.code, name: row.name }))
