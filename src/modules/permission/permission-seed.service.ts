@@ -4,7 +4,11 @@ import { CRM_ENTITY_MAP } from 'src/modules/entities';
 import { DataSource, In } from 'typeorm';
 import { CRM_RESOURCES } from '../resource-definitions';
 import { SHIFT_REPORT_PERMISSIONS } from '../shift-report/shift-report.permissions';
-import { WORK_SHIFT_PERMISSIONS } from '../work-shifts/work-shift.permissions';
+import {
+  HR_SCHEDULER_ROLE,
+  WORK_SHIFT_ASSIGN_PERMISSION,
+  WORK_SHIFT_PERMISSIONS,
+} from '../work-shifts/work-shift.permissions';
 
 @Injectable()
 export class PermissionSeedService
@@ -43,12 +47,35 @@ export class PermissionSeedService
       await permissionRepo.upsert(definitions, ['code']);
       const permissions = (await permissionRepo.findBy({
         code: In(definitions.map((definition) => definition.code)),
-      })) as Array<{ id: string }>;
+      })) as Array<{ id: string; code: string }>;
+      // Quyền ghi phân lịch chỉ cấp qua vai trò riêng: super_admin chỉ xem phân lịch.
       await rolePermissionRepo.upsert(
-        permissions.map((permission) => ({
-          roleId: role.id,
-          permissionId: permission.id,
-        })),
+        permissions
+          .filter(
+            (permission) => permission.code !== WORK_SHIFT_ASSIGN_PERMISSION,
+          )
+          .map((permission) => ({
+            roleId: role.id,
+            permissionId: permission.id,
+          })),
+        ['roleId', 'permissionId'],
+      );
+      await roleRepo.upsert(
+        { code: HR_SCHEDULER_ROLE.code, name: HR_SCHEDULER_ROLE.name },
+        ['code'],
+      );
+      const scheduler = (await roleRepo.findOneByOrFail({
+        code: HR_SCHEDULER_ROLE.code,
+      })) as { id: string };
+      await rolePermissionRepo.upsert(
+        permissions
+          .filter((permission) =>
+            HR_SCHEDULER_ROLE.permissions.includes(permission.code),
+          )
+          .map((permission) => ({
+            roleId: scheduler.id,
+            permissionId: permission.id,
+          })),
         ['roleId', 'permissionId'],
       );
     });

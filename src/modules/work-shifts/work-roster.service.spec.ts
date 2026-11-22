@@ -34,8 +34,17 @@ it('keeps WorkRosterService a workflow-only BaseService and preserves roster/aud
 });
 
 it('keeps WorkShiftsService a workflow-only BaseService without changing authorization', async () => {
+  // Không có vai trò nào cấp quyền ca làm: truy vấn quyền luôn trả false.
+  const query = {
+    innerJoin: () => query,
+    where: () => query,
+    andWhere: () => query,
+    getExists: () => Promise.resolve(false),
+  };
   const service = new WorkShiftsService(
-    {} as DataSource,
+    {
+      getRepository: () => ({ createQueryBuilder: () => query }),
+    } as unknown as DataSource,
     new WorkRosterService(),
   );
   expect(service).toBeInstanceOf(BaseService);

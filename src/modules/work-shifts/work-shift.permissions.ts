@@ -1,7 +1,23 @@
 /** Quyền nghiệp vụ của ca làm ngoài CRUD registry; admin gán vào vai trò trong Cài đặt hệ thống. */
 export const WORK_SHIFT_PERMISSIONS = [
   { code: 'workShift.checkIn', name: 'Tự chấm công ca làm' },
+  { code: 'workShift.read', name: 'Xem phân lịch ca làm' },
+  { code: 'workShift.assign', name: 'Phân nhân viên vào ca làm (HRM)' },
 ];
+
+/**
+ * Quyền ghi phân lịch chỉ cấp qua vai trò, quản trị viên không được bỏ qua (CRM chỉ xem).
+ * Vì vậy không tự gán cho vai trò `super_admin` khi seed.
+ */
+export const WORK_SHIFT_ASSIGN_PERMISSION = 'workShift.assign';
+export const WORK_SHIFT_READ_PERMISSION = 'workShift.read';
+
+/** Vai trò hệ thống dành cho nhân sự phân lịch trên ứng dụng HRM. */
+export const HR_SCHEDULER_ROLE = {
+  code: 'hr_scheduler',
+  name: 'Nhân sự phân lịch',
+  permissions: [WORK_SHIFT_READ_PERMISSION, WORK_SHIFT_ASSIGN_PERMISSION],
+};
 
 export const WORK_SHIFT_PERMISSION_GROUPS = [
   { key: 'workShift', label: 'Ca làm' },

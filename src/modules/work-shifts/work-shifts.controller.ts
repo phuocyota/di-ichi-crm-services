@@ -8,13 +8,9 @@ import {
   Post,
   Put,
   Query,
-  UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { Roles } from 'src/common/decorator/roles.decorator';
 import { User } from 'src/common/decorator/user.decorator';
-import { RolesGuard } from 'src/common/guard/roles.guard';
-import { UserType } from 'src/common/enum/user-type.enum';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { WorkShiftsService } from './work-shifts.service';
 import { GetWorkShiftsDto, SaveWorkShiftsDto } from './work-shifts.dto';
@@ -29,13 +25,19 @@ import {
 
 @ApiTags('Ca làm')
 @ApiBearerAuth('access-token')
+/**
+ * Đọc: quản trị viên của cơ sở hoặc người có `workShift.read`/`workShift.assign`.
+ * Ghi: chỉ người có `workShift.assign` qua vai trò (ứng dụng HRM); quản trị viên CRM chỉ xem.
+ * Kiểm tra quyền nằm trong `WorkShiftsService.authorize`.
+ */
 @Controller('work-shifts')
-@Roles(UserType.ADMIN, UserType.SUPER_ADMIN)
-@UseGuards(RolesGuard)
 export class WorkShiftsController {
   constructor(private readonly service: WorkShiftsService) {}
   @Get('branches/:branchId')
-  @ApiOperation({ summary: 'Đọc cấu hình ca làm theo cơ sở' })
+  @ApiOperation({
+    summary:
+      'Đọc cấu hình ca làm và phân lịch theo cơ sở (admin hoặc quyền workShift.read)',
+  })
   get(
     @User() user: JwtPayload,
     @Param('branchId', ParseUUIDPipe) branchId: string,
@@ -43,9 +45,20 @@ export class WorkShiftsController {
   ) {
     return this.service.snapshot(user, branchId, query);
   }
+  @Get('branches/:branchId/employees')
+  @ApiOperation({
+    summary: 'Danh sách nhân viên CSKH/Sale của cơ sở để phân ca',
+  })
+  employees(
+    @User() user: JwtPayload,
+    @Param('branchId', ParseUUIDPipe) branchId: string,
+  ) {
+    return this.service.employees(user, branchId);
+  }
   @Put('branches/:branchId')
   @ApiOperation({
-    summary: 'Lưu ca làm và phân lịch theo cơ sở, có kiểm tra revision',
+    summary:
+      'Lưu ca làm và phân lịch theo cơ sở, có kiểm tra revision (quyền workShift.assign)',
   })
   save(
     @User() user: JwtPayload,
@@ -55,7 +68,10 @@ export class WorkShiftsController {
     return this.service.configure(user, branchId, dto);
   }
   @Post('branches/:branchId/employee-assignments')
-  @ApiOperation({ summary: 'Phân nhân viên vào ca làm (nhiều lịch một lần)' })
+  @ApiOperation({
+    summary:
+      'Phân nhân viên vào ca làm, nhiều lịch một lần (quyền workShift.assign)',
+  })
   assign(
     @User() user: JwtPayload,
     @Param('branchId', ParseUUIDPipe) branchId: string,

@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { DataSource, EntityManager } from 'typeorm';
+import { DataSource, EntityManager, In } from 'typeorm';
 import { BaseService } from 'src/common/sql/base.service';
 import { isAdministrator } from 'src/common/branch-scope/administrator';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
@@ -19,9 +19,18 @@ import {
 } from './work-shifts.dto';
 import { StaffEntity } from '../staff/staff.entity';
 import { UserAccountEntity } from '../user-account/user-account.entity';
+import { UserRoleEntity } from '../user-role/user-role.entity';
+import { RoleEntity } from '../role/role.entity';
+import { PositionEntity } from '../position/position.entity';
+import { classifyWorkEmployee, isSchedulableStaff } from './work-employee-type';
 import { selfCheckInWindow, vnDate } from './work-shift-time';
 import { randomUUID } from 'node:crypto';
 import type { WorkRosterDto } from './work-roster.dto';
+import { hasRolePermission } from '../permission/role-permission.query';
+import {
+  WORK_SHIFT_ASSIGN_PERMISSION,
+  WORK_SHIFT_READ_PERMISSION,
+} from './work-shift.permissions';
 import {
   AssignEmployeeShiftsDto,
   CreateDayOffDto,
@@ -46,6 +55,7 @@ type Snapshot = {
   saved: boolean;
   shifts: WorkShiftDto[];
   roster: WorkRosterSnapshot;
+  canAssign?: boolean;
   view?: {
     fromDate?: string;
     toDate?: string;
@@ -63,15 +73,43 @@ export class WorkShiftsService extends BaseService {
   ) {
     super();
   }
-  private authorize(user: JwtPayload, branchId: string) {
-    if (
-      !isAdministrator(user.userType) ||
-      !user.branchId ||
-      user.branchId !== branchId
-    )
+  /**
+   * `read`: quản trị viên của cơ sở hoặc người có quyền xem/phân lịch.
+   * `assign`: chỉ người được cấp `workShift.assign` qua vai trò (HRM); quản trị viên không được bỏ qua.
+   */
+  private async authorize(
+    user: JwtPayload,
+    branchId: string,
+    mode: 'read' | 'assign',
+  ) {
+    if (!user.branchId || user.branchId !== branchId)
       throw new ForbiddenException(
-        'Chỉ quản trị viên của cơ sở được quản lý ca làm.',
+        'Chỉ được xem hoặc phân lịch ca làm của cơ sở mình.',
       );
+    const canAssign = await this.canAssign(user);
+    if (mode === 'assign' && !canAssign)
+      throw new ForbiddenException(
+        'Chỉ nhân sự được cấp quyền phân lịch (HRM) mới được thay đổi lịch làm việc. Quản trị viên chỉ được xem.',
+      );
+    if (
+      mode === 'read' &&
+      !canAssign &&
+      !isAdministrator(user.userType) &&
+      !(await hasRolePermission(
+        this.db,
+        user.userId,
+        WORK_SHIFT_READ_PERMISSION,
+      ))
+    )
+      throw new ForbiddenException('Bạn không có quyền xem phân lịch ca làm.');
+    return canAssign;
+  }
+  private canAssign(user: JwtPayload) {
+    return hasRolePermission(
+      this.db,
+      user.userId,
+      WORK_SHIFT_ASSIGN_PERMISSION,
+    );
   }
   private async branch(manager: EntityManager, branchId: string, lock = false) {
     const branch = await manager.getRepository(BranchEntity).findOne({
@@ -110,7 +148,7 @@ export class WorkShiftsService extends BaseService {
     branchId: string,
     query: GetWorkShiftsDto = {},
   ) {
-    this.authorize(user, branchId);
+    const canAssign = await this.authorize(user, branchId, 'read');
     for (const date of [query.fromDate, query.toDate]) {
       if (
         date &&
@@ -124,10 +162,10 @@ export class WorkShiftsService extends BaseService {
         'Ngày kết thúc phải bằng hoặc sau ngày bắt đầu.',
       );
     await this.branch(this.db.manager, branchId);
-    const snapshot = this.response(
-      branchId,
-      await this.read(this.db.manager, branchId),
-    );
+    const snapshot = {
+      ...this.response(branchId, await this.read(this.db.manager, branchId)),
+      canAssign,
+    };
     if (query.fromDate || query.toDate || query.search !== undefined) {
       const search = query.search?.trim() || '';
       const normalize = (value: string) =>
@@ -166,8 +204,73 @@ export class WorkShiftsService extends BaseService {
     }
     return snapshot;
   }
+  /**
+   * Danh sách nhân viên CSKH/Sale của cơ sở để phân ca (HRM không đọc được Cài đặt hệ thống).
+   * Nhân viên chưa phân loại được chỉ được đếm, không trả về.
+   */
+  async employees(user: JwtPayload, branchId: string) {
+    await this.authorize(user, branchId, 'read');
+    await this.branch(this.db.manager, branchId);
+    const manager = this.db.manager;
+    const staff = (
+      await manager.getRepository(StaffEntity).findBy({ branchId })
+    ).filter((person) => !person.deletedAt && isSchedulableStaff(person));
+    const staffIds = staff.map((person) => person.id);
+    const accounts = staffIds.length
+      ? await manager
+          .getRepository(UserAccountEntity)
+          .findBy({ staffId: In(staffIds) })
+      : [];
+    const links = accounts.length
+      ? (
+          await manager.getRepository(UserRoleEntity).find({
+            where: { userId: In(accounts.map((account) => account.id)) },
+            relations: { role: true },
+          })
+        ).filter((link) => Boolean(link.role))
+      : [];
+    const positionIds = [
+      ...new Set(staff.map((person) => person.positionId).filter(Boolean)),
+    ] as string[];
+    const positions = positionIds.length
+      ? await manager
+          .getRepository(PositionEntity)
+          .findBy({ id: In(positionIds) })
+      : [];
+    let unclassified = 0;
+    const employees = staff
+      .map((person) => {
+        const accountIds = new Set(
+          accounts
+            .filter((account) => account.staffId === person.id)
+            .map((account) => account.id),
+        );
+        const roles: RoleEntity[] = links
+          .filter((link) => accountIds.has(link.userId))
+          .map((link) => link.role);
+        const position = positions.find((row) => row.id === person.positionId);
+        const employeeTypes = classifyWorkEmployee([
+          person.type,
+          position?.code,
+          position?.name,
+          ...roles.flatMap((role) => [role.code, role.name]),
+        ]);
+        if (!employeeTypes.length) unclassified++;
+        return {
+          id: person.id,
+          code: person.code,
+          name: person.name,
+          branchId: person.branchId,
+          position: position?.name || '',
+          employeeTypes,
+        };
+      })
+      .filter((person) => person.employeeTypes.length > 0)
+      .sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+    return { branchId, employees, unclassified };
+  }
   async configure(user: JwtPayload, branchId: string, dto: SaveWorkShiftsDto) {
-    this.authorize(user, branchId);
+    await this.authorize(user, branchId, 'assign');
     const ids = new Set<string>(),
       names = new Set<string>();
     const fixed = defaults(branchId);
@@ -271,7 +374,7 @@ export class WorkShiftsService extends BaseService {
    * Thao tác đơn lẻ trên roster: khóa cơ sở, kiểm tra revision, áp dụng thay đổi
    * lên bản sao roster rồi chạy lại toàn bộ kiểm tra của `WorkRosterService`.
    */
-  private mutate(
+  private async mutate(
     user: JwtPayload,
     branchId: string,
     revision: number,
@@ -279,7 +382,7 @@ export class WorkShiftsService extends BaseService {
     label: string,
     change: (roster: WorkRosterDto, before: Snapshot) => void,
   ) {
-    this.authorize(user, branchId);
+    await this.authorize(user, branchId, 'assign');
     return this.db.transaction((manager) =>
       this.applyRosterChange(
         manager,

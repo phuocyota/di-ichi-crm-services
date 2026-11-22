@@ -17,6 +17,7 @@ async function bootstrap() {
     'https://fe.crm.di-ichi.edu.vn',
     'http://localhost:5172',
     'http://localhost:5171',
+    'https://fe.hrm.di-ichi.edu.vn'
   ];
   const configuredOrigins =
     process.env.CORS_ORIGIN?.split(',')

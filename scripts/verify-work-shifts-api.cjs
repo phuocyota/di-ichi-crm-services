@@ -32,13 +32,21 @@ const { WorkspaceRecordEntity } = require('../src/modules/workspace/workspace-re
     db = new DataSource({ type: 'postgres', host: '127.0.0.1', port: Number(socket.getServerConn().split(':').pop()), username: 'postgres', database: 'postgres', entities: CRM_ENTITIES, synchronize: true, installExtensions: false, uuidExtension: 'pgcrypto', extra: { max: 1 } });
     await db.initialize();
     const fixtures = {};
+    // Quyền ghi phân lịch chỉ cấp qua vai trò hr_scheduler; ADMIN không có vai trò chỉ được xem.
+    const assignPermission = await db.getRepository(E.permission).save({ code: 'workShift.assign', name: 'Phân nhân viên vào ca làm (HRM)' });
+    const schedulerRole = await db.getRepository(E.role).save({ code: 'hr_scheduler', name: 'Nhân sự phân lịch' });
+    await db.getRepository(E.rolePermission).save({ roleId: schedulerRole.id, permissionId: assignPermission.id });
     for (const suffix of ['A', 'B']) {
       const branch = await db.getRepository(E.branch).save({ code: suffix, name: suffix, status: 'active' });
       for (const type of ['ADMIN', 'TEACHER']) {
         const staff = await db.getRepository(E.staff).save({ scopeBranchId: branch.id, branchId: branch.id, code: suffix + type, name: type, type, status: 'active' });
         const account = await db.getRepository(E.userAccount).save({ scopeBranchId: branch.id, staffId: staff.id, email: suffix + type + '@test.local', passwordHash: 'unused', status: 'ACTIVE' });
         fixtures[suffix + type] = jwt.sign({ userId: account.id, userType: type, branchId: branch.id, tokenVersion: 0 }, process.env.JWT_SECRET);
+        if (type === 'ADMIN') await db.getRepository(E.userRole).save({ scopeBranchId: branch.id, userId: account.id, roleId: schedulerRole.id });
       }
+      const viewerStaff = await db.getRepository(E.staff).save({ scopeBranchId: branch.id, branchId: branch.id, code: suffix + 'VIEWER', name: 'Viewer', type: 'ADMIN', status: 'active' });
+      const viewerAccount = await db.getRepository(E.userAccount).save({ scopeBranchId: branch.id, staffId: viewerStaff.id, email: suffix + 'VIEWER@test.local', passwordHash: 'unused', status: 'ACTIVE' });
+      fixtures[suffix + 'VIEWER'] = jwt.sign({ userId: viewerAccount.id, userType: 'ADMIN', branchId: branch.id, tokenVersion: 0 }, process.env.JWT_SECRET);
       fixtures[suffix] = branch.id;
       fixtures[suffix + 'EMPLOYEES'] = [];
       for (let i = 0; i < 2; i++) {
@@ -71,7 +79,10 @@ const { WorkspaceRecordEntity } = require('../src/modules/workspace/workspace-re
     await call('get', fixtures.B, fixtures.AADMIN, null, 403);
     await call('get', 'invalid', fixtures.AADMIN, null, 400);
     const initial = await call('get', fixtures.A, fixtures.AADMIN);
-    assert.equal(initial.revision, 0); assert.equal(initial.saved, false); assert.equal(initial.shifts.length, 2); checks++;
+    assert.equal(initial.revision, 0); assert.equal(initial.saved, false); assert.equal(initial.shifts.length, 2); assert.equal(initial.canAssign, true); checks++;
+    // Admin không có vai trò phân lịch: chỉ xem.
+    assert.equal((await call('get', fixtures.A, fixtures.AVIEWER)).canAssign, false); checks++;
+    await call('put', fixtures.A, fixtures.AVIEWER, { revision: initial.revision, shifts: initial.shifts }, 403);
     const extra = { id: randomUUID(), name: 'Ca chiều', start: '14:00', end: '18:00' };
     const body = { revision: initial.revision, shifts: [...initial.shifts, extra] };
     const saved = await call('put', fixtures.A, fixtures.AADMIN, body);
@@ -140,6 +151,7 @@ const { WorkspaceRecordEntity } = require('../src/modules/workspace/workspace-re
     const [morning, evening] = cleared.shifts;
     const assignBody = (revision, personId = e0, shiftId = morning.id) => ({ revision, assignments: [{ personId, date: yesterday, shiftId, employeeType: 'sale' }] });
     await act('post', '/employee-assignments', fixtures.ATEACHER, assignBody(cleared.revision), 403);
+    await act('post', '/employee-assignments', fixtures.AVIEWER, assignBody(cleared.revision), 403);
     await act('post', '/employee-assignments', fixtures.AADMIN, assignBody(cleared.revision - 1), 409);
     await act('post', '/employee-assignments', fixtures.AADMIN, assignBody(cleared.revision, e0, randomUUID()), 400);
     await act('post', '/employee-assignments', fixtures.AADMIN, assignBody(cleared.revision, fixtures.BEMPLOYEES[0]), 400);
@@ -168,6 +180,7 @@ const { WorkspaceRecordEntity } = require('../src/modules/workspace/workspace-re
     acted = await call('put', fixtures.A, fixtures.AADMIN, { revision: acted.revision, shifts: acted.shifts, roster: { assignments: acted.roster.assignments, attendance: [{ assignmentId: target.id, source: 'admin', checkIn: yesterday + 'T13:30:00+07:00', checkOut: yesterday + 'T19:00:00+07:00', note: 'Admin' }], preferences: [] } });
     await act('post', '/assignments/' + target.id + '/swap-shift', fixtures.AADMIN, { revision: acted.revision, shiftId: morning.id }, 409);
     await act('post', '/assignments/' + target.id + '/replace', fixtures.AADMIN, { revision: acted.revision, personId: e0, reason: 'x' }, 409);
+    await act('delete', '/assignments/' + target.id + '?revision=' + acted.revision, fixtures.AVIEWER, null, 403);
     acted = await act('delete', '/assignments/' + target.id + '?revision=' + acted.revision, fixtures.AADMIN);
     assert.equal(acted.roster.assignments.length, 0); assert.equal(acted.roster.attendance.length, 0); checks++;
     cleared = acted;

@@ -54,6 +54,8 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
     admin: JwtPayload,
     employee: JwtPayload,
     noPermission: JwtPayload,
+    viewer: JwtPayload,
+    otherBranchScheduler: JwtPayload,
     employeeStaffId: string,
     otherStaffId: string;
   let now = Date.parse('2026-11-23T07:10:00+07:00');
@@ -151,8 +153,11 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
       });
       return { staffId: staff.id, userId: account.id };
     };
+    // `admin` trong test này là quản trị viên được gán thêm vai trò hr_scheduler (người phân lịch).
     const owner = await person('OWNER', 'ADMIN');
     admin = { userId: owner.userId, userType: UserType.ADMIN, branchId };
+    const plainAdmin = await person('VIEWER', 'ADMIN');
+    viewer = { userId: plainAdmin.userId, userType: UserType.ADMIN, branchId };
     const worker = await person('WORKER', 'KINH_DOANH');
     employeeStaffId = worker.staffId;
     employee = {
@@ -179,6 +184,44 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
     await db
       .getRepository(E.userRole)
       .save({ userId: worker.userId, roleId: role.id });
+    const scheduler = await db
+      .getRepository(E.role)
+      .findOneByOrFail({ code: 'hr_scheduler' });
+    await db
+      .getRepository(E.userRole)
+      .save({ userId: owner.userId, roleId: scheduler.id });
+    const careDesk = await db
+      .getRepository(E.position)
+      .save({ code: 'CSKH', name: 'Chăm sóc khách hàng', status: 'active' });
+    await db
+      .getRepository(E.staff)
+      .update(other.staffId, { positionId: careDesk.id });
+    const otherBranchId = (
+      await db
+        .getRepository(E.branch)
+        .save({ code: 'WS2', name: 'Other Branch', status: 'active' })
+    ).id;
+    const outsider = await db.getRepository(E.staff).save({
+      code: 'OUTSIDER',
+      branchId: otherBranchId,
+      name: 'OUTSIDER',
+      type: 'KINH_DOANH',
+      status: 'active',
+    });
+    const outsiderAccount = await db.getRepository(E.userAccount).save({
+      staffId: outsider.id,
+      email: 'outsider@example.test',
+      status: UserStatus.ACTIVE,
+      passwordHash: 'not-used-for-login',
+    });
+    await db
+      .getRepository(E.userRole)
+      .save({ userId: outsiderAccount.id, roleId: scheduler.id });
+    otherBranchScheduler = {
+      userId: outsiderAccount.id,
+      userType: UserType.KINH_DOANH,
+      branchId: otherBranchId,
+    };
     process.env.JWT_SECRET = secret;
     const module = await Test.createTestingModule({
       controllers: [WorkShiftsController, WorkShiftsSelfController],
@@ -358,5 +401,131 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
     expect(after.roster.attendance.map((r) => r.assignmentId)).toEqual([
       evening,
     ]);
+  });
+
+  it('quản trị viên không có vai trò phân lịch chỉ được xem, mọi API ghi trả 403', async () => {
+    const view = (
+      (await http()
+        .get(`/work-shifts/branches/${branchId}`)
+        .set('Authorization', token(viewer))
+        .expect(200)) as Body<AdminSnapshot & { canAssign: boolean }>
+    ).body.data;
+    expect(view.canAssign).toBe(false);
+    const base = `/work-shifts/branches/${branchId}`;
+    const writes = [
+      () =>
+        http().put(base).send({
+          revision: view.revision,
+          shifts: view.shifts,
+        }),
+      () =>
+        http()
+          .post(`${base}/employee-assignments`)
+          .send({
+            revision: view.revision,
+            assignments: [
+              {
+                personId: otherStaffId,
+                date: '2026-11-25',
+                shiftId: `${branchId}-morning`,
+                employeeType: 'cskh',
+              },
+            ],
+          }),
+      () =>
+        http()
+          .post(`${base}/assignments/${others}/swap-shift`)
+          .send({ revision: view.revision, shiftId: `${branchId}-evening` }),
+      () =>
+        http()
+          .delete(`${base}/assignments/${others}`)
+          .query({ revision: view.revision }),
+      () =>
+        http().post(`${base}/day-offs`).send({
+          revision: view.revision,
+          personId: otherStaffId,
+          date: '2026-11-26',
+        }),
+    ];
+    for (const write of writes)
+      await write().set('Authorization', token(viewer)).expect(403);
+    expect((await adminSnapshot()).revision).toBe(view.revision);
+  });
+
+  it('người có vai trò hr_scheduler thấy canAssign; khác cơ sở hoặc không quyền bị chặn', async () => {
+    expect(
+      (
+        (await http()
+          .get(`/work-shifts/branches/${branchId}`)
+          .set('Authorization', token(admin))
+          .expect(200)) as Body<{ canAssign: boolean }>
+      ).body.data.canAssign,
+    ).toBe(true);
+    await http()
+      .get(`/work-shifts/branches/${branchId}`)
+      .set('Authorization', token(noPermission))
+      .expect(403);
+    await http()
+      .get(`/work-shifts/branches/${branchId}`)
+      .set('Authorization', token(otherBranchScheduler))
+      .expect(403);
+    await http()
+      .post(`/work-shifts/branches/${branchId}/employee-assignments`)
+      .set('Authorization', token(otherBranchScheduler))
+      .send({
+        revision: 0,
+        assignments: [
+          {
+            personId: otherStaffId,
+            date: '2026-11-25',
+            shiftId: `${branchId}-morning`,
+            employeeType: 'cskh',
+          },
+        ],
+      })
+      .expect(403);
+  });
+
+  it('super_admin không tự có quyền phân lịch qua seed', async () => {
+    const assign = await db
+      .getRepository(E.permission)
+      .findOneByOrFail({ code: 'workShift.assign' });
+    const superAdmin = await db
+      .getRepository(E.role)
+      .findOneByOrFail({ code: 'super_admin' });
+    await new PermissionSeedService(db).onApplicationBootstrap();
+    expect(
+      await db
+        .getRepository(E.rolePermission)
+        .countBy({ roleId: superAdmin.id, permissionId: assign.id }),
+    ).toBe(0);
+    const scheduler = await db
+      .getRepository(E.role)
+      .findOneByOrFail({ code: 'hr_scheduler' });
+    expect(
+      await db
+        .getRepository(E.rolePermission)
+        .countBy({ roleId: scheduler.id }),
+    ).toBe(2);
+  });
+
+  it('trả danh sách nhân viên CSKH/Sale của cơ sở cho người được xem', async () => {
+    const list = (
+      (await http()
+        .get(`/work-shifts/branches/${branchId}/employees`)
+        .set('Authorization', token(viewer))
+        .expect(200)) as Body<{
+        employees: { id: string; employeeTypes: string[] }[];
+        unclassified: number;
+      }>
+    ).body.data;
+    expect(list.employees).toEqual([
+      expect.objectContaining({ id: otherStaffId, employeeTypes: ['cskh'] }),
+    ]);
+    expect(list.unclassified).toBeGreaterThanOrEqual(1);
+    await http()
+      .get(`/work-shifts/branches/${branchId}/employees`)
+      .set('Authorization', token(noPermission))
+      .expect(403);
   });
 });

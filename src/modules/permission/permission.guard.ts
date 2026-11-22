@@ -15,6 +15,7 @@ import {
 } from './permission.decorator';
 import { CRM_ENTITY_MAP } from 'src/modules/entities';
 import { UserType } from 'src/common/enum/user-type.enum';
+import { hasRolePermission } from './role-permission.query';
 
 @Injectable()
 export class PermissionGuard implements CanActivate {
@@ -74,22 +75,11 @@ export class PermissionGuard implements CanActivate {
       return true;
     }
 
-    const match = await this.dataSource
-      .getRepository(CRM_ENTITY_MAP.userRole)
-      .createQueryBuilder('userRole')
-      .innerJoin(
-        CRM_ENTITY_MAP.rolePermission,
-        'rolePermission',
-        'rolePermission.roleId = userRole.roleId',
-      )
-      .innerJoin(
-        CRM_ENTITY_MAP.permission,
-        'permission',
-        'permission.id = rolePermission.permissionId',
-      )
-      .where('userRole.userId = :userId', { userId: user.userId })
-      .andWhere('permission.code = :permission', { permission })
-      .getExists();
+    const match = await hasRolePermission(
+      this.dataSource,
+      user.userId,
+      permission,
+    );
 
     if (!match) throw new ForbiddenException('Bạn không có quyền truy cập');
     return true;

@@ -343,10 +343,8 @@ describe(
     });
     it('round trips additive online migrations, preserves legacy tables, and verifies columns, indexes, foreign keys and forced RLS', async () => {
       // S1-00 was last executed by the previous test; TypeORM rollback uses execution id.
-      await db.undoLastMigration();
-      await db.undoLastMigration();
-      await db.undoLastMigration();
-      await db.undoLastMigration();
+      // Hai migration bổ sung sau nhóm online (mô tả AI bài giảng, vai trò hr_scheduler) cũng được hoàn tác.
+      for (let i = 0; i < 6; i++) await db.undoLastMigration();
       expect(
         (
           await db.query(
@@ -366,6 +364,8 @@ describe(
         'ExtendLiveKitSessionLifecycle1794528000000',
         'AddOnlineSessionParticipantAndWebhookEvent1794528000001',
         'AddOnlineActorForeignKeys1794528000002',
+        'AddLibraryLessonAiDescription1794614400000',
+        'AllowHrSchedulerGlobalRole1794700800000',
       ]);
       for (const name of [
         'classroom_participant_permission',
