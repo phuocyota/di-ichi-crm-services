@@ -11,6 +11,7 @@ import { DataSource, EntityManager, In, QueryFailedError } from 'typeorm';
 import { hash } from 'bcryptjs';
 import { BaseService } from 'src/common/sql/base.service';
 import { isAdministrator } from 'src/common/branch-scope/administrator';
+import { UserType } from 'src/common/enum/user-type.enum';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { BranchEntity } from '../branch/branch.entity';
 import {
@@ -320,6 +321,12 @@ export class WorkShiftsService extends BaseService {
           position?.name,
           ...roles.flatMap((role) => [role.code, role.name]),
         ]);
+        // Hồ sơ HRM mới chưa chọn nhóm. Người phân lịch chọn nhóm của từng ca.
+        if (
+          !employeeTypes.length &&
+          roles.some((role) => role.code === WORK_SHIFT_EMPLOYEE_ROLE.code)
+        )
+          employeeTypes.push('cskh', 'sale');
         if (!employeeTypes.length) unclassified++;
         return {
           id: person.id,
@@ -460,7 +467,13 @@ export class WorkShiftsService extends BaseService {
           ...previous,
           ...scope,
           name: dto.name,
-          content: { ...dto, email },
+          content: {
+            code: dto.code,
+            name: dto.name,
+            departmentId: dto.departmentId,
+            phone: dto.phone,
+            email,
+          },
           createdBy: previous?.createdBy ?? user.userId,
           updatedBy: user.userId,
         }),
@@ -527,7 +540,7 @@ export class WorkShiftsService extends BaseService {
         departmentId: dto.departmentId,
         code: dto.code,
         name: dto.name,
-        type: dto.employeeType.toUpperCase(),
+        type: UserType.KINH_DOANH,
         status: 'active',
         phone: dto.phone || undefined,
         email,

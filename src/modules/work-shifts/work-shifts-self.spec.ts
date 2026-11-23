@@ -790,7 +790,6 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
     const input = {
       code: '  NEW-SALE  ',
       name: '  Nhân viên mới  ',
-      employeeType: 'sale',
       departmentId: department.id,
       email: 'new-sale@example.test',
     };
@@ -869,7 +868,7 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
     ).toMatchObject({
       branchId,
       departmentId: department.id,
-      type: 'SALE',
+      type: UserType.KINH_DOANH,
       status: 'active',
       createdBy: admin.userId,
     });
@@ -883,7 +882,7 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
       .post('/auth/staff/login')
       .send(created.credentials)
       .expect(200)) as Body<{ accessToken: string; userType: string }>;
-    expect(login.body.data.userType).toBe(UserType.SALE);
+    expect(login.body.data.userType).toBe(UserType.KINH_DOANH);
     const employeeToken = `Bearer ${login.body.data.accessToken}`;
     const snapshot = await adminSnapshot();
     await http()
@@ -926,7 +925,7 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
         id: created.id,
         code: created.code,
         name: created.name,
-        employeeTypes: ['sale'],
+        employeeTypes: ['cskh', 'sale'],
         department: department.name,
       }),
     );
@@ -944,7 +943,7 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
       await db.getRepository(E.staff).findOneByOrFail({ code: 'NEW-CSKH' }),
     ).toMatchObject({
       branchId: otherBranchId,
-      type: 'CSKH',
+      type: UserType.KINH_DOANH,
       createdBy: hrmOnly.userId,
     });
   });
@@ -1010,7 +1009,6 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
       departmentId: department.id,
       code: 'PENDING-OPS',
       name: 'Đang chờ',
-      employeeType: 'cskh',
       email: 'pending-ops@example.test',
     };
     await http().get(drafts).set('Authorization', token(viewer)).expect(403);
@@ -1021,6 +1019,7 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
         .send(employeeInput)
         .expect(201)) as Body<{ id: string }>
     ).body.data;
+    expect(pending).not.toHaveProperty('employeeType');
     expect(
       await db.getRepository(E.staff).countBy({ code: employeeInput.code }),
     ).toBe(0);
@@ -1080,7 +1079,7 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
       .post('/auth/staff/login')
       .send(attached.body.data.credentials)
       .expect(200)) as Body<{ accessToken: string; userType: string }>;
-    expect(draftLogin.body.data.userType).toBe(UserType.CSKH);
+    expect(draftLogin.body.data.userType).toBe(UserType.KINH_DOANH);
     await http()
       .get('/work-shifts/me/today')
       .set('Authorization', `Bearer ${draftLogin.body.data.accessToken}`)

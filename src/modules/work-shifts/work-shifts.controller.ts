@@ -91,7 +91,7 @@ export class WorkShiftsController {
   @CrossBranchScope({ ...employeeCreateScope, param: 'branchId' })
   @ApiOperation({
     summary:
-      'Thêm nhân viên CSKH/Sale tại chi nhánh (quyền workShift.employee.create)',
+      'Thêm nhân viên theo phòng ban tại chi nhánh (quyền workShift.employee.create)',
   })
   createEmployee(
     @User() user: JwtPayload,

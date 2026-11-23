@@ -35,9 +35,14 @@ export class CreateWorkEmployeeDto {
   @MaxLength(150)
   name!: string;
 
-  @ApiProperty({ enum: ['cskh', 'sale'] })
+  @ApiPropertyOptional({
+    enum: ['cskh', 'sale'],
+    deprecated: true,
+    description: 'Giữ tương thích với client cũ; không dùng khi lưu hồ sơ.',
+  })
+  @IsOptional()
   @IsIn(['cskh', 'sale'])
-  employeeType!: WorkEmployeeType;
+  employeeType?: WorkEmployeeType;
 
   @ApiPropertyOptional()
   @Trim()
