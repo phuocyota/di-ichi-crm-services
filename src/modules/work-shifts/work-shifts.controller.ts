@@ -26,7 +26,15 @@ import {
   SwapWorkShiftDto,
 } from './work-roster-actions.dto';
 import { CrossBranchScope } from 'src/common/branch-scope/cross-branch.decorator';
-import { SUPER_HRM_ROLE } from './work-shift.permissions';
+import {
+  SUPER_HRM_ROLE,
+  WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION,
+} from './work-shift.permissions';
+
+const employeeCreateScope = {
+  role: SUPER_HRM_ROLE.code,
+  permission: WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION,
+};
 
 @ApiTags('Ca làm')
 @ApiBearerAuth('access-token')
@@ -48,6 +56,12 @@ export class WorkShiftsController {
   })
   branches(@User() user: JwtPayload) {
     return this.service.branches(user);
+  }
+  @Get('employee-branches')
+  @CrossBranchScope(employeeCreateScope)
+  @ApiOperation({ summary: 'Danh sách chi nhánh để tạo nhân viên HRM' })
+  employeeBranches(@User() user: JwtPayload) {
+    return this.service.employeeBranches(user);
   }
   @Get('branches/:branchId')
   @ApiOperation({
@@ -72,6 +86,7 @@ export class WorkShiftsController {
     return this.service.employees(user, branchId);
   }
   @Post('branches/:branchId/employees')
+  @CrossBranchScope({ ...employeeCreateScope, param: 'branchId' })
   @ApiOperation({
     summary:
       'Thêm nhân viên CSKH/Sale tại chi nhánh (quyền workShift.employee.create)',
@@ -127,6 +142,7 @@ export class WorkShiftsController {
     return this.service.employeeDrafts(user, branchId);
   }
   @Post('branches/:branchId/employee-drafts')
+  @CrossBranchScope({ ...employeeCreateScope, param: 'branchId' })
   @ApiOperation({ summary: 'Lưu hồ sơ nhân sự chờ gán chi nhánh' })
   createEmployeeDraft(
     @User() user: JwtPayload,
@@ -146,7 +162,7 @@ export class WorkShiftsController {
     return this.service.saveEmployeeDraft(user, branchId, dto, id);
   }
   @Post('branches/:branchId/employee-drafts/:id/attach')
-  @ApiOperation({ summary: 'Gán hồ sơ nhân sự vào chi nhánh của phòng ban' })
+  @ApiOperation({ summary: 'Gán hồ sơ nhân sự vào chi nhánh đang quản lý' })
   attachEmployeeDraft(
     @User() user: JwtPayload,
     @Param('branchId', ParseUUIDPipe) branchId: string,

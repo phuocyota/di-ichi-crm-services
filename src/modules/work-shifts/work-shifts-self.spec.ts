@@ -753,7 +753,7 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
       .expect(403);
   });
 
-  it('thêm hồ sơ nhân viên trong phạm vi chi nhánh và đưa vào danh sách phân ca', async () => {
+  it('cho phép người có quyền tạo nhân viên tại chi nhánh đích và dùng phòng ban ngừng hoạt động', async () => {
     const department = await db.getRepository(E.department).save({
       name: 'Kinh doanh',
       code: 'WS-SALE',
@@ -784,7 +784,21 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
     };
 
     await create(viewer, branchId, input).expect(403);
-    await create(otherBranchScheduler, branchId, input).expect(403);
+    await http()
+      .get('/work-shifts/employee-branches')
+      .set('Authorization', token(viewer))
+      .expect(403);
+    const choices = (await http()
+      .get('/work-shifts/employee-branches')
+      .set('Authorization', token(otherBranchScheduler))
+      .expect(200)) as Body<{ id: string }[]>;
+    expect(choices.body.data.map(({ id }) => id)).toEqual(
+      expect.arrayContaining([branchId, otherBranchId]),
+    );
+    await http()
+      .get(`/work-shifts/branches/${branchId}/employees`)
+      .set('Authorization', token(otherBranchScheduler))
+      .expect(403);
     await create(admin, branchId, { ...input, employeeType: 'ADMIN' }).expect(
       400,
     );
@@ -797,8 +811,23 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
     );
     await create(admin, branchId, {
       ...input,
-      departmentId: inactiveDepartment.id,
+      departmentId: randomUUID(),
     }).expect(400);
+    const crossBranch = (await create(otherBranchScheduler, branchId, {
+      ...input,
+      code: 'CROSS-BRANCH',
+      email: undefined,
+      departmentId: inactiveDepartment.id,
+    }).expect(201)) as Body<{ id: string }>;
+    expect(
+      await db.getRepository(E.staff).findOneByOrFail({
+        id: crossBranch.body.data.id,
+      }),
+    ).toMatchObject({
+      branchId,
+      departmentId: inactiveDepartment.id,
+      createdBy: otherBranchScheduler.userId,
+    });
     const created = (
       (await create(admin, branchId, input).expect(201)) as Body<{
         id: string;
@@ -962,10 +991,6 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
       .set('Authorization', token(hrmOnly))
       .send({ ...departmentInput, status: 'inactive' })
       .expect(200);
-    await http()
-      .post(`${draftPath}/attach`)
-      .set('Authorization', schedulerToken)
-      .expect(400);
     expect(
       await db.getRepository(E.staff).countBy({ code: employeeInput.code }),
     ).toBe(0);
@@ -979,11 +1004,6 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
       expect.objectContaining({ id: pending.id, name: 'Đã chỉnh sửa' }),
     );
 
-    await http()
-      .patch(`${departments}/${department.id}`)
-      .set('Authorization', token(hrmOnly))
-      .send(departmentInput)
-      .expect(200);
     await http()
       .post(`${draftPath}/attach`)
       .set('Authorization', token(hrmOnly))

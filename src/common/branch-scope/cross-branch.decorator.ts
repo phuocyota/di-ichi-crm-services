@@ -4,12 +4,14 @@ export const CROSS_BRANCH_SCOPE = 'crossBranchScope';
 
 export type CrossBranchScopeOptions = {
   /**
-   * Tên route param chứa chi nhánh đích, ví dụ `branchId`. Bỏ trống: tài khoản có vai trò chạy handler
+   * Tên route param chứa chi nhánh đích, ví dụ `branchId`. Bỏ trống: tài khoản được cấp quyền chạy handler
    * ngoài phạm vi chi nhánh (như SUPER_ADMIN) — chỉ dùng cho handler đọc danh mục toàn hệ thống.
    */
   param?: string;
   /** Mã vai trò toàn cục được phép thao tác chi nhánh khác chi nhánh của tài khoản. */
   role: string;
+  /** Quyền nghiệp vụ cho phép mở phạm vi đích trên handler này. */
+  permission?: string;
 };
 
 /**

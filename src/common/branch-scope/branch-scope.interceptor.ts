@@ -12,7 +12,10 @@ import { UserType } from '../enum/user-type.enum';
 import type { JwtPayload } from '../interface/jwt-payload.interface';
 import { DataSource } from 'typeorm';
 import { isUUID } from 'class-validator';
-import { hasGlobalRole } from 'src/modules/permission/role-permission.query';
+import {
+  hasGlobalRole,
+  hasRolePermission,
+} from 'src/modules/permission/role-permission.query';
 import {
   CROSS_BRANCH_SCOPE,
   type CrossBranchScopeOptions,
@@ -58,17 +61,26 @@ export class BranchScopeInterceptor implements NestInterceptor {
     return defer(async () => {
       // Tra vai trò trước khi mở transaction: dưới RLS chi nhánh không thấy vai trò toàn cục.
       const granted = await hasGlobalRole(this.db, user.userId, options.role);
-      if (granted && !options.param) return handle();
+      const permission = options.permission;
+      const permissionGranted = permission
+        ? await hasRolePermission(this.db, user.userId, permission)
+        : false;
+      if (permission && !granted && !permissionGranted)
+        throw new ForbiddenException(
+          'Bạn không có quyền thực hiện thao tác này.',
+        );
+      if ((granted || permissionGranted) && !options.param) return handle();
       const target = options.param
         ? request.params?.[options.param]
         : undefined;
       const branchId =
-        granted && target && isUUID(target) ? target : user.branchId!;
-      return this.transactions.run(
-        branchId,
-        handle,
-        granted ? new Set([options.role]) : undefined,
-      );
+        (granted || permissionGranted) && target && isUUID(target)
+          ? target
+          : user.branchId!;
+      const grants = new Set<string>();
+      if (granted) grants.add(options.role);
+      if (permissionGranted && permission) grants.add(permission);
+      return this.transactions.run(branchId, handle, grants);
     });
   }
 
