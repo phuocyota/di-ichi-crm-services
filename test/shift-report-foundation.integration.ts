@@ -21,6 +21,9 @@ import { BranchScopeSubscriber } from '../src/common/branch-scope/branch-scope.s
 import { ShiftReportIntegritySubscriber } from '../src/modules/shift-report/shift-report-integrity.subscriber';
 import { PortalReferenceSubscriber } from '../src/modules/portal/portal-reference.subscriber';
 import { PermissionSeedService } from '../src/modules/permission/permission-seed.service';
+import { AccountProvisioningService } from '../src/modules/user-account/account-provisioning.service';
+import { WORK_SHIFT_EMPLOYEE_ROLE } from '../src/modules/work-shifts/work-shift.permissions';
+import { hasRolePermission } from '../src/modules/permission/role-permission.query';
 import { SHIFT_REPORT_PERMISSIONS } from '../src/modules/shift-report/shift-report.permissions';
 import { ReplaceApplicationTriggers1793923200000 } from '../src/database/migrations/1793923200000-ReplaceApplicationTriggers';
 import { AddShiftReportFoundation1793836800000 } from '../src/database/migrations/1793836800000-AddShiftReportFoundation';
@@ -344,8 +347,8 @@ describe(
     });
     it('round trips additive online migrations, preserves legacy tables, and verifies columns, indexes, foreign keys and forced RLS', async () => {
       // S1-00 was last executed by the previous test; TypeORM rollback uses execution id.
-      // Các migration bổ sung sau nhóm online (mô tả AI bài giảng, vai trò hr_scheduler, phòng ban dùng chung) cũng được hoàn tác.
-      for (let i = 0; i < 7; i++) await db.undoLastMigration();
+      // Hoàn tác cả các migration bổ sung sau nhóm online.
+      for (let i = 0; i < 8; i++) await db.undoLastMigration();
       // Dữ liệu cũ: phòng ban trùng tên ở chi nhánh khác, được nhân sự và hồ sơ chờ HRM tham chiếu.
       const duplicate = randomUUID();
       await db.query(
@@ -389,6 +392,7 @@ describe(
         'AddLibraryLessonAiDescription1794614400000',
         'AllowHrSchedulerGlobalRole1794700800000',
         'MakeDepartmentGlobal1794787200000',
+        'AllowWorkShiftEmployeeGlobalRole1794873600000',
       ]);
       expect(
         await db.query(
@@ -575,6 +579,42 @@ describe(
           [SHIFT_REPORT_PERMISSIONS.map((p) => p.code)],
         ),
       ).toHaveLength(SHIFT_REPORT_PERMISSIONS.length);
+    });
+    it('provisions the shared check-in role under the employee branch RLS scope', async () => {
+      await new PermissionSeedService(db).onApplicationBootstrap();
+      const accountId = await branch(fixture.a, async (m) => {
+        const staff = await save(m, 'staff', {
+          branchId: fixture.a,
+          code: 'RLS-CHECK-IN',
+          name: 'Check-in',
+          type: 'CSKH',
+          status: 'active',
+        });
+        const account =
+          await new AccountProvisioningService().createLinkedAccount(
+            m,
+            { staffId: String(staff.id) },
+            {
+              email: 'rls-check-in@example.test',
+              passwordHash: 'unused-by-this-test',
+            },
+            { userId: fixture.userB, branchId: fixture.a },
+            fixture.a,
+            WORK_SHIFT_EMPLOYEE_ROLE,
+          );
+        expect(
+          await hasRolePermission(m, account.id, 'workShift.checkIn'),
+        ).toBe(true);
+        expect(await hasRolePermission(m, account.id, 'workShift.assign')).toBe(
+          false,
+        );
+        return account.id;
+      });
+      await branch(fixture.b, async (m) => {
+        expect(await hasRolePermission(m, accountId, 'workShift.checkIn')).toBe(
+          false,
+        );
+      });
     });
     it('isolates branch records and rejects cross-branch references in ORM writes', async () => {
       const a = await template(),

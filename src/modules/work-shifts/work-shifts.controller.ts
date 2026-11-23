@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -86,6 +87,7 @@ export class WorkShiftsController {
     return this.service.employees(user, branchId);
   }
   @Post('branches/:branchId/employees')
+  @Header('Cache-Control', 'no-store')
   @CrossBranchScope({ ...employeeCreateScope, param: 'branchId' })
   @ApiOperation({
     summary:
@@ -162,6 +164,7 @@ export class WorkShiftsController {
     return this.service.saveEmployeeDraft(user, branchId, dto, id);
   }
   @Post('branches/:branchId/employee-drafts/:id/attach')
+  @Header('Cache-Control', 'no-store')
   @ApiOperation({ summary: 'Gán hồ sơ nhân sự vào chi nhánh đang quản lý' })
   attachEmployeeDraft(
     @User() user: JwtPayload,

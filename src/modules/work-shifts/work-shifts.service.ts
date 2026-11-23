@@ -7,7 +7,8 @@ import {
 } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
-import { DataSource, EntityManager, In } from 'typeorm';
+import { DataSource, EntityManager, In, QueryFailedError } from 'typeorm';
+import { hash } from 'bcryptjs';
 import { BaseService } from 'src/common/sql/base.service';
 import { isAdministrator } from 'src/common/branch-scope/administrator';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
@@ -27,12 +28,13 @@ import {
 import { StaffEntity } from '../staff/staff.entity';
 import { StaffService } from '../staff/staff.service';
 import { UserAccountEntity } from '../user-account/user-account.entity';
+import { AccountProvisioningService } from '../user-account/account-provisioning.service';
 import { UserRoleEntity } from '../user-role/user-role.entity';
 import { RoleEntity } from '../role/role.entity';
 import { PositionEntity } from '../position/position.entity';
 import { classifyWorkEmployee, isSchedulableStaff } from './work-employee-type';
 import { selfCheckInWindow, vnDate } from './work-shift-time';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { WorkRosterDto } from './work-roster.dto';
 import {
   hasGlobalRole,
@@ -42,6 +44,7 @@ import {
   SUPER_HRM_ROLE,
   WORK_SHIFT_ASSIGN_PERMISSION,
   WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION,
+  WORK_SHIFT_EMPLOYEE_ROLE,
   WORK_SHIFT_READ_PERMISSION,
 } from './work-shift.permissions';
 import { BranchTransactionService } from 'src/common/branch-scope/branch-transaction.service';
@@ -89,6 +92,7 @@ export class WorkShiftsService extends BaseService {
     private readonly transactions: BranchTransactionService,
     private readonly staffService: StaffService,
     private readonly departmentService: DepartmentService,
+    private readonly accounts: AccountProvisioningService,
   ) {
     super();
   }
@@ -338,11 +342,11 @@ export class WorkShiftsService extends BaseService {
     dto: CreateWorkEmployeeDto,
   ) {
     await this.authorizeEmployeeCreate(user);
-    return this.db.transaction(async (manager) => {
+    return this.employeeTransaction(branchId, async (manager) => {
       await this.branch(manager, branchId, true);
       await this.requireDepartment(manager, dto.departmentId);
       await this.assertNoDuplicateEmployeeDraft(manager, branchId, dto);
-      return this.persistEmployee(user, branchId, dto);
+      return this.persistEmployee(manager, user, branchId, dto);
     });
   }
 
@@ -436,6 +440,8 @@ export class WorkShiftsService extends BaseService {
     return this.db.transaction(async (manager) => {
       await this.branch(manager, branchId, true);
       await this.requireDepartment(manager, dto.departmentId);
+      const email = this.accounts.accountEmail(dto.email);
+      await this.accounts.assertAccountEmailAvailable(manager, email);
       const repo = manager.getRepository(WorkspaceRecordEntity);
       const scope = this.employeeDraftScope(branchId);
       const previous = id ? await repo.findOneBy({ ...scope, id }) : null;
@@ -445,11 +451,7 @@ export class WorkShiftsService extends BaseService {
       if (
         await manager
           .getRepository(StaffEntity)
-          .existsBy(
-            dto.email
-              ? [{ code: dto.code }, { email: dto.email.toLowerCase() }]
-              : { code: dto.code },
-          )
+          .existsBy([{ code: dto.code }, { email }])
       )
         throw new ConflictException('Mã nhân viên hoặc email đã tồn tại.');
 
@@ -458,7 +460,7 @@ export class WorkShiftsService extends BaseService {
           ...previous,
           ...scope,
           name: dto.name,
-          content: { ...dto, email: dto.email?.toLowerCase() },
+          content: { ...dto, email },
           createdBy: previous?.createdBy ?? user.userId,
           updatedBy: user.userId,
         }),
@@ -470,7 +472,7 @@ export class WorkShiftsService extends BaseService {
   async attachEmployeeDraft(user: JwtPayload, branchId: string, id: string) {
     await this.authorize(user, branchId, 'read');
     await this.authorizeEmployeeCreate(user);
-    return this.db.transaction(async (manager) => {
+    return this.employeeTransaction(branchId, async (manager) => {
       await this.branch(manager, branchId, true);
       const repo = manager.getRepository(WorkspaceRecordEntity);
       const row = await repo.findOneBy({
@@ -484,17 +486,41 @@ export class WorkShiftsService extends BaseService {
           'Cần cập nhật thông tin hồ sơ trước khi gán chi nhánh.',
         );
       await this.requireDepartment(manager, dto.departmentId);
-      const employee = await this.persistEmployee(user, branchId, dto);
+      const employee = await this.persistEmployee(manager, user, branchId, dto);
       await repo.delete(row.id);
       return employee;
     });
   }
 
+  private async employeeTransaction<T>(
+    branchId: string,
+    work: (manager: EntityManager) => Promise<T>,
+  ): Promise<T> {
+    try {
+      // StaffService và cấp tài khoản dùng cùng transaction kể cả với SUPER_ADMIN.
+      return await this.transactions.run(branchId, () =>
+        this.db.transaction(work),
+      );
+    } catch (error) {
+      if (
+        error instanceof QueryFailedError &&
+        (error.driverError as { code?: string }).code === '23505'
+      )
+        throw new ConflictException('Mã nhân viên hoặc email đã tồn tại.');
+      throw error;
+    }
+  }
+
   private async persistEmployee(
+    manager: EntityManager,
     user: JwtPayload,
     branchId: string,
     dto: CreateWorkEmployeeDto,
   ) {
+    const email = this.accounts.accountEmail(dto.email);
+    await this.accounts.assertAccountEmailAvailable(manager, email);
+    const password = randomBytes(18).toString('base64url');
+    const passwordHash = await hash(password, 12);
     const { id, code, name } = await this.staffService.create(
       {
         branchId,
@@ -504,11 +530,19 @@ export class WorkShiftsService extends BaseService {
         type: dto.employeeType.toUpperCase(),
         status: 'active',
         phone: dto.phone || undefined,
-        email: dto.email?.toLowerCase(),
+        email,
       },
       user,
     );
-    return { id, code, name };
+    await this.accounts.createLinkedAccount(
+      manager,
+      { staffId: String(id) },
+      { email, passwordHash },
+      { userId: user.userId, branchId },
+      branchId,
+      WORK_SHIFT_EMPLOYEE_ROLE,
+    );
+    return { id, code, name, credentials: { email, password } };
   }
   async configure(user: JwtPayload, branchId: string, dto: SaveWorkShiftsDto) {
     await this.authorize(user, branchId, 'assign');

@@ -3,6 +3,7 @@ import { NotImplementedException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { DataSource, type EntityManager } from 'typeorm';
 import { WorkShiftsService } from './work-shifts.service';
+import { AccountProvisioningService } from '../user-account/account-provisioning.service';
 import { BaseService } from 'src/common/sql/base.service';
 import { UserType } from 'src/common/enum/user-type.enum';
 import { WorkRosterService, emptyRoster } from './work-roster.service';
@@ -54,6 +55,7 @@ it('keeps WorkShiftsService a workflow-only BaseService without changing authori
     } as unknown as BranchTransactionService,
     {} as StaffService,
     {} as DepartmentService,
+    new AccountProvisioningService(),
   );
   expect(service).toBeInstanceOf(BaseService);
   const branchId = randomUUID();

@@ -9,6 +9,7 @@ import { SHIFT_REPORT_PERMISSIONS } from './shift-report/shift-report.permission
 import {
   HR_SCHEDULER_ROLE,
   SUPER_HRM_ROLE,
+  WORK_SHIFT_EMPLOYEE_ROLE,
   WORK_SHIFT_PERMISSIONS,
 } from './work-shifts/work-shift.permissions';
 import { CRM_RESOURCES } from './resource-definitions';
@@ -331,8 +332,15 @@ describe('CrmService integration', () => {
 
   it('seed đầy đủ role và permission theo resource.action', async () => {
     await new PermissionSeedService(dataSource).onApplicationBootstrap();
-    // super_admin + hr_scheduler + super_hrm (vai trò phân lịch HRM một/mọi cơ sở).
-    expect(await dataSource.getRepository(CRM_ENTITY_MAP.role).count()).toBe(3);
+    const roles = await dataSource.getRepository(CRM_ENTITY_MAP.role).find();
+    expect(roles.map(({ code }) => code).sort()).toEqual(
+      [
+        'super_admin',
+        HR_SCHEDULER_ROLE.code,
+        SUPER_HRM_ROLE.code,
+        WORK_SHIFT_EMPLOYEE_ROLE.code,
+      ].sort(),
+    );
     expect(
       await dataSource.getRepository(CRM_ENTITY_MAP.permission).count(),
     ).toBe(
@@ -349,7 +357,8 @@ describe('CrmService integration', () => {
         WORK_SHIFT_PERMISSIONS.length -
         3 +
         HR_SCHEDULER_ROLE.permissions.length +
-        SUPER_HRM_ROLE.permissions.length,
+        SUPER_HRM_ROLE.permissions.length +
+        WORK_SHIFT_EMPLOYEE_ROLE.permissions.length,
     );
   });
 

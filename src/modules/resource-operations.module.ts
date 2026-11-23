@@ -51,6 +51,7 @@ const engine = CrmModule.register(CRM_RESOURCES, CRM_ENTITY_MAP);
   ],
   exports: [
     CrmModule,
+    AccountProvisioningService,
     ClassOperationsService,
     StudentResourcePolicy,
     ScheduleOperationsService,

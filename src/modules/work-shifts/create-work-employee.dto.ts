@@ -46,10 +46,9 @@ export class CreateWorkEmployeeDto {
   @MaxLength(30)
   phone?: string;
 
-  @ApiPropertyOptional()
+  @ApiProperty({ description: 'Email đăng nhập ứng dụng Nhân viên' })
   @Trim()
-  @IsOptional()
   @IsEmail()
   @MaxLength(254)
-  email?: string;
+  email!: string;
 }

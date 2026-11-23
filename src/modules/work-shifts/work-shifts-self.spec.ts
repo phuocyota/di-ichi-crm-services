@@ -26,6 +26,9 @@ import { CRM_RESOURCES } from '../resource-definitions';
 import { StaffService } from '../staff/staff.service';
 import { DepartmentController } from '../department/department.controller';
 import { DepartmentService } from '../department/department.service';
+import { AccountProvisioningService } from '../user-account/account-provisioning.service';
+import { AuthController } from '../auth/auth.controller';
+import { AuthService } from '../auth/auth.service';
 
 type Body<T> = { body: { data: T } };
 type SelfView = {
@@ -278,12 +281,21 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
         WorkShiftsController,
         WorkShiftsSelfController,
         DepartmentController,
+        AuthController,
       ],
       providers: [
         ...HTTP_GLOBAL_PROVIDERS,
         BranchTransactionService,
         WorkShiftsService,
         WorkRosterService,
+        AccountProvisioningService,
+        {
+          provide: AuthService,
+          useValue: new AuthService(
+            db.getRepository(E.userAccount),
+            db.getRepository(E.userRole),
+          ),
+        },
         {
           provide: StaffService,
           useValue: new StaffService(
@@ -806,6 +818,10 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
       400,
     );
     await create(admin, branchId, { ...input, name: '   ' }).expect(400);
+    await create(admin, branchId, { ...input, email: undefined }).expect(400);
+    await create(admin, branchId, { ...input, email: 'invalid-email' }).expect(
+      400,
+    );
     await create(admin, branchId, { ...input, departmentId: undefined }).expect(
       400,
     );
@@ -816,7 +832,7 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
     const crossBranch = (await create(otherBranchScheduler, branchId, {
       ...input,
       code: 'CROSS-BRANCH',
-      email: undefined,
+      email: 'cross-branch@example.test',
       departmentId: inactiveDepartment.id,
     }).expect(201)) as Body<{ id: string }>;
     expect(
@@ -829,10 +845,16 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
       createdBy: otherBranchScheduler.userId,
     });
     const created = (
-      (await create(admin, branchId, input).expect(201)) as Body<{
+      (await create(admin, branchId, {
+        ...input,
+        email: input.email.toUpperCase(),
+      })
+        .expect('Cache-Control', 'no-store')
+        .expect(201)) as Body<{
         id: string;
         code: string;
         name: string;
+        credentials: { email: string; password: string };
       }>
     ).body.data;
     expect(created).toMatchObject({ code: 'NEW-SALE', name: 'Nhân viên mới' });
@@ -851,9 +873,45 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
       status: 'active',
       createdBy: admin.userId,
     });
-    expect(
-      await db.getRepository(E.userAccount).countBy({ staffId: created.id }),
-    ).toBe(0);
+    const account = await db
+      .getRepository(E.userAccount)
+      .findOneByOrFail({ staffId: created.id });
+    expect(account.email).toBe(input.email);
+    expect(created.credentials.email).toBe(input.email);
+    at('2026-11-27T07:30:00+07:00');
+    const login = (await http()
+      .post('/auth/staff/login')
+      .send(created.credentials)
+      .expect(200)) as Body<{ accessToken: string; userType: string }>;
+    expect(login.body.data.userType).toBe(UserType.SALE);
+    const employeeToken = `Bearer ${login.body.data.accessToken}`;
+    const snapshot = await adminSnapshot();
+    await http()
+      .post(`/work-shifts/branches/${branchId}/employee-assignments`)
+      .set('Authorization', token(admin))
+      .send({
+        revision: snapshot.revision,
+        assignments: [
+          {
+            personId: created.id,
+            date: '2026-11-27',
+            shiftId: `${branchId}-morning`,
+            employeeType: 'sale',
+          },
+        ],
+      })
+      .expect(201);
+    const todayView = (await http()
+      .get('/work-shifts/me/today')
+      .set('Authorization', employeeToken)
+      .expect(200)) as Body<SelfView>;
+    expect(todayView.body.data.assignments).toHaveLength(1);
+    await http()
+      .post(
+        `/work-shifts/me/assignments/${todayView.body.data.assignments[0].id}/check-in`,
+      )
+      .set('Authorization', employeeToken)
+      .expect(201);
 
     const catalog = (await http()
       .get(`/work-shifts/branches/${branchId}/employees`)
@@ -865,16 +923,22 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
     expect(catalog.body.data.canCreateEmployee).toBe(true);
     expect(catalog.body.data.employees).toContainEqual(
       expect.objectContaining({
-        ...created,
+        id: created.id,
+        code: created.code,
+        name: created.name,
         employeeTypes: ['sale'],
         department: department.name,
       }),
+    );
+    expect(catalog.body.data.employees).not.toContainEqual(
+      expect.objectContaining({ credentials: expect.anything() }),
     );
     await create(hrmOnly, otherBranchId, {
       code: 'NEW-CSKH',
       name: 'Nhân viên CSKH',
       employeeType: 'cskh',
       departmentId: otherDepartment.id,
+      email: 'new-cskh@example.test',
     }).expect(201);
     expect(
       await db.getRepository(E.staff).findOneByOrFail({ code: 'NEW-CSKH' }),
@@ -947,6 +1011,7 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
       code: 'PENDING-OPS',
       name: 'Đang chờ',
       employeeType: 'cskh',
+      email: 'pending-ops@example.test',
     };
     await http().get(drafts).set('Authorization', token(viewer)).expect(403);
     const pending = (
@@ -1004,10 +1069,22 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
       expect.objectContaining({ id: pending.id, name: 'Đã chỉnh sửa' }),
     );
 
-    await http()
+    const attached = (await http()
       .post(`${draftPath}/attach`)
       .set('Authorization', token(hrmOnly))
-      .expect(201);
+      .expect('Cache-Control', 'no-store')
+      .expect(201)) as Body<{
+      credentials: { email: string; password: string };
+    }>;
+    const draftLogin = (await http()
+      .post('/auth/staff/login')
+      .send(attached.body.data.credentials)
+      .expect(200)) as Body<{ accessToken: string; userType: string }>;
+    expect(draftLogin.body.data.userType).toBe(UserType.CSKH);
+    await http()
+      .get('/work-shifts/me/today')
+      .set('Authorization', `Bearer ${draftLogin.body.data.accessToken}`)
+      .expect(200);
     await http()
       .post(`${draftPath}/attach`)
       .set('Authorization', schedulerToken)

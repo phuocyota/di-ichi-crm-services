@@ -42,9 +42,13 @@ export class AccountProvisioningService extends BaseService {
     credentials: { email: string; passwordHash: string },
     actor: Pick<JwtPayload, 'userId' | 'branchId'>,
     scopeBranchId?: string,
+    roleOverride?: { code: string; name: string },
   ) {
-    const [roleCode, roleName] =
-      'staffId' in owner ? ['teacher', 'Giáo viên'] : ['student', 'Học sinh'];
+    const [roleCode, roleName] = roleOverride
+      ? [roleOverride.code, roleOverride.name]
+      : 'staffId' in owner
+        ? ['teacher', 'Giáo viên']
+        : ['student', 'Học sinh'];
     const roles = manager.getRepository(CRM_ENTITY_MAP.role);
     let role = await roles.findOneBy({ code: roleCode });
     // Shared roles are read-only for branch requests. Only root provisioning may seed a missing role.

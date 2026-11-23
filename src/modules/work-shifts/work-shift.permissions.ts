@@ -21,6 +21,12 @@ export const WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION =
 export const WORK_SHIFT_DEPARTMENT_MANAGE_PERMISSION =
   'workShift.department.manage';
 
+export const WORK_SHIFT_EMPLOYEE_ROLE = {
+  code: 'work_shift_employee',
+  name: 'Nhân viên chấm công ca làm',
+  permissions: ['workShift.checkIn'],
+};
+
 /** Vai trò hệ thống dành cho nhân sự phân lịch trên ứng dụng HRM. */
 export const HR_SCHEDULER_ROLE = {
   code: 'hr_scheduler',

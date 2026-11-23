@@ -21,7 +21,7 @@ export async function applyBranchTableSecurity(q: SqlRunner, name: string) {
   const shared = ['permission', 'role', 'role_permission'].includes(name);
   // Vai trò toàn cục mà mọi chi nhánh được đọc/gán (hr_scheduler: nhân sự phân lịch trên HRM).
   const globalRead = shared
-    ? ` OR (scope_branch_id IS NULL${name === 'role' ? " AND lower(trim(code)) IN ('teacher','student','branch_admin','hr_scheduler')" : name === 'role_permission' ? ' AND EXISTS(SELECT 1 FROM public.role r WHERE r.id=role_id)' : ''})`
+    ? ` OR (scope_branch_id IS NULL${name === 'role' ? " AND lower(trim(code)) IN ('teacher','student','branch_admin','hr_scheduler','work_shift_employee')" : name === 'role_permission' ? ' AND EXISTS(SELECT 1 FROM public.role r WHERE r.id=role_id)' : ''})`
     : '';
   await q.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
   await q.query(`ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`);

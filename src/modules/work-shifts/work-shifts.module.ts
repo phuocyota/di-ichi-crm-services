@@ -6,9 +6,15 @@ import { WorkRosterService } from './work-roster.service';
 import { BranchScopeModule } from 'src/common/branch-scope/branch-scope.module';
 import { StaffModule } from '../staff/staff.module';
 import { DepartmentModule } from '../department/department.module';
+import { ResourceOperationsModule } from '../resource-operations.module';
 
 @Module({
-  imports: [BranchScopeModule, StaffModule, DepartmentModule],
+  imports: [
+    BranchScopeModule,
+    StaffModule,
+    DepartmentModule,
+    ResourceOperationsModule,
+  ],
   controllers: [WorkShiftsController, WorkShiftsSelfController],
   providers: [WorkShiftsService, WorkRosterService],
 })

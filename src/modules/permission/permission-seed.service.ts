@@ -10,6 +10,7 @@ import {
   WORK_SHIFT_ASSIGN_PERMISSION,
   WORK_SHIFT_DEPARTMENT_MANAGE_PERMISSION,
   WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION,
+  WORK_SHIFT_EMPLOYEE_ROLE,
   WORK_SHIFT_PERMISSIONS,
 } from '../work-shifts/work-shift.permissions';
 
@@ -67,12 +68,16 @@ export class PermissionSeedService
         ['roleId', 'permissionId'],
       );
       // hr_scheduler: một chi nhánh; super_hrm: mọi chi nhánh (chỉ SUPER_ADMIN gán).
-      for (const definition of [HR_SCHEDULER_ROLE, SUPER_HRM_ROLE]) {
+      for (const definition of [
+        HR_SCHEDULER_ROLE,
+        SUPER_HRM_ROLE,
+        WORK_SHIFT_EMPLOYEE_ROLE,
+      ]) {
         await roleRepo.upsert(
           { code: definition.code, name: definition.name },
           ['code'],
         );
-        const scheduler = (await roleRepo.findOneByOrFail({
+        const seededRole = (await roleRepo.findOneByOrFail({
           code: definition.code,
         })) as { id: string };
         await rolePermissionRepo.upsert(
@@ -81,7 +86,7 @@ export class PermissionSeedService
               definition.permissions.includes(permission.code),
             )
             .map((permission) => ({
-              roleId: scheduler.id,
+              roleId: seededRole.id,
               permissionId: permission.id,
             })),
           ['roleId', 'permissionId'],

@@ -83,9 +83,12 @@ export class BranchWriteGuard extends BaseService {
       if (
         table === 'role' &&
         typeof data.code === 'string' &&
-        ['super_admin', 'branch_admin', 'super_hrm'].includes(
-          data.code.trim().toLowerCase(),
-        )
+        [
+          'super_admin',
+          'branch_admin',
+          'super_hrm',
+          'work_shift_employee',
+        ].includes(data.code.trim().toLowerCase())
       )
         throw new ForbiddenException('Protected administrator role');
       owner = tenant;
