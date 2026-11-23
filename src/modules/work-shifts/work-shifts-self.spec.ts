@@ -24,6 +24,7 @@ import { WorkRosterService } from './work-roster.service';
 import { CrmService } from 'src/crm/crm.service';
 import { CRM_RESOURCES } from '../resource-definitions';
 import { StaffService } from '../staff/staff.service';
+import { DepartmentService } from '../department/department.service';
 
 type Body<T> = { body: { data: T } };
 type SelfView = {
@@ -286,9 +287,24 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
             db,
           ),
         },
+        {
+          provide: DepartmentService,
+          useValue: new DepartmentService(
+            db.getRepository(E.department),
+            new CrmService(db, CRM_RESOURCES, E),
+          ),
+        },
         { provide: DataSource, useValue: db },
       ],
     }).compile();
+    const transactions = module.get(BranchTransactionService);
+    // Mô phỏng stamping của BranchScopeSubscriber trong fixture pg-mem.
+    db.subscribers.push({
+      listenTo: () => E.department,
+      beforeInsert: (event) => {
+        event.entity.scopeBranchId ??= transactions.branchId;
+      },
+    });
     app = module.createNestApplication();
     configureHttpApplication(app);
     await app.init();
@@ -695,7 +711,11 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
     const scheduler = await db
       .getRepository(E.role)
       .findOneByOrFail({ code: 'hr_scheduler' });
-    for (const code of ['workShift.assign', 'workShift.employee.create']) {
+    for (const code of [
+      'workShift.assign',
+      'workShift.employee.create',
+      'workShift.department.manage',
+    ]) {
       const { id: permissionId } = await db
         .getRepository(E.permission)
         .findOneByOrFail({ code });
@@ -732,6 +752,18 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
   });
 
   it('thêm hồ sơ nhân viên trong phạm vi chi nhánh và đưa vào danh sách phân ca', async () => {
+    const department = await db.getRepository(E.department).save({
+      name: 'Kinh doanh',
+      code: 'WS-SALE',
+      status: 'active',
+      scopeBranchId: branchId,
+    });
+    const otherDepartment = await db.getRepository(E.department).save({
+      name: 'Chăm sóc khách hàng',
+      code: 'WS2-Care',
+      status: 'active',
+      scopeBranchId: otherBranchId,
+    });
     const create = (actor: JwtPayload, target: string, data: object) =>
       http()
         .post(`/work-shifts/branches/${target}/employees`)
@@ -741,6 +773,7 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
       code: '  NEW-SALE  ',
       name: '  Nhân viên mới  ',
       employeeType: 'sale',
+      departmentId: department.id,
       email: 'new-sale@example.test',
     };
 
@@ -753,6 +786,13 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
       400,
     );
     await create(admin, branchId, { ...input, name: '   ' }).expect(400);
+    await create(admin, branchId, { ...input, departmentId: undefined }).expect(
+      400,
+    );
+    await create(admin, branchId, {
+      ...input,
+      departmentId: otherDepartment.id,
+    }).expect(400);
     const created = (
       (await create(admin, branchId, input).expect(201)) as Body<{
         id: string;
@@ -771,6 +811,7 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
       await db.getRepository(E.staff).findOneByOrFail({ id: created.id }),
     ).toMatchObject({
       branchId,
+      departmentId: department.id,
       type: 'SALE',
       status: 'active',
       createdBy: admin.userId,
@@ -788,12 +829,17 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
     }>;
     expect(catalog.body.data.canCreateEmployee).toBe(true);
     expect(catalog.body.data.employees).toContainEqual(
-      expect.objectContaining({ ...created, employeeTypes: ['sale'] }),
+      expect.objectContaining({
+        ...created,
+        employeeTypes: ['sale'],
+        department: department.name,
+      }),
     );
     await create(hrmOnly, otherBranchId, {
       code: 'NEW-CSKH',
       name: 'Nhân viên CSKH',
       employeeType: 'cskh',
+      departmentId: otherDepartment.id,
     }).expect(201);
     expect(
       await db.getRepository(E.staff).findOneByOrFail({ code: 'NEW-CSKH' }),
@@ -801,6 +847,132 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
       branchId: otherBranchId,
       type: 'CSKH',
       createdBy: hrmOnly.userId,
+    });
+  });
+
+  it('quản lý phòng ban và hoàn tất hồ sơ chờ trong phạm vi phòng ban', async () => {
+    const root = `/work-shifts/branches/${branchId}`;
+    const departments = `${root}/departments`;
+    const drafts = `${root}/employee-drafts`;
+    const departmentInput = {
+      code: 'WS-OPS',
+      name: 'Vận hành',
+      status: 'active',
+    };
+    const schedulerToken = token(admin);
+    await http()
+      .post(departments)
+      .set('Authorization', token(viewer))
+      .send(departmentInput)
+      .expect(403);
+    await http()
+      .post(departments)
+      .set('Authorization', token(otherBranchScheduler))
+      .send(departmentInput)
+      .expect(403);
+    const department = (
+      (await http()
+        .post(departments)
+        .set('Authorization', schedulerToken)
+        .send(departmentInput)
+        .expect(201)) as Body<{ id: string }>
+    ).body.data;
+    const departmentList = (
+      (await http()
+        .get(departments)
+        .set('Authorization', schedulerToken)
+        .expect(200)) as Body<{
+        departments: { id: string }[];
+        canManage: boolean;
+      }>
+    ).body.data;
+    expect(departmentList.canManage).toBe(true);
+    expect(departmentList.departments).toContainEqual(
+      expect.objectContaining({ id: department.id }),
+    );
+
+    const employeeInput = {
+      departmentId: department.id,
+      code: 'PENDING-OPS',
+      name: 'Đang chờ',
+      employeeType: 'cskh',
+    };
+    await http().get(drafts).set('Authorization', token(viewer)).expect(403);
+    const pending = (
+      (await http()
+        .post(drafts)
+        .set('Authorization', schedulerToken)
+        .send(employeeInput)
+        .expect(201)) as Body<{ id: string }>
+    ).body.data;
+    expect(
+      await db.getRepository(E.staff).countBy({ code: employeeInput.code }),
+    ).toBe(0);
+    await http()
+      .post(drafts)
+      .set('Authorization', schedulerToken)
+      .send(employeeInput)
+      .expect(409);
+    await http()
+      .post(`${root}/employees`)
+      .set('Authorization', schedulerToken)
+      .send(employeeInput)
+      .expect(409);
+    await http()
+      .post(
+        `/work-shifts/branches/${otherBranchId}/employee-drafts/${pending.id}/attach`,
+      )
+      .set('Authorization', token(hrmOnly))
+      .expect(404);
+    const draftPath = `${drafts}/${pending.id}`;
+    await http()
+      .patch(draftPath)
+      .set('Authorization', schedulerToken)
+      .send({ ...employeeInput, name: 'Đã chỉnh sửa' })
+      .expect(200);
+    await http()
+      .patch(`${departments}/${department.id}`)
+      .set('Authorization', schedulerToken)
+      .send({ ...departmentInput, status: 'inactive' })
+      .expect(200);
+    await http()
+      .post(`${draftPath}/attach`)
+      .set('Authorization', schedulerToken)
+      .expect(400);
+    expect(
+      await db.getRepository(E.staff).countBy({ code: employeeInput.code }),
+    ).toBe(0);
+    const pendingList = (
+      (await http()
+        .get(drafts)
+        .set('Authorization', schedulerToken)
+        .expect(200)) as Body<unknown[]>
+    ).body.data;
+    expect(pendingList).toContainEqual(
+      expect.objectContaining({ id: pending.id, name: 'Đã chỉnh sửa' }),
+    );
+
+    await http()
+      .patch(`${departments}/${department.id}`)
+      .set('Authorization', schedulerToken)
+      .send(departmentInput)
+      .expect(200);
+    await http()
+      .post(`${draftPath}/attach`)
+      .set('Authorization', token(hrmOnly))
+      .expect(201);
+    await http()
+      .post(`${draftPath}/attach`)
+      .set('Authorization', schedulerToken)
+      .expect(404);
+    expect(
+      await db
+        .getRepository(E.staff)
+        .findOneByOrFail({ code: employeeInput.code }),
+    ).toMatchObject({
+      branchId,
+      departmentId: department.id,
+      name: 'Đã chỉnh sửa',
     });
   });
 });

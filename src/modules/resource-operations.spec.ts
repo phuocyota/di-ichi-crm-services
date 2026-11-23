@@ -340,14 +340,14 @@ describe('CrmService integration', () => {
         SHIFT_REPORT_PERMISSIONS.length +
         WORK_SHIFT_PERMISSIONS.length,
     );
-    // Hai quyền ghi HRM được cấp qua vai trò riêng.
+    // Các quyền ghi HRM được cấp qua vai trò riêng.
     expect(
       await dataSource.getRepository(CRM_ENTITY_MAP.rolePermission).count(),
     ).toBe(
       CRM_RESOURCES.length * 4 +
         SHIFT_REPORT_PERMISSIONS.length +
         WORK_SHIFT_PERMISSIONS.length -
-        2 +
+        3 +
         HR_SCHEDULER_ROLE.permissions.length +
         SUPER_HRM_ROLE.permissions.length,
     );

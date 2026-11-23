@@ -15,7 +15,8 @@ export const WORK_SHIFT_ASSIGN_PERMISSION = 'workShift.assign';
 export const WORK_SHIFT_READ_PERMISSION = 'workShift.read';
 export const WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION =
   'workShift.employee.create';
-export const WORK_SHIFT_DEPARTMENT_MANAGE_PERMISSION = 'workShift.department.manage';
+export const WORK_SHIFT_DEPARTMENT_MANAGE_PERMISSION =
+  'workShift.department.manage';
 
 /** Vai trò hệ thống dành cho nhân sự phân lịch trên ứng dụng HRM. */
 export const HR_SCHEDULER_ROLE = {

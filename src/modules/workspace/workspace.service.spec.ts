@@ -20,7 +20,10 @@ import { createResourceServices } from '../../../test/support/create-resource-se
 import { ScheduleOperationsService } from '../schedule/schedule-operations.service';
 import { WorkspaceController } from './workspace.controller';
 import { WorkspaceService } from './workspace.service';
-import { WorkspaceRecordEntity } from './workspace-record.entity';
+import {
+  HRM_EMPLOYEE_DRAFT_KIND,
+  WorkspaceRecordEntity,
+} from './workspace-record.entity';
 import { metrics } from './workspace.metrics';
 import { PortalRecordEntity } from '../portal/portal-record.entity';
 import { StudentStatus } from 'src/common/enum/student-status.enum';
@@ -214,6 +217,23 @@ describe('CRM workspace API persistence and aggregation', () => {
     expect(metrics({}).charts.monthlyStudents).toEqual([]);
     for (const area of ['reports', 'marketing', 'parents', 'staff', 'schedule'])
       expect((await service.snapshot(admin, area)).generatedAt).toBeTruthy();
+  });
+  it('giữ hồ sơ nhân viên chờ trong luồng HRM', async () => {
+    const repo = db.getRepository(WorkspaceRecordEntity);
+    const draft = await repo.save({
+      kind: HRM_EMPLOYEE_DRAFT_KIND,
+      name: 'Hồ sơ chờ',
+      scopeBranchId: branchId,
+      content: { email: 'hrm-draft@example.test' },
+    });
+    const snapshot = await service.snapshot(admin, 'staff');
+    expect(snapshot.records.some((record) => record.id === draft.id)).toBe(
+      false,
+    );
+    await expect(service.removeRecord(admin, draft.id)).rejects.toMatchObject({
+      status: 404,
+    });
+    expect(await repo.existsBy({ id: draft.id })).toBe(true);
   });
   it('validates and persists marketing records, reloads edits and audits removal', async () => {
     await request(app.getHttpServer())
