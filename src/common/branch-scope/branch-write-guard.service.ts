@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { BaseService } from 'src/common/sql/base.service';
 import type { EntityManager, EntityMetadata } from 'typeorm';
 import { BranchTransactionService } from './branch-transaction.service';
+import { GLOBAL_CATALOG_TABLES } from 'src/database/branch-security-table';
 
 type Row = Record<string, unknown>;
 interface ReferenceRule {
@@ -128,9 +129,14 @@ export class BranchWriteGuard extends BaseService {
         throw new ForbiddenException(
           'Load and save the entity before changing branch references',
         );
-      const lock = ['role', 'permission', 'role_permission'].includes(
-        rule.target_table,
-      )
+      // Danh mục dùng chung: chi nhánh chỉ đọc nên không khóa được (FOR SHARE cần policy UPDATE);
+      // FK vẫn chặn xóa bản ghi cha đang được tham chiếu.
+      const lock = [
+        'role',
+        'permission',
+        'role_permission',
+        ...GLOBAL_CATALOG_TABLES,
+      ].includes(rule.target_table)
         ? ''
         : ' FOR SHARE';
       const parents = await manager.query<{ scope_branch_id: string | null }[]>(

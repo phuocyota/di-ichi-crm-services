@@ -331,7 +331,9 @@ Constraints/index cấp class: .
 
 ### department
 
-[DepartmentEntity](../../src/modules/department/department.entity.ts#L4). Kế thừa BaseEntity.
+[DepartmentEntity](../../src/modules/department/department.entity.ts#L10). Kế thừa BaseEntity (không ánh xạ `scope_branch_id`).
+
+Danh mục dùng chung, không thuộc chi nhánh nào ([migration 1794787200000](../../src/database/migrations/1794787200000-MakeDepartmentGlobal.ts)): cột `scope_branch_id` vẫn còn cho cơ chế RLS chung nhưng CHECK `ck_department_global` khóa luôn NULL. Policy `GLOBAL_CATALOG_TABLES` ([branch-security-table.ts](../../src/database/branch-security-table.ts)): mọi chi nhánh đọc được, chỉ kết nối ngoài phạm vi chi nhánh được ghi. Chỉ thêm/sửa trên HRM (`/work-shifts/branches/:branchId/departments`) bởi tài khoản có vai trò toàn cục `super_hrm` (`DepartmentService.assertCanManage`); CRM `/department` chỉ đọc. Migration gộp phòng ban trùng tên (không phân biệt hoa thường/khoảng trắng; giữ bản đang hoạt động, tạo sớm nhất), chuyển FK của nhân sự và `content.departmentId` của hồ sơ chờ HRM rồi xóa bản trùng. Báo cáo cuối ca không bị sửa: bản trùng còn được `shift_report*` tham chiếu được giữ lại ở trạng thái `inactive`. Down không tách lại. `staff`, `shift_report_template`, `shift_report` vẫn thuộc chi nhánh và tham chiếu phòng ban dùng chung.
 
 Constraints/index cấp class: .
 
@@ -1248,3 +1250,22 @@ Không khẳng định có redundant relation hay unused table khi chưa kiểm 
 | shift_report_revision / ShiftReportRevisionEntity | Immutable submit snapshots; one-time review metadata và persisted replay fingerprint | [entity](../../src/modules/shift-report/shift-report-revision.entity.ts) |
 
 [Migration 1793836800000](../../src/database/migrations/1793836800000-AddShiftReportFoundation.ts) quản lý CHECK/index/FK/trigger/RLS; 3 scope NOT NULL, audit timestamptz, không sửa business table cũ. [Column/type/constraints đầy đủ](../features/shift-report/DATABASE_DESIGN.md). Có FK RESTRICT mới nên hard-delete parent đã được tham chiếu sẽ bị chặn. Down từ chối bảng feature có dữ liệu. [Integration verification và missing legacy migration blocker](../features/shift-report/PHASE_1_IMPLEMENTATION.md).
+
+
+## Online Classroom additive schema — Sprint 1
+
+Registry hiện có 66 entities và 112 ORM foreign keys; CRUD registry vẫn 50 resources. `BaseEntity` giữ nguyên 5 audit columns. Hai bảng mới kế thừa `BranchScopedEntity`, được đăng ký protected_table/reference_rule, ENABLE + FORCE RLS và bốn policy theo branch; grants được sao từ livekit_session.
+
+| Migration | Nội dung | Rollback |
+| --- | --- | --- |
+| `1793480000000-EnsureClassroomParticipantPermission` | Bù bảng legacy trước EnforceAdminBranchScope1793491200000. Có bảng → không DDL, kể cả index/policy. Timestamp audit là `timestamp`, không đổi sang timestamptz | No-op; không sở hữu bảng có sẵn nên không xóa |
+| `1794528000000-ExtendLiveKitSessionLifecycle` | livekit_session: started_by, ended_by, ended_reason, finalized_at, waiting_room_enabled(false), attendance_finalized_at. livekit_participant_session: livekit_room_sid, close_source; index theo session/user/time và partial left_at IS NULL | Xóa đúng các cột/CHECK/index mới; không xóa bảng legacy |
+| `1794528000001-AddOnlineSessionParticipantAndWebhookEvent` | Hai bảng online_session_participant và livekit_webhook_event; unique session/user và event_id; FK, CHECK số không âm/enum; history/admission/event indexes; incremental RLS | Ngoài branch context, từ chối khi có dữ liệu; unregister rồi drop hai bảng |
+
+online_session_participant chứa admission/ban theo session, snapshot enrollment, dữ liệu tổng hợp dự phòng cho Sprint 4; FK session/user/student CASCADE, enrollment SET NULL. livekit_webhook_event chỉ là schema trong Sprint 1, chưa ghi payload/event log. Không backfill hoặc ghi attendance_record/portal_record.
+
+TypeORM đang cài 1.1.0: pending được tìm theo tên và sắp timestamp; timestamp cũ không tự bị loại. Kiểm chứng bằng MigrationExecutor thật qua driver pg/PGlite: DB trống, ledger mới hơn, bảng có sẵn + drift, DDL event trigger, constraints/index/FK/RLS, up/down/up. Revert theo **execution id**, không theo timestamp. Không sửa migration lịch sử. Không được suy ra behavior cho runner/version khác; chạy lại test khi nâng TypeORM. Drift trên bảng legacy được giữ nguyên, cần review/preflight riêng trước release, không tự sửa schema đang chạy.
+
+Test: `npm run test:shift-report`; PostgreSQL Docker chưa kiểm vì máy không có docker. Không chạy CLI migration với data-source.ts lên database ngoài test.
+
+Sprint 1 Remediation không thêm migration/cột/enum. `livekit_session.metadata.launch` lưu `{state: starting|started|failed, attempt, at?}` làm reservation có lease60s và kiểm ownership khi activate; status DB vẫn created/active/ended. `metadata.cleanupPending=true` là intent cleanup đã commit, chỉ worker lifecycle xử lý khi finalized; clear sau deleteRoom thành công, giữ khi lỗi để retry qua restart. Finalize giữ ended_at đã có khi Interrupted, finalized_at là thời điểm chốt.

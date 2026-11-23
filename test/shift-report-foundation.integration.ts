@@ -120,13 +120,14 @@ describe(
           "INSERT INTO branch(id,scope_branch_id,code,name,status) VALUES($1,$1,$2,$2,'active')",
           [id, code],
         );
-      for (const [id, branch, code] of [
-        [fixture.departmentA, fixture.a, 'DEPT-A'],
-        [fixture.departmentB, fixture.b, 'DEPT-B'],
+      // Phòng ban dùng chung mọi chi nhánh (`scope_branch_id` luôn NULL).
+      for (const [id, code] of [
+        [fixture.departmentA, 'DEPT-A'],
+        [fixture.departmentB, 'DEPT-B'],
       ])
         await db.query(
-          "INSERT INTO department(id,scope_branch_id,code,name,status) VALUES($1,$2,$3,$3,'active')",
-          [id, branch, code],
+          "INSERT INTO department(id,code,name,status) VALUES($1,$2,$2,'active')",
+          [id, code],
         );
       for (const [staff, user, branch, department, code] of [
         [
@@ -343,8 +344,29 @@ describe(
     });
     it('round trips additive online migrations, preserves legacy tables, and verifies columns, indexes, foreign keys and forced RLS', async () => {
       // S1-00 was last executed by the previous test; TypeORM rollback uses execution id.
-      // Hai migration bổ sung sau nhóm online (mô tả AI bài giảng, vai trò hr_scheduler) cũng được hoàn tác.
-      for (let i = 0; i < 6; i++) await db.undoLastMigration();
+      // Các migration bổ sung sau nhóm online (mô tả AI bài giảng, vai trò hr_scheduler, phòng ban dùng chung) cũng được hoàn tác.
+      for (let i = 0; i < 7; i++) await db.undoLastMigration();
+      // Dữ liệu cũ: phòng ban trùng tên ở chi nhánh khác, được nhân sự và hồ sơ chờ HRM tham chiếu.
+      const duplicate = randomUUID();
+      await db.query(
+        "INSERT INTO department(id,scope_branch_id,code,name,status) VALUES($1,$2,'DEPT-A-B','  dept-a ','inactive')",
+        [duplicate, fixture.b],
+      );
+      await db.query('UPDATE staff SET department_id=$1 WHERE id=$2', [
+        duplicate,
+        fixture.staffB,
+      ]);
+      // Bản trùng đang được mẫu báo cáo cuối ca tham chiếu: báo cáo cuối ca không bị sửa.
+      const reported = randomUUID();
+      await db.query(
+        "INSERT INTO department(id,scope_branch_id,code,name,status) VALUES($1,$2,'DEPT-B-A','DEPT-B','active')",
+        [reported, fixture.a],
+      );
+      const reportedTemplate = await template(fixture.a, reported);
+      const [draft] = await db.query(
+        "INSERT INTO crm_workspace_record(kind,name,scope_branch_id,content) VALUES('hrm-employee-draft','Hồ sơ chờ',$1,jsonb_build_object('departmentId',$2::text)) RETURNING id",
+        [fixture.b, duplicate],
+      );
       expect(
         (
           await db.query(
@@ -366,7 +388,41 @@ describe(
         'AddOnlineActorForeignKeys1794528000002',
         'AddLibraryLessonAiDescription1794614400000',
         'AllowHrSchedulerGlobalRole1794700800000',
+        'MakeDepartmentGlobal1794787200000',
       ]);
+      expect(
+        await db.query(
+          'SELECT id,scope_branch_id FROM department WHERE id=ANY($1::uuid[]) ORDER BY code',
+          [[fixture.departmentA, duplicate]],
+        ),
+      ).toEqual([{ id: fixture.departmentA, scope_branch_id: null }]);
+      expect(
+        await db.query(
+          'SELECT department_id FROM shift_report_template WHERE id=$1',
+          [reportedTemplate],
+        ),
+      ).toEqual([{ department_id: reported }]);
+      expect(
+        await db.query(
+          'SELECT scope_branch_id,status FROM department WHERE id=$1',
+          [reported],
+        ),
+      ).toEqual([{ scope_branch_id: null, status: 'inactive' }]);
+      expect(
+        (
+          await db.query('SELECT department_id FROM staff WHERE id=$1', [
+            fixture.staffB,
+          ])
+        )[0].department_id,
+      ).toBe(fixture.departmentA);
+      expect(
+        (
+          await db.query(
+            "SELECT content->>'departmentId' AS department FROM crm_workspace_record WHERE id=$1",
+            [draft.id],
+          )
+        )[0].department,
+      ).toBe(fixture.departmentA);
       for (const name of [
         'classroom_participant_permission',
         'online_session_participant',
@@ -585,6 +641,59 @@ describe(
           }),
         ),
       ).rejects.toThrow();
+    });
+    it('keeps departments as a global catalog shared by every branch', async () => {
+      // Chi nhánh không được ghi danh mục dùng chung (chỉ super_hrm chạy ngoài phạm vi chi nhánh).
+      await expect(
+        branch(fixture.a, (m) =>
+          save(m, 'department', {
+            code: 'DEPT-BRANCH',
+            name: 'Của chi nhánh',
+            status: 'active',
+          }),
+        ),
+      ).rejects.toThrow();
+      const created = await tx((m) =>
+        save(m, 'department', {
+          code: 'DEPT-GLOBAL',
+          name: 'Dùng chung',
+          status: 'active',
+        }),
+      );
+      const [owner] = await db.query(
+        'SELECT scope_branch_id FROM department WHERE id=$1',
+        [created.id],
+      );
+      expect(owner.scope_branch_id).toBeNull();
+      expect(
+        await branch(fixture.b, (m) =>
+          m.getRepository('department').countBy({ id: String(created.id) }),
+        ),
+      ).toBe(1);
+      const renamed = await branch(fixture.b, (m) =>
+        m
+          .getRepository('department')
+          .update(String(created.id), { name: 'Đổi tên' }),
+      );
+      expect(renamed.affected).toBe(0);
+      // Nhân sự của chi nhánh B vẫn tham chiếu phòng ban dùng chung.
+      const staff = await branch(fixture.b, (m) =>
+        save(m, 'staff', {
+          branchId: fixture.b,
+          departmentId: created.id,
+          code: 'GLOBAL-DEPT-B',
+          name: 'Nhân sự B',
+          type: 'KINH_DOANH',
+          status: 'active',
+        }),
+      );
+      expect(staff.scopeBranchId).toBe(fixture.b);
+      await expect(
+        db.query('UPDATE department SET scope_branch_id=$1 WHERE id=$2', [
+          fixture.a,
+          created.id,
+        ]),
+      ).rejects.toThrow(/ck_department_global/);
     });
     it('keeps published template content immutable and checks lockVersion', async () => {
       const id = await template();

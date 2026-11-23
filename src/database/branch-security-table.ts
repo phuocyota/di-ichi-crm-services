@@ -2,9 +2,18 @@ import type { SqlRunner } from './branch-security';
 
 const ident = (value: string) => '"' + value.replaceAll('"', '""') + '"';
 
+/**
+ * Danh mục dùng chung, không thuộc chi nhánh nào: mọi chi nhánh đọc được, bản ghi luôn có
+ * `scope_branch_id IS NULL`. Chỉ kết nối ngoài phạm vi chi nhánh (super_hrm, migration) được ghi;
+ * ứng dụng kiểm tra thêm vai trò (`DepartmentService.assertCanManage`).
+ */
+export const GLOBAL_CATALOG_TABLES = ['department'];
+
 // Dùng chung đúng policy hiện hữu cho bootstrap và đăng ký bảng incremental.
 export async function applyBranchTableSecurity(q: SqlRunner, name: string) {
   const table = `public.${ident(name)}`;
+  if (GLOBAL_CATALOG_TABLES.includes(name))
+    return applyGlobalCatalogSecurity(q, table);
   const own =
     name === 'branch'
       ? 'id=branch_security.current_branch()'
@@ -32,6 +41,30 @@ export async function applyBranchTableSecurity(q: SqlRunner, name: string) {
   );
   await q.query(
     `CREATE POLICY branch_delete ON ${table} FOR DELETE USING (branch_security.current_branch() IS NULL OR (${name === 'permission' ? 'false' : own}))`,
+  );
+}
+
+async function applyGlobalCatalogSecurity(q: SqlRunner, table: string) {
+  // FORCE RLS áp dụng cả cho chủ bảng; CHECK `ck_department_global` khóa dữ liệu luôn NULL.
+  const unscoped = 'branch_security.current_branch() IS NULL';
+  const read = `${unscoped} OR scope_branch_id IS NULL`;
+  await q.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
+  await q.query(`ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`);
+  for (const action of ['read', 'insert', 'update', 'delete'])
+    await q.query(
+      `DROP POLICY IF EXISTS ${ident('branch_' + action)} ON ${table}`,
+    );
+  await q.query(
+    `CREATE POLICY branch_read ON ${table} FOR SELECT USING (${read})`,
+  );
+  await q.query(
+    `CREATE POLICY branch_insert ON ${table} FOR INSERT WITH CHECK (${unscoped})`,
+  );
+  await q.query(
+    `CREATE POLICY branch_update ON ${table} FOR UPDATE USING (${unscoped}) WITH CHECK (${unscoped})`,
+  );
+  await q.query(
+    `CREATE POLICY branch_delete ON ${table} FOR DELETE USING (${unscoped})`,
   );
 }
 

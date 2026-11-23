@@ -4,7 +4,10 @@ export const WORK_SHIFT_PERMISSIONS = [
   { code: 'workShift.read', name: 'Xem phân lịch ca làm' },
   { code: 'workShift.assign', name: 'Phân nhân viên vào ca làm (HRM)' },
   { code: 'workShift.employee.create', name: 'Thêm nhân viên phân ca (HRM)' },
-  { code: 'workShift.department.manage', name: 'Quản lý phòng ban (HRM)' },
+  {
+    code: 'workShift.department.manage',
+    name: 'Quản lý phòng ban dùng chung (HRM, chỉ super_hrm)',
+  },
 ];
 
 /**
@@ -22,11 +25,11 @@ export const WORK_SHIFT_DEPARTMENT_MANAGE_PERMISSION =
 export const HR_SCHEDULER_ROLE = {
   code: 'hr_scheduler',
   name: 'Nhân sự phân lịch',
+  // Không có `workShift.department.manage`: phòng ban dùng chung mọi chi nhánh, chỉ super_hrm sửa.
   permissions: [
     WORK_SHIFT_READ_PERMISSION,
     WORK_SHIFT_ASSIGN_PERMISSION,
     WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION,
-    WORK_SHIFT_DEPARTMENT_MANAGE_PERMISSION,
   ],
 };
 

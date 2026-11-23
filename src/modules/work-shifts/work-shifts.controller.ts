@@ -84,7 +84,7 @@ export class WorkShiftsController {
     return this.service.createEmployee(user, branchId, dto);
   }
   @Get('branches/:branchId/departments')
-  @ApiOperation({ summary: 'Danh sách phòng ban tại chi nhánh' })
+  @ApiOperation({ summary: 'Danh sách phòng ban (dùng chung mọi chi nhánh)' })
   departments(
     @User() user: JwtPayload,
     @Param('branchId', ParseUUIDPipe) branchId: string,
@@ -92,7 +92,11 @@ export class WorkShiftsController {
     return this.service.departments(user, branchId);
   }
   @Post('branches/:branchId/departments')
-  @ApiOperation({ summary: 'Thêm phòng ban tại chi nhánh' })
+  // Phòng ban không thuộc chi nhánh: super_hrm ghi ngoài phạm vi chi nhánh, người khác bị từ chối.
+  @CrossBranchScope({ role: SUPER_HRM_ROLE.code })
+  @ApiOperation({
+    summary: 'Thêm phòng ban (dùng chung mọi chi nhánh, chỉ super_hrm)',
+  })
   createDepartment(
     @User() user: JwtPayload,
     @Param('branchId', ParseUUIDPipe) branchId: string,
@@ -101,7 +105,11 @@ export class WorkShiftsController {
     return this.service.saveDepartment(user, branchId, dto);
   }
   @Patch('branches/:branchId/departments/:id')
-  @ApiOperation({ summary: 'Cập nhật phòng ban tại chi nhánh' })
+  // Phòng ban không thuộc chi nhánh: super_hrm ghi ngoài phạm vi chi nhánh, người khác bị từ chối.
+  @CrossBranchScope({ role: SUPER_HRM_ROLE.code })
+  @ApiOperation({
+    summary: 'Cập nhật phòng ban (dùng chung mọi chi nhánh, chỉ super_hrm)',
+  })
   updateDepartment(
     @User() user: JwtPayload,
     @Param('branchId', ParseUUIDPipe) branchId: string,

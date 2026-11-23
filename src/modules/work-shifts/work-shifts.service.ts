@@ -41,7 +41,6 @@ import {
 import {
   SUPER_HRM_ROLE,
   WORK_SHIFT_ASSIGN_PERMISSION,
-  WORK_SHIFT_DEPARTMENT_MANAGE_PERMISSION,
   WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION,
   WORK_SHIFT_READ_PERMISSION,
 } from './work-shift.permissions';
@@ -331,7 +330,7 @@ export class WorkShiftsService extends BaseService {
     await this.authorizeEmployeeCreate(user, branchId);
     return this.db.transaction(async (manager) => {
       await this.branch(manager, branchId, true);
-      await this.requireActiveDepartment(manager, branchId, dto.departmentId);
+      await this.requireActiveDepartment(manager, dto.departmentId);
       await this.assertNoDuplicateEmployeeDraft(manager, branchId, dto);
       return this.persistEmployee(user, branchId, dto);
     });
@@ -340,18 +339,13 @@ export class WorkShiftsService extends BaseService {
   async departments(user: JwtPayload, branchId: string) {
     await this.authorize(user, branchId, 'read');
     await this.branch(this.db.manager, branchId);
+    // Phòng ban dùng chung mọi chi nhánh; `branchId` chỉ dùng để kiểm tra quyền xem tại cơ sở.
     const departments = await this.db.getRepository(DepartmentEntity).find({
-      where: { scopeBranchId: branchId },
       select: { id: true, code: true, name: true, status: true },
       order: { name: 'ASC', code: 'ASC' },
     });
-    return {
-      departments,
-      canManage: await this.permitted(
-        user,
-        WORK_SHIFT_DEPARTMENT_MANAGE_PERMISSION,
-      ),
-    };
+    // Chỉ super_hrm được thay đổi danh mục phòng ban dùng chung.
+    return { departments, canManage: this.isSuperHrm() };
   }
 
   async saveDepartment(
@@ -360,20 +354,14 @@ export class WorkShiftsService extends BaseService {
     dto: SaveWorkDepartmentDto,
     id?: string,
   ) {
-    await this.authorize(user, branchId, 'read');
-    if (!(await this.permitted(user, WORK_SHIFT_DEPARTMENT_MANAGE_PERMISSION)))
-      throw new ForbiddenException('Bạn không có quyền quản lý phòng ban.');
+    // Route chạy ngoài phạm vi chi nhánh cho super_hrm (`CrossBranchScope` không param); `branchId`
+    // chỉ là cơ sở đang mở trên HRM, phòng ban không thuộc chi nhánh nào.
+    await this.departmentService.assertCanManage(user);
     return this.db.transaction(async (manager) => {
-      await this.branch(manager, branchId, true);
+      await this.branch(manager, branchId);
       if (!id) return this.departmentService.create(dto, user);
-      if (
-        !(await manager
-          .getRepository(DepartmentEntity)
-          .existsBy({ id, scopeBranchId: branchId }))
-      )
-        throw new NotFoundException(
-          'Phòng ban không tồn tại tại chi nhánh này.',
-        );
+      if (!(await manager.getRepository(DepartmentEntity).existsBy({ id })))
+        throw new NotFoundException('Phòng ban không tồn tại.');
       return this.departmentService.update(id, dto, user);
     });
   }
@@ -384,18 +372,12 @@ export class WorkShiftsService extends BaseService {
       throw new ForbiddenException('Bạn không có quyền thêm nhân viên.');
   }
 
-  private async requireActiveDepartment(
-    manager: EntityManager,
-    branchId: string,
-    id: string,
-  ) {
+  private async requireActiveDepartment(manager: EntityManager, id: string) {
     const department = await manager
       .getRepository(DepartmentEntity)
-      .findOneBy({ id, scopeBranchId: branchId });
+      .findOneBy({ id });
     if (department?.status.trim().toLowerCase() !== 'active')
-      throw new BadRequestException(
-        'Chọn phòng ban đang hoạt động tại chi nhánh này.',
-      );
+      throw new BadRequestException('Chọn phòng ban đang hoạt động.');
   }
 
   private employeeDraftScope(branchId: string) {
@@ -442,7 +424,7 @@ export class WorkShiftsService extends BaseService {
     await this.authorizeEmployeeCreate(user, branchId);
     return this.db.transaction(async (manager) => {
       await this.branch(manager, branchId, true);
-      await this.requireActiveDepartment(manager, branchId, dto.departmentId);
+      await this.requireActiveDepartment(manager, dto.departmentId);
       const repo = manager.getRepository(WorkspaceRecordEntity);
       const scope = this.employeeDraftScope(branchId);
       const previous = id ? await repo.findOneBy({ ...scope, id }) : null;
@@ -489,7 +471,7 @@ export class WorkShiftsService extends BaseService {
         throw new ConflictException(
           'Cần cập nhật thông tin hồ sơ trước khi gán chi nhánh.',
         );
-      await this.requireActiveDepartment(manager, branchId, dto.departmentId);
+      await this.requireActiveDepartment(manager, dto.departmentId);
       const employee = await this.persistEmployee(user, branchId, dto);
       await repo.delete(row.id);
       return employee;

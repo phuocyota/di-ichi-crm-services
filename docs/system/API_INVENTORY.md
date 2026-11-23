@@ -196,11 +196,8 @@ Request DTO/params dưới đây là signature thực tế. `ValidationPipe` b�
 
 | Method | Full route | Mục đích / handler | Request DTO và params | Response data | Authentication / Authorization | Validation / interceptor |
 |---|---|---|---|---|---|---|
-| POST | `/department` | Tạo Bộ phận; [create](../../src/modules/department/department.controller.ts#L39) → [DepartmentService.create](../../src/modules/department/department.service.ts#L21) | `@Body() dto: CreateDepartmentDto; @User() user: JwtPayload` | `Swagger DepartmentResponseDto ; resource (ẩn các hidden fields); xem entity/DTO` | JWT + branch RLS; 'department.create' | `Global ValidationPipe; kiểm tra bổ sung ở service` |
-| GET | `/department` | Lấy danh sách Bộ phận; [findAll](../../src/modules/department/department.controller.ts#L47) → [DepartmentService.findAll](../../src/modules/department/department.service.ts#L25) | `@Query() query: GetDepartmentDto` | `Swagger DepartmentListResponseDto ; {page,size,total,data: resource[]}` | JWT + branch RLS; 'department.read' | `Global ValidationPipe; kiểm tra bổ sung ở service` |
-| GET | `/department/:id` | Lấy chi tiết Bộ phận; [findOne](../../src/modules/department/department.controller.ts#L55) → [DepartmentService.findOne](../../src/modules/department/department.service.ts#L29) | `@Param('id', ParseUUIDPipe) id: string` | `Swagger DepartmentResponseDto ; resource (ẩn các hidden fields); xem entity/DTO` | JWT + branch RLS; 'department.read' | `@Param('id', ParseUUIDPipe)` |
-| PATCH | `/department/:id` | Cập nhật Bộ phận; [update](../../src/modules/department/department.controller.ts#L63) → [DepartmentService.update](../../src/modules/department/department.service.ts#L33) | `@Param('id', ParseUUIDPipe) id: string; @Body() dto: UpdateDepartmentDto; @User() user: JwtPayload` | `Swagger DepartmentResponseDto ; resource (ẩn các hidden fields); xem entity/DTO` | JWT + branch RLS; 'department.update' | `@Param('id', ParseUUIDPipe)` |
-| DELETE | `/department/:id` | Xóa Bộ phận; [remove](../../src/modules/department/department.controller.ts#L75) → [DepartmentService.remove](../../src/modules/department/department.service.ts#L37) | `@Param('id', ParseUUIDPipe) id: string` | `Swagger DepartmentResponseDto ; resource đã xóa (CrmService.remove)` | JWT + branch RLS; 'department.delete' | `@Param('id', ParseUUIDPipe)` |
+| GET | `/department` | Lấy danh sách Bộ phận; [findAll](../../src/modules/department/department.controller.ts#L47) → [DepartmentService.findAll](../../src/modules/department/department.service.ts#L25) | `@Query() query: GetDepartmentDto` | `Swagger DepartmentListResponseDto ; {page,size,total,data: resource[]}` | JWT + RLS danh mục dùng chung (không theo chi nhánh); 'department.read' | `Global ValidationPipe; kiểm tra bổ sung ở service` |
+| GET | `/department/:id` | Lấy chi tiết Bộ phận; [findOne](../../src/modules/department/department.controller.ts#L55) → [DepartmentService.findOne](../../src/modules/department/department.service.ts#L29) | `@Param('id', ParseUUIDPipe) id: string` | `Swagger DepartmentResponseDto ; resource (ẩn các hidden fields); xem entity/DTO` | JWT + RLS danh mục dùng chung (không theo chi nhánh); 'department.read' | `@Param('id', ParseUUIDPipe)` |
 
 ## DocumentController — DocumentModule
 
@@ -278,9 +275,12 @@ Request DTO/params dưới đây là signature thực tế. `ValidationPipe` b�
 
 [LessonLibraryController](../../src/modules/lesson-library/lesson-library.controller.ts#L28).
 
+Giáo viên ACTIVE có thể tạo bài và sửa/xóa/upload/gỡ tệp trên bài do chính `createdBy` sở hữu; quản trị quản lý mọi bài trong chi nhánh. `canEdit` trả trên list/detail; `canManage` vẫn chỉ admin, `canCreate` thêm giáo viên. `mine=true` lọc bài của người gọi (teacher/admin), gồm mọi trạng thái; học sinh bỏ qua `mine` và chỉ xem published đúng audience/lớp. Mặc định teacher thấy bài được chia sẻ và bài của mình. Chủ sở hữu xem được nháp và tệp qua endpoint xác thực. Lớp mới giáo viên chọn phải thuộc phân công `class_staff`; giữ được lớp bài đã có. Giáo viên chỉ upload PDF có signature `%PDF-`, ≤100 MB, tối đa 20 tệp/bài (row lock trong transaction chống vượt giới hạn upload); `/links` vẫn chỉ admin. Không đổi schema hoặc hành vi Student/CRM.
+
+
 | Method | Full route | Mục đích / handler | Request DTO và params | Response data | Authentication / Authorization | Validation / interceptor |
 |---|---|---|---|---|---|---|
-| GET | `/lesson-library/options` | options; [options](../../src/modules/lesson-library/lesson-library.controller.ts#L33) → [LessonLibraryService.options](../../src/modules/lesson-library/lesson-library.service.ts#L69) | `@User() u: JwtPayload` | `static keys {canManage, classes}` | JWT + branch RLS; kiểm tra service LessonLibraryService | `Global ValidationPipe; kiểm tra bổ sung ở service` |
+| GET | `/lesson-library/options` | options; [options](../../src/modules/lesson-library/lesson-library.controller.ts#L33) → [LessonLibraryService.options](../../src/modules/lesson-library/lesson-library.service.ts#L69) | `@User() u: JwtPayload` | `static keys {canManage, canCreate, classes}` | JWT + branch RLS; kiểm tra service LessonLibraryService | `Global ValidationPipe; kiểm tra bổ sung ở service` |
 | GET | `/lesson-library` | list; [list](../../src/modules/lesson-library/lesson-library.controller.ts#L36) → [LessonLibraryService.list](../../src/modules/lesson-library/lesson-library.service.ts#L82) | `@User() u: JwtPayload; @Query() q: LibraryQueryDto` | `static keys {items, total, page, size}` | JWT + branch RLS; kiểm tra service LessonLibraryService | `Global ValidationPipe; kiểm tra bổ sung ở service` |
 | POST | `/lesson-library` | create; [create](../../src/modules/lesson-library/lesson-library.controller.ts#L39) → [LessonLibraryService.save](../../src/modules/lesson-library/lesson-library.service.ts#L141) | `@User() u: JwtPayload; @Body() dto: LibraryLessonDto` | `kết quả LessonLibraryService.save` | JWT + branch RLS; kiểm tra service LessonLibraryService | `Global ValidationPipe; kiểm tra bổ sung ở service` |
 | GET | `/lesson-library/:id` | get; [get](../../src/modules/lesson-library/lesson-library.controller.ts#L42) → [LessonLibraryService.get](../../src/modules/lesson-library/lesson-library.service.ts#L122) | `@User() u: JwtPayload; @Param('id', ParseUUIDPipe) id: string` | `kết quả LessonLibraryService.get` | JWT + branch RLS; kiểm tra service LessonLibraryService | `@Param('id', ParseUUIDPipe)` |
@@ -824,3 +824,49 @@ Request DTO/params dưới đây là signature thực tế. `ValidationPipe` b�
 - `/workspace/.../attendance` và `/portal/.../attendance` cập nhật cùng hai representation; khác role và timestamp semantics, xem TECHNICAL_DEBT.md.
 - `/system-settings` và CRUD staff/user/role quản lý cùng identity; workflow settings có transaction, audit và token invalidation riêng.
 - Không có bằng chứng toàn bộ consumer; không đánh dấu API UNUSED chỉ vì chưa kiểm tra frontend. Cặp route trùng literal sẽ được kiểm tra trong VERIFICATION.md; các API chuyên biệt không mặc nhiên là trùng nghiệp vụ.
+
+## assignment-flow — contract GĐ 1 (2026-11-12)
+
+- `PATCH /portal/homework/:id` sửa nội dung và giữ nguyên `status`; tạo mới vẫn `assigned`.
+- `POST /portal/homework/:id/submissions`: `fileIds` là danh sách thay thế (tối đa 10 tệp thuộc người nộp); `note` là chuỗi tùy chọn. Không gửi `note` giữ văn bản trong `submission-files.content.text`, fallback `note` của dòng chưa chấm. Gửi chuỗi rỗng chủ động xóa văn bản; `null` bị từ chối. Phải còn văn bản hoặc tệp sau khi hợp nhất. Bài đã trả vẫn không được nộp lại.
+- Chấm/xóa homework dùng entity đã load rồi `save`/`remove` trong transaction hiện có để giữ subscriber lifecycle. Không đổi response hoặc schema.
+- GĐ 2–5 chưa triển khai: đường CRUD chưa bị thu hẹp, chưa có lifecycle endpoint, cột submission mới hoặc thông báo homework tự động.
+
+### GĐ 1 — sửa sau review độc lập (2026-11-12)
+
+- `grade` trả 404 nếu homework/submission biến mất ở lần đọc đầu hoặc sau khóa; không để `EntityNotFoundError` thành mã lỗi khác.
+- HTTP integration với AuthGuard + BranchScopeInterceptor + RLS + subscribers xác minh grade/delete đúng lớp vẫn thành công; khác chi nhánh 404, giáo viên không được phân công/học viên 403.
+- Dòng `homework`/`homework_submission` có `scope_branch_id IS NULL` bị RLS hiện tại ẩn với tài khoản chi nhánh, nên trả 404 và giữ nguyên dữ liệu. Không bypass RLS hoặc tự gán ownership để tương thích. Preflight và mọi backfill dữ liệu thật phải là tác vụ riêng được phê duyệt.
+
+## Homework từ giáo án — scope bổ sung được duyệt (2026-11-12)
+
+- `POST /portal/homework/lesson-plans`: Teacher giao giáo án sở hữu cho lớp được phân công; `{classId,lessonPlanId,deadline,scheduleId?}`. Chỉ giáo án có câu hỗ trợ auto-grade. Trả `{id}` trong success envelope.
+- `GET /portal/homework/:id/lesson`: Student trong roster và enrollment hiện tại đọc snapshot và tiến độ chính mình; không tự ghi view.
+- `POST /portal/homework/:id/lesson/open`: explicit view, server first/last viewed timestamp, không tạo manual submission.
+- `POST /portal/homework/:id/lesson/answers`: `{revision,blockId,values,requestId}`; UUID idempotency, server grading, không nhận client score. Trả canonical summary/answers/firstViewedAt; cùng requestId khác payload trả409.
+- `GET /portal/homework/:id/lesson/report`: Teacher đúng lớp; frozen roster, readiness/results percentages, student rows/score/first-view, coverage và cutoff. Không trả answer keys hoặc responses của học viên.
+- Cutoff được giữ tại lúc giao: schedule.startAt hoặc deadline; report tính `min(now,cutoffAt)`, loại event sau mốc. Score trên100 = correct/total, null khi chưa làm, partial là tạm tính. Average chỉ learners có đáp án.
+- `/portal/snapshot` homework thêm optional `lessonPlanId` + `lessonProgress` cho student chính mình; không nhúng snapshot/answer events. Loại mới không sửa/xóa bằng manual portal hoặc generic CRUD, không tạo homeworkSubmission thủ công. Legacy manual homework giữ contract cũ.
+- Ảnh nền snapshot đi qua `/portal/files/:id` và assignment/current enrollment/branch authorization hiện có; không public hóa storage. Có FK giữ file snapshot.
+- Migration additive1794484800000 chỉ đã chạy ở DB cô lập. Báo cáo: workspace `.ai/reviews/assignment-flow/HOMEWORK_LESSON_IMPLEMENTATION_REPORT.md`; chưa production deployment hoặc nghiệm thu.
+
+
+## LiveKit Online Classroom — Sprint 1 (2026-11-12)
+
+Các route dùng JWT hiện có, envelope `{ success, message, data }`, UUID validation và branch RLS. Không nhận identity/role/userId từ client để ký token.
+
+| API | Quyền | Contract |
+| --- | --- | --- |
+| `GET /schedule/:scheduleId/online-session` | Teacher thuộc lớp, Student ghi danh, Admin cùng branch | A1: thông tin lịch/lớp, session `not_started/active/interrupted/ended`, `me`, feature capabilities |
+| `PATCH /schedule/:scheduleId/online-session` | Host hoặc Admin | `UpdateOnlineSessionDto`: `waitingRoomEnabled?`; lifecycle và waiting-room cùng OFF trả404 trước khi tạo session; chỉ lifecycle ON nhưng waiting-room OFF thì gửi trường này trả400. Body vắng được hiểu là {}. Phòng chờ hoàn chỉnh thuộc Sprint 4 |
+| `POST /schedule/:scheduleId/online-session/start` | Chỉ `schedule.teacherId` | A3: response A1, HTTP 200; lifecycle OFF → 404; idempotent khi active; starting lease còn hiệu lực →409, retry sau |
+| `POST /schedule/:scheduleId/online-session/end` | Host hoặc Admin cùng branch | `EndOnlineSessionDto`: `reason?` chỉ `teacher_ended/admin_ended`, phải đúng vai trò; HTTP 200; chưa bắt đầu → 409; lifecycle OFF → 404 |
+| `POST /schedule/:scheduleId/livekit/join` | Teacher thuộc lớp, Student hiện tại | A4: giữ trường cũ; khi lifecycle/ban ON thêm sessionStatus/className/hostIdentity/admission. Không cấp token sau finalized/removed; host vẫn tự start cho FE cũ |
+| `DELETE /schedule/:scheduleId/participants/:identity` | Teacher thuộc lớp | Ban OFF giữ soft kick. Ban ON lưu `removed` trước outer commit, sau commit mới removeParticipant; thêm admissionStatus |
+| `POST /schedule/:scheduleId/online-session/admissions/:studentId` | Teacher chính/hỗ trợ thuộc lớp | A5 subset Sprint 1: `OnlineAdmissionDto { decision: 'admit' }` gỡ cấm; `deny` trả 400 cho tới Sprint 4; ban OFF → 404 |
+| `GET /online-classroom/settings` | Admin có branch | Defaults 0.5 / 10 / false, capabilities và attendanceAutoApplyEffective |
+| `PUT /online-classroom/settings` | Admin có branch | `OnlineClassroomSettingsDto`: attendanceMinRatio 0.1–1; attendanceLateGraceMinutes integer 0–120; attendanceAutoApply boolean. Branch từ JWT, không nhận branchId |
+
+End ghi finalized và đóng các connection đang mở trong cùng transaction; pg_notify phát sau PostgreSQL commit, deleteRoom chờ outer branch commit. LiveKit lỗi trả 503; DB đã finalized vẫn giữ nguyên và có thể gọi End lại để cleanup. Phòng đã mất được xem là delete thành công. Attendance computation/auto-apply, A7–A11 mở rộng và waiting room đầy đủ chưa triển khai trong Sprint 1.
+
+Sprint 1 Remediation: A6 nhận request không body. End vẫn có thể trả503 sau khi DB đã finalized; intent cleanup bền vững được worker lifecycle retry mỗi30s. Hủy lịch CRM chỉ ghi intent trong transaction, không gọi/chờ LiveKit và không trả503 vì cleanup; lịch chưa có session không tạo session mới. Start/Join commit từng phase theo JWT branch, không giữ row locks khi gọi LiveKit. Cả lifecycle/ban OFF giữ đường legacy và không thêm Schedule update lock.

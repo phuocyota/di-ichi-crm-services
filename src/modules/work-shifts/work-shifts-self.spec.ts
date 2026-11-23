@@ -24,6 +24,7 @@ import { WorkRosterService } from './work-roster.service';
 import { CrmService } from 'src/crm/crm.service';
 import { CRM_RESOURCES } from '../resource-definitions';
 import { StaffService } from '../staff/staff.service';
+import { DepartmentController } from '../department/department.controller';
 import { DepartmentService } from '../department/department.service';
 
 type Body<T> = { body: { data: T } };
@@ -273,7 +274,11 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
     noRoleAccount = { userId: noRole.id, userType: UserType.SUPER_HRM };
     process.env.JWT_SECRET = secret;
     const module = await Test.createTestingModule({
-      controllers: [WorkShiftsController, WorkShiftsSelfController],
+      controllers: [
+        WorkShiftsController,
+        WorkShiftsSelfController,
+        DepartmentController,
+      ],
       providers: [
         ...HTTP_GLOBAL_PROVIDERS,
         BranchTransactionService,
@@ -297,14 +302,6 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
         { provide: DataSource, useValue: db },
       ],
     }).compile();
-    const transactions = module.get(BranchTransactionService);
-    // Mô phỏng stamping của BranchScopeSubscriber trong fixture pg-mem.
-    db.subscribers.push({
-      listenTo: () => E.department,
-      beforeInsert: (event) => {
-        event.entity.scopeBranchId ??= transactions.branchId;
-      },
-    });
     app = module.createNestApplication();
     configureHttpApplication(app);
     await app.init();
@@ -711,11 +708,16 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
     const scheduler = await db
       .getRepository(E.role)
       .findOneByOrFail({ code: 'hr_scheduler' });
-    for (const code of [
-      'workShift.assign',
-      'workShift.employee.create',
-      'workShift.department.manage',
-    ]) {
+    // Phòng ban dùng chung mọi chi nhánh: chỉ super_hrm quản lý, hr_scheduler không có quyền.
+    const { id: departmentManage } = await db
+      .getRepository(E.permission)
+      .findOneByOrFail({ code: 'workShift.department.manage' });
+    expect(
+      await db
+        .getRepository(E.rolePermission)
+        .countBy({ roleId: scheduler.id, permissionId: departmentManage }),
+    ).toBe(0);
+    for (const code of ['workShift.assign', 'workShift.employee.create']) {
       const { id: permissionId } = await db
         .getRepository(E.permission)
         .findOneByOrFail({ code });
@@ -756,13 +758,17 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
       name: 'Kinh doanh',
       code: 'WS-SALE',
       status: 'active',
-      scopeBranchId: branchId,
     });
+    // Phòng ban dùng chung mọi chi nhánh, không gắn chi nhánh.
     const otherDepartment = await db.getRepository(E.department).save({
       name: 'Chăm sóc khách hàng',
       code: 'WS2-Care',
       status: 'active',
-      scopeBranchId: otherBranchId,
+    });
+    const inactiveDepartment = await db.getRepository(E.department).save({
+      name: 'Ngừng hoạt động',
+      code: 'WS-OFF',
+      status: 'inactive',
     });
     const create = (actor: JwtPayload, target: string, data: object) =>
       http()
@@ -791,7 +797,7 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
     );
     await create(admin, branchId, {
       ...input,
-      departmentId: otherDepartment.id,
+      departmentId: inactiveDepartment.id,
     }).expect(400);
     const created = (
       (await create(admin, branchId, input).expect(201)) as Body<{
@@ -860,34 +866,50 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
       status: 'active',
     };
     const schedulerToken = token(admin);
+    // Chỉ super_hrm thêm/sửa phòng ban; hr_scheduler của chi nhánh chỉ xem.
+    for (const actor of [viewer, otherBranchScheduler, admin])
+      await http()
+        .post(departments)
+        .set('Authorization', token(actor))
+        .send(departmentInput)
+        .expect(403);
+    // CRM không còn route thêm phòng ban: chỉ thêm trên HRM.
     await http()
-      .post(departments)
-      .set('Authorization', token(viewer))
+      .post('/department')
+      .set('Authorization', schedulerToken)
       .send(departmentInput)
-      .expect(403);
-    await http()
-      .post(departments)
-      .set('Authorization', token(otherBranchScheduler))
-      .send(departmentInput)
-      .expect(403);
+      .expect(404);
     const department = (
       (await http()
         .post(departments)
-        .set('Authorization', schedulerToken)
+        .set('Authorization', token(hrmOnly))
         .send(departmentInput)
         .expect(201)) as Body<{ id: string }>
     ).body.data;
-    const departmentList = (
-      (await http()
-        .get(departments)
-        .set('Authorization', schedulerToken)
-        .expect(200)) as Body<{
-        departments: { id: string }[];
-        canManage: boolean;
-      }>
-    ).body.data;
-    expect(departmentList.canManage).toBe(true);
+    const listFor = async (actor: JwtPayload) =>
+      (
+        (await http()
+          .get(departments)
+          .set('Authorization', token(actor))
+          .expect(200)) as Body<{
+          departments: { id: string }[];
+          canManage: boolean;
+        }>
+      ).body.data;
+    expect((await listFor(hrmOnly)).canManage).toBe(true);
+    const departmentList = await listFor(admin);
+    expect(departmentList.canManage).toBe(false);
     expect(departmentList.departments).toContainEqual(
+      expect.objectContaining({ id: department.id }),
+    );
+    // Chi nhánh khác thấy cùng phòng ban: phòng ban không thuộc chi nhánh nào.
+    const otherBranchList = (
+      (await http()
+        .get(`/work-shifts/branches/${otherBranchId}/departments`)
+        .set('Authorization', token(otherBranchScheduler))
+        .expect(200)) as Body<{ departments: { id: string }[] }>
+    ).body.data;
+    expect(otherBranchList.departments).toContainEqual(
       expect.objectContaining({ id: department.id }),
     );
 
@@ -934,6 +956,11 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
       .patch(`${departments}/${department.id}`)
       .set('Authorization', schedulerToken)
       .send({ ...departmentInput, status: 'inactive' })
+      .expect(403);
+    await http()
+      .patch(`${departments}/${department.id}`)
+      .set('Authorization', token(hrmOnly))
+      .send({ ...departmentInput, status: 'inactive' })
       .expect(200);
     await http()
       .post(`${draftPath}/attach`)
@@ -954,7 +981,7 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
 
     await http()
       .patch(`${departments}/${department.id}`)
-      .set('Authorization', schedulerToken)
+      .set('Authorization', token(hrmOnly))
       .send(departmentInput)
       .expect(200);
     await http()

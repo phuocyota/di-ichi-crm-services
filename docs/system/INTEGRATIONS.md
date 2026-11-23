@@ -108,3 +108,47 @@ Không tìm thấy integration Redis, Bull/BullMQ/RabbitMQ/Kafka, @nestjs/schedu
 ## Deployment và verification boundary
 
 `deploy.sh` có git pull, npm install, build, migration và PM2 startOrReload. Không chạy script này. Không khởi động app vì startup seed có write. Không chạy script verify/cleanup/demo vì tên “verify” không chứng minh read-only. Chưa xác minh Redis/LiveKit/Zoom/DB/file volumes/proxy/PM2 đang hoạt động; chỉ document config và đường gọi source.
+
+
+## Online Classroom Sprint 1 — vận hành và giới hạn
+
+Tái sử dụng LiveKitService, LiveKitModule, LiveClassroomModule; không thêm module/SDK, Redis hay Egress. Các credential và URL hiện tại không đổi.
+
+Helper duy nhất `online-classroom-flags.ts` đọc động environment. Chỉ `true` bật cờ, thiếu/sai giá trị là OFF: ONLINE_SESSION_LIFECYCLE_ENABLED, ONLINE_KICK_BAN_ENABLED, ONLINE_WEBHOOK_EVENT_LOG_ENABLED, ONLINE_RECONCILE_ENABLED, ONLINE_ATTENDANCE_COMPUTE_ENABLED, ONLINE_ATTENDANCE_AUTO_APPLY, ONLINE_WAITING_ROOM_ENABLED. ONLINE_RECONCILE_DRY_RUN mặc định true. Sprint 1 triển khai lifecycle/ban; các cờ còn lại chuẩn bị cho Sprint 4, không có job đối soát Sprint 4 hoặc attendance computation nào được bật/triển khai ở đây. Riêng lifecycle ON có worker retry cleanup intent đã commit, không phải reconcile. Không bật waiting room trước Sprint 4.
+
+Khi lifecycle và ban đều OFF, legacy join và TTL cấu hình cũ (fallback7200) giữ nguyên. Khi một trong hai cờ ON: TTL=min(cấu hình,900,giây còn lại của join window), host tự start tương thích FE cũ, hỗ trợ chỉ join; finalized là terminal. End/cancellation commit trước deleteRoom. Lifecycle OFF sau ON cho phép legacy host rejoin, reset finalized/reason để không vi phạm CHECK. Ban OFF là soft kick; ON chặn token mới + classroom:join và removeParticipant khi token cũ xuất hiện qua webhook. Gỡ cấm chỉ qua A5/admit bởi teacher trong lớp. Ban không lan sang schedule khác.
+
+Webhook room_started không được mở lại session đã finalized hoặc đổi SID đang hoạt động khi lifecycle ON. Không xóa phòng chỉ vì chưa thấy session. Reservation starting được bỏ qua để CreateRoom hoàn tất; session đã biết nhưng không được phép recreation thì kiểm SID room hiện tại trước khi cleanup. Event SID cũ không ngắt participant trong room mới. Participant bị removed vẫn bị ngắt. Đây là guard tối thiểu cho token reuse Sprint 1; event-id idempotency, xử lý event sai thứ tự và reconcile 60s thuộc Sprint 4. Có cửa sổ bất đồng bộ tới khi webhook đến; chưa chứng minh khả năng chặn token cũ trên LiveKit 1.13.6 thật. Không coi short TTL là revoke token.
+
+Settings lưu crm_workspace_record kind=online-classroom-settings theo JWT branch, serialize PUT bằng lock branch row. Chỉ ảnh hưởng cấu hình tương lai; attendanceAutoApplyEffective đòi cả system flag và branch option, nhưng Sprint 1 không có đường ghi attendance tự động ngay cả khi bật nhầm.
+
+Schedule cancellation đi qua ScheduleOperationsService ResourcePolicy (ScheduleService/BaseService và caller generic), dùng context.manager để cùng transaction với lịch. OnlineClassroomCommitSubscriber quản lý side effects theo QueryRunner và savepoint; rollback không ngắt phòng. pg_notify chỉ phát sau commit và fan-out qua bus hiện có. CRM cancellation chỉ finalize khi có session, không tạo session cho lịch offline; cancellation commit không gọi/chờ LiveKit và không trả503 do cleanup. Marker metadata.cleanupPending được commit cùng nghiệp vụ. Worker lifecycle (30s, tối đa20 session/lượt, idempotent giữa workers) chỉ retry các session finalized có intent; thành công thì clear marker, lỗi giữ intent qua restart. End tường minh vẫn có thể trả503 sau commit và retry được. Không áp dụng lockOnUpdate cho Schedule khi lifecycle OFF.
+
+Trước production vẫn cần IT-01 signed webhook, media hai thiết bị/hai mạng, real token reuse/expiry/room recreation/reconnect, RTC/UDP/TURN/auto_create, load test, security review và rollback rehearsal theo PLAN rev3. Không sửa cấu hình VPS để vượt các gate này. Sprint 2 chỉ bắt đầu sau review Sprint1 và thống nhất contract; mọi cờ vẫn OFF.
+
+### Sprint 1 Remediation — transaction boundaries
+
+Start/Join khi lifecycle hoặc ban ON dùng branch workflow scope, mỗi phase DB chạy BranchTransactionService.run với JWT branch và commit độc lập. Start: commit metadata.launch={state:starting,attempt,at} → ensureRoom ngoài khóa → lock ngắn kiểm attempt/finalized/schedule rồi activate. Start đồng thời trả409 khi lease còn hiệu lực; lease60s cho worker crash, failed attempt retry ngay và nhận lại room đã tạo qua ensureRoom. Activation DB rollback không xóa room theo tên; nếu DB down marker starting còn nguyên cho retry sau lease. API A1 vẫn giữ bốn session status hiện tại. Join đọc → LiveKit ngoài transaction → đọc/kiểm lại SID, trạng thái, ban và ghi participant dưới shared session lock ngắn; không khóa Schedule. SDK timeout5s mỗi request, tắt cloud failover (ensureRoom có tối đa3 transport calls). No recording/egress, no general reconcile.
+
+## Giáo án trong phòng Live
+
+Teacher và Student có tab **Giáo án** ngay trong phòng Live. Player được nhúng vào phòng, giữ camera, audio, chat, bảng và thanh điều khiển đang hoạt động. Chuyển tab không hủy player hoặc câu trả lời đang làm.
+
+Giáo viên phụ trách buổi học chọn giáo án `teacher-plan` của mình, đã gán đúng `classId`, `status=ready`, không phải e-learning. Backend xác thực lại quyền truy cập buổi học, teacher assignment, `scopeBranchId`, owner, class, revision và chỉ số slide trên mỗi lệnh. Giáo án trống, bản nháp, khác lớp/chi nhánh hoặc khác phiên bản đều bị từ chối. Chỉ cập nhật slide trên UI giáo viên khi server xác nhận thành công.
+
+Học viên nhận ID và chỉ số slide, sau đó lấy nội dung bằng `GET /portal/class-lesson-plans/:id`. API enrollment hiện tại tiếp tục quyết định quyền đọc; payload realtime không chứa nội dung giáo án. Học viên không điều khiển slide chung, nhưng được tương tác với câu hỏi/game của mình. Câu trả lời dùng API hiện có `POST /portal/class-lesson-plans/:id/answers` với `{ revision, blockId, values }`.
+
+### Socket contract
+
+Namespace `/classroom`, authentication và branch transaction như các event Live khác.
+
+- Client host → `lesson:present`: `{ scheduleId, data: { planId, revision, slideIndex } }`. `slideIndex` tính từ 0. Server → các client khác trong phòng: `lesson:presentation`, payload `{ scheduleId, classId, userId, data }`. Ack cho host: `{ ok: true, ...payload }`.
+- Dừng: gửi `lesson:present` với `{ scheduleId, data: { planId: null } }`. Server phát `lesson:presentation` với `data: null`.
+- Học viên vào muộn/reconnect → `lesson:request`: `{ scheduleId }`. Server kiểm tra quyền rồi chuyển yêu cầu cho phòng; host đang mở giáo án phát lại trạng thái đã xác nhận. Ack request: `{ ok: true }`.
+- Lệnh không hợp lệ hoặc không có quyền trả `WsException`; UI dùng timeout ack để báo lỗi, không tự đổi slide khi lệnh thất bại.
+
+### Phạm vi trạng thái
+
+Trạng thái trình chiếu nằm trong phiên browser của giáo viên; không tạo bảng hay migration. Host replay trạng thái sau khi kết nối lại và khi học viên yêu cầu. Khi tải lại toàn bộ trang giáo viên, cần chọn lại giáo án. Khi giáo viên mất kết nối, học viên giữ nội dung cuối cùng và nhận cập nhật khi host kết nối lại. Trò chơi, video và câu trả lời chạy riêng trên từng client; chỉ lựa chọn giáo án và slide được đồng bộ, không đồng bộ thao tác game/playback.
+
+Kiểm tra local bằng component tests cho picker, player/quiz thật, slide sync, retry, stop và replay; backend integration dùng database cô lập cho scope/quyền/validation và gateway tests cho relay. Các kiểm tra này không thay thế xác nhận browser và nhiều thiết bị trên môi trường triển khai.
