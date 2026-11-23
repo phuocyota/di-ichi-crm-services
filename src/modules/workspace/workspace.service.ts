@@ -9,13 +9,13 @@ import { isUUID } from 'class-validator';
 import { isAdministrator } from 'src/common/branch-scope/administrator';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { BaseService } from 'src/common/sql/base.service';
-import { DataSource, In, IsNull } from 'typeorm';
+import { DataSource, In, IsNull, Not } from 'typeorm';
 import { CRM_ENTITY_MAP as E } from '../entities';
 import { PortalRecordEntity } from '../portal/portal-record.entity';
 import { PortalAttendanceDto } from '../portal/portal.dto';
 import { ScheduleOperationsService } from '../schedule/schedule-operations.service';
 import { ScheduleStatus } from '../schedule/schedule.enum';
-import { WorkspaceRecordEntity } from './workspace-record.entity';
+import { HRM_EMPLOYEE_DRAFT_KIND, WorkspaceRecordEntity } from './workspace-record.entity';
 import { WorkspaceNotifyDto, WorkspaceRecordDto } from './workspace.dto';
 import { metrics, Row, Snapshot } from './workspace.metrics';
 
@@ -188,7 +188,10 @@ export class WorkspaceService extends BaseService {
       ).map((row) => ({ ...row }));
     const records = await this.db
       .getRepository(WorkspaceRecordEntity)
-      .find({ order: { createdAt: 'DESC' } });
+      .find({
+        where: { kind: Not(HRM_EMPLOYEE_DRAFT_KIND) },
+        order: { createdAt: 'DESC' },
+      });
     const users = ['marketing', 'staff'].includes(area)
       ? await this.db
           .getRepository(E.userAccount)
@@ -327,7 +330,7 @@ export class WorkspaceService extends BaseService {
     return this.db.transaction(async (m) => {
       const repo = m.getRepository(WorkspaceRecordEntity);
       const row = await repo.findOneBy({ id });
-      if (!row) throw new NotFoundException();
+      if (!row || row.kind === HRM_EMPLOYEE_DRAFT_KIND) throw new NotFoundException();
       if (['source', 'campaign'].includes(row.kind)) {
         const students = await m
           .getRepository(E.student)

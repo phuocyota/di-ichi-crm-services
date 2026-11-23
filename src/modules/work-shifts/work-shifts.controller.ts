@@ -5,6 +5,7 @@ import {
   Get,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Put,
   Query,
@@ -15,6 +16,7 @@ import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { WorkShiftsService } from './work-shifts.service';
 import { GetWorkShiftsDto, SaveWorkShiftsDto } from './work-shifts.dto';
 import { CreateWorkEmployeeDto } from './create-work-employee.dto';
+import { SaveWorkDepartmentDto } from './work-department.dto';
 import {
   AssignEmployeeShiftsDto,
   CreateDayOffDto,
@@ -80,6 +82,69 @@ export class WorkShiftsController {
     @Body() dto: CreateWorkEmployeeDto,
   ) {
     return this.service.createEmployee(user, branchId, dto);
+  }
+  @Get('branches/:branchId/departments')
+  @ApiOperation({ summary: 'Danh sách phòng ban tại chi nhánh' })
+  departments(
+    @User() user: JwtPayload,
+    @Param('branchId', ParseUUIDPipe) branchId: string,
+  ) {
+    return this.service.departments(user, branchId);
+  }
+  @Post('branches/:branchId/departments')
+  @ApiOperation({ summary: 'Thêm phòng ban tại chi nhánh' })
+  createDepartment(
+    @User() user: JwtPayload,
+    @Param('branchId', ParseUUIDPipe) branchId: string,
+    @Body() dto: SaveWorkDepartmentDto,
+  ) {
+    return this.service.saveDepartment(user, branchId, dto);
+  }
+  @Patch('branches/:branchId/departments/:id')
+  @ApiOperation({ summary: 'Cập nhật phòng ban tại chi nhánh' })
+  updateDepartment(
+    @User() user: JwtPayload,
+    @Param('branchId', ParseUUIDPipe) branchId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SaveWorkDepartmentDto,
+  ) {
+    return this.service.saveDepartment(user, branchId, dto, id);
+  }
+  @Get('branches/:branchId/employee-drafts')
+  @ApiOperation({ summary: 'Hồ sơ nhân sự đang chờ gán chi nhánh' })
+  employeeDrafts(
+    @User() user: JwtPayload,
+    @Param('branchId', ParseUUIDPipe) branchId: string,
+  ) {
+    return this.service.employeeDrafts(user, branchId);
+  }
+  @Post('branches/:branchId/employee-drafts')
+  @ApiOperation({ summary: 'Lưu hồ sơ nhân sự chờ gán chi nhánh' })
+  createEmployeeDraft(
+    @User() user: JwtPayload,
+    @Param('branchId', ParseUUIDPipe) branchId: string,
+    @Body() dto: CreateWorkEmployeeDto,
+  ) {
+    return this.service.saveEmployeeDraft(user, branchId, dto);
+  }
+  @Patch('branches/:branchId/employee-drafts/:id')
+  @ApiOperation({ summary: 'Cập nhật hồ sơ nhân sự đang chờ' })
+  updateEmployeeDraft(
+    @User() user: JwtPayload,
+    @Param('branchId', ParseUUIDPipe) branchId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CreateWorkEmployeeDto,
+  ) {
+    return this.service.saveEmployeeDraft(user, branchId, dto, id);
+  }
+  @Post('branches/:branchId/employee-drafts/:id/attach')
+  @ApiOperation({ summary: 'Gán hồ sơ nhân sự vào chi nhánh của phòng ban' })
+  attachEmployeeDraft(
+    @User() user: JwtPayload,
+    @Param('branchId', ParseUUIDPipe) branchId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.attachEmployeeDraft(user, branchId, id);
   }
   @Put('branches/:branchId')
   @ApiOperation({

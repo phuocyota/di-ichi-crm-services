@@ -8,6 +8,7 @@ import {
   HR_SCHEDULER_ROLE,
   SUPER_HRM_ROLE,
   WORK_SHIFT_ASSIGN_PERMISSION,
+  WORK_SHIFT_DEPARTMENT_MANAGE_PERMISSION,
   WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION,
   WORK_SHIFT_PERMISSIONS,
 } from '../work-shifts/work-shift.permissions';
@@ -56,7 +57,8 @@ export class PermissionSeedService
           .filter(
             (permission) =>
               permission.code !== WORK_SHIFT_ASSIGN_PERMISSION &&
-              permission.code !== WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION,
+              permission.code !== WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION &&
+              permission.code !== WORK_SHIFT_DEPARTMENT_MANAGE_PERMISSION,
           )
           .map((permission) => ({
             roleId: role.id,

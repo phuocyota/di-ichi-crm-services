@@ -6,16 +6,21 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  IsUUID,
   MaxLength,
 } from 'class-validator';
 import type { WorkEmployeeType } from './work-employee-type';
 
-const Trim = () =>
+export const Trim = () =>
   Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? value.trim() : value,
   );
 
 export class CreateWorkEmployeeDto {
+  @ApiProperty()
+  @IsUUID()
+  departmentId!: string;
+
   @ApiProperty({ example: 'NV001' })
   @Trim()
   @IsString()

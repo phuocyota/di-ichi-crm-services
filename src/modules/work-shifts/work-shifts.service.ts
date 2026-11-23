@@ -10,7 +10,12 @@ import { BaseService } from 'src/common/sql/base.service';
 import { isAdministrator } from 'src/common/branch-scope/administrator';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { BranchEntity } from '../branch/branch.entity';
-import { WorkspaceRecordEntity } from '../workspace/workspace-record.entity';
+import {
+  HRM_EMPLOYEE_DRAFT_KIND,
+  WorkspaceRecordEntity,
+} from '../workspace/workspace-record.entity';
+import { DepartmentEntity } from '../department/department.entity';
+import { DepartmentService } from '../department/department.service';
 import { AuditLogEntity } from '../audit-log/audit-log.entity';
 import {
   GetWorkShiftsDto,
@@ -34,11 +39,13 @@ import {
 import {
   SUPER_HRM_ROLE,
   WORK_SHIFT_ASSIGN_PERMISSION,
+  WORK_SHIFT_DEPARTMENT_MANAGE_PERMISSION,
   WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION,
   WORK_SHIFT_READ_PERMISSION,
 } from './work-shift.permissions';
 import { BranchTransactionService } from 'src/common/branch-scope/branch-transaction.service';
 import type { CreateWorkEmployeeDto } from './create-work-employee.dto';
+import type { SaveWorkDepartmentDto } from './work-department.dto';
 import {
   AssignEmployeeShiftsDto,
   CreateDayOffDto,
@@ -80,6 +87,7 @@ export class WorkShiftsService extends BaseService {
     private readonly roster: WorkRosterService,
     private readonly transactions: BranchTransactionService,
     private readonly staffService: StaffService,
+    private readonly departmentService: DepartmentService,
   ) {
     super();
   }
@@ -252,7 +260,10 @@ export class WorkShiftsService extends BaseService {
     );
     const manager = this.db.manager;
     const staff = (
-      await manager.getRepository(StaffEntity).findBy({ branchId })
+        await manager.getRepository(StaffEntity).find({
+          where: { branchId },
+          relations: { department: true },
+        })
     ).filter((person) => !person.deletedAt && isSchedulableStaff(person));
     const staffIds = staff.map((person) => person.id);
     const accounts = staffIds.length
@@ -301,6 +312,7 @@ export class WorkShiftsService extends BaseService {
           name: person.name,
           branchId: person.branchId,
           position: position?.name || '',
+            department: person.department?.name || '',
           employeeTypes,
         };
       })
@@ -314,13 +326,125 @@ export class WorkShiftsService extends BaseService {
     branchId: string,
     dto: CreateWorkEmployeeDto,
   ) {
+    await this.authorizeEmployeeCreate(user, branchId);
+    return this.db.transaction(async (manager) => {
+      await this.branch(manager, branchId, true);
+      await this.requireActiveDepartment(manager, branchId, dto.departmentId);
+      await this.assertEmployeeCodeAvailable(manager, branchId, dto);
+      return this.persistEmployee(user, branchId, dto);
+    });
+  }
+
+  async departments(user: JwtPayload, branchId: string) {
+    await this.authorize(user, branchId, 'read');
+    await this.branch(this.db.manager, branchId);
+    const departments = await this.db.getRepository(DepartmentEntity).find({
+      where: { scopeBranchId: branchId },
+      select: { id: true, code: true, name: true, status: true },
+      order: { name: 'ASC', code: 'ASC' },
+    });
+    return {
+      departments,
+      canManage: await this.permitted(user, WORK_SHIFT_DEPARTMENT_MANAGE_PERMISSION),
+    };
+  }
+
+  async saveDepartment(user: JwtPayload, branchId: string, dto: SaveWorkDepartmentDto, id?: string) {
+    await this.authorize(user, branchId, 'read');
+    if (!(await this.permitted(user, WORK_SHIFT_DEPARTMENT_MANAGE_PERMISSION)))
+      throw new ForbiddenException('Bạn không có quyền quản lý phòng ban.');
+    return this.db.transaction(async (manager) => {
+      await this.branch(manager, branchId, true);
+      if (!id) return this.departmentService.create(dto, user);
+      if (!(await manager.getRepository(DepartmentEntity).existsBy({ id, scopeBranchId: branchId })))
+        throw new NotFoundException('Phòng ban không tồn tại tại chi nhánh này.');
+      return this.departmentService.update(id, dto, user);
+    });
+  }
+
+  private async authorizeEmployeeCreate(user: JwtPayload, branchId: string) {
     await this.authorize(user, branchId, 'read');
     if (!(await this.permitted(user, WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION)))
       throw new ForbiddenException('Bạn không có quyền thêm nhân viên.');
+  }
 
+  private async requireActiveDepartment(manager: EntityManager, branchId: string, id: string) {
+    const department = await manager.getRepository(DepartmentEntity).findOneBy({ id, scopeBranchId: branchId });
+    if (department?.status.trim().toLowerCase() !== 'active')
+      throw new BadRequestException('Chọn phòng ban đang hoạt động tại chi nhánh này.');
+  }
+
+  private employeeDraftScope(branchId: string) {
+    return { kind: HRM_EMPLOYEE_DRAFT_KIND, scopeBranchId: branchId };
+  }
+
+  async employeeDrafts(user: JwtPayload, branchId: string) {
+    await this.authorizeEmployeeCreate(user, branchId);
+    const rows = await this.db.getRepository(WorkspaceRecordEntity).find({
+      where: this.employeeDraftScope(branchId),
+      order: { createdAt: 'DESC' },
+    });
+    return rows.map((row) => ({ ...row.content, id: row.id }));
+  }
+
+  private async assertEmployeeCodeAvailable(
+    manager: EntityManager,
+    branchId: string,
+    dto: CreateWorkEmployeeDto,
+    ownDraftId?: string,
+  ) {
+    const drafts = await manager.getRepository(WorkspaceRecordEntity).findBy(this.employeeDraftScope(branchId));
+    if (drafts.some((row) => row.id !== ownDraftId &&
+      (row.content.code === dto.code || (dto.email && row.content.email === dto.email.toLowerCase()))))
+      throw new ConflictException('Mã nhân viên hoặc email đã có trong hồ sơ chờ.');
+  }
+
+  async saveEmployeeDraft(user: JwtPayload, branchId: string, dto: CreateWorkEmployeeDto, id?: string) {
+    await this.authorizeEmployeeCreate(user, branchId);
+    return this.db.transaction(async (manager) => {
+      await this.branch(manager, branchId, true);
+      await this.requireActiveDepartment(manager, branchId, dto.departmentId);
+      const repo = manager.getRepository(WorkspaceRecordEntity);
+      const scope = this.employeeDraftScope(branchId);
+      const previous = id ? await repo.findOneBy({ ...scope, id }) : null;
+      if (id && !previous) throw new NotFoundException('Hồ sơ chờ không tồn tại.');
+      await this.assertEmployeeCodeAvailable(manager, branchId, dto, id);
+      if (await manager.getRepository(StaffEntity).existsBy(
+        dto.email ? [{ code: dto.code }, { email: dto.email.toLowerCase() }] : { code: dto.code },
+      )) throw new ConflictException('Mã nhân viên hoặc email đã tồn tại.');
+
+      const row = await repo.save(repo.create({
+        ...previous,
+        ...scope,
+        name: dto.name,
+        content: { ...dto, email: dto.email?.toLowerCase() },
+        createdBy: previous?.createdBy ?? user.userId,
+        updatedBy: user.userId,
+      }));
+      return { ...row.content, id: row.id };
+    });
+  }
+
+  async attachEmployeeDraft(user: JwtPayload, branchId: string, id: string) {
+    await this.authorizeEmployeeCreate(user, branchId);
+    return this.db.transaction(async (manager) => {
+      await this.branch(manager, branchId, true);
+      const repo = manager.getRepository(WorkspaceRecordEntity);
+      const row = await repo.findOneBy({ ...this.employeeDraftScope(branchId), id });
+      if (!row) throw new NotFoundException('Hồ sơ chờ không tồn tại.');
+      const dto = row.content as CreateWorkEmployeeDto;
+      await this.requireActiveDepartment(manager, branchId, dto.departmentId);
+      const employee = await this.persistEmployee(user, branchId, dto);
+      await repo.delete(row.id);
+      return employee;
+    });
+  }
+
+  private async persistEmployee(user: JwtPayload, branchId: string, dto: CreateWorkEmployeeDto) {
     const { id, code, name } = await this.staffService.create(
       {
         branchId,
+        departmentId: dto.departmentId,
         code: dto.code,
         name: dto.name,
         type: dto.employeeType.toUpperCase(),
