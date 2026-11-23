@@ -6,7 +6,11 @@ import { UserType } from 'src/common/enum/user-type.enum';
 import { CRM_ENTITIES, CRM_ENTITY_MAP } from './entities';
 import { CrmService } from '../crm/crm.service';
 import { SHIFT_REPORT_PERMISSIONS } from './shift-report/shift-report.permissions';
-import { WORK_SHIFT_PERMISSIONS } from './work-shifts/work-shift.permissions';
+import {
+  HR_SCHEDULER_ROLE,
+  SUPER_HRM_ROLE,
+  WORK_SHIFT_PERMISSIONS,
+} from './work-shifts/work-shift.permissions';
 import { CRM_RESOURCES } from './resource-definitions';
 import { PermissionSeedService } from './permission/permission-seed.service';
 import { AuthService } from './auth/auth.service';
@@ -336,16 +340,16 @@ describe('CrmService integration', () => {
         SHIFT_REPORT_PERMISSIONS.length +
         WORK_SHIFT_PERMISSIONS.length,
     );
-    // super_admin có mọi quyền trừ workShift.assign; hr_scheduler và super_hrm mỗi vai trò có workShift.read + workShift.assign.
+    // Hai quyền ghi HRM được cấp qua vai trò riêng.
     expect(
       await dataSource.getRepository(CRM_ENTITY_MAP.rolePermission).count(),
     ).toBe(
       CRM_RESOURCES.length * 4 +
         SHIFT_REPORT_PERMISSIONS.length +
         WORK_SHIFT_PERMISSIONS.length -
-        1 +
         2 +
-        2,
+        HR_SCHEDULER_ROLE.permissions.length +
+        SUPER_HRM_ROLE.permissions.length,
     );
   });
 

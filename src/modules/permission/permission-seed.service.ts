@@ -8,6 +8,7 @@ import {
   HR_SCHEDULER_ROLE,
   SUPER_HRM_ROLE,
   WORK_SHIFT_ASSIGN_PERMISSION,
+  WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION,
   WORK_SHIFT_PERMISSIONS,
 } from '../work-shifts/work-shift.permissions';
 
@@ -49,11 +50,13 @@ export class PermissionSeedService
       const permissions = (await permissionRepo.findBy({
         code: In(definitions.map((definition) => definition.code)),
       })) as Array<{ id: string; code: string }>;
-      // Quyền ghi phân lịch chỉ cấp qua vai trò riêng: super_admin chỉ xem phân lịch.
+      // Quyền ghi trong HRM cấp qua vai trò riêng của HRM.
       await rolePermissionRepo.upsert(
         permissions
           .filter(
-            (permission) => permission.code !== WORK_SHIFT_ASSIGN_PERMISSION,
+            (permission) =>
+              permission.code !== WORK_SHIFT_ASSIGN_PERMISSION &&
+              permission.code !== WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION,
           )
           .map((permission) => ({
             roleId: role.id,

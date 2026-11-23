@@ -4,9 +4,10 @@ import { WorkShiftsSelfController } from './work-shifts-self.controller';
 import { WorkShiftsService } from './work-shifts.service';
 import { WorkRosterService } from './work-roster.service';
 import { BranchScopeModule } from 'src/common/branch-scope/branch-scope.module';
+import { StaffModule } from '../staff/staff.module';
 
 @Module({
-  imports: [BranchScopeModule],
+  imports: [BranchScopeModule, StaffModule],
   controllers: [WorkShiftsController, WorkShiftsSelfController],
   providers: [WorkShiftsService, WorkRosterService],
 })

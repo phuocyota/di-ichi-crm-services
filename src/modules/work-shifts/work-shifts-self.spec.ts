@@ -21,6 +21,9 @@ import { WorkShiftsController } from './work-shifts.controller';
 import { WorkShiftsSelfController } from './work-shifts-self.controller';
 import { WorkShiftsService } from './work-shifts.service';
 import { WorkRosterService } from './work-roster.service';
+import { CrmService } from 'src/crm/crm.service';
+import { CRM_RESOURCES } from '../resource-definitions';
+import { StaffService } from '../staff/staff.service';
 
 type Body<T> = { body: { data: T } };
 type SelfView = {
@@ -275,6 +278,14 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
         BranchTransactionService,
         WorkShiftsService,
         WorkRosterService,
+        {
+          provide: StaffService,
+          useValue: new StaffService(
+            db.getRepository(E.staff),
+            new CrmService(db, CRM_RESOURCES, E),
+            db,
+          ),
+        },
         { provide: DataSource, useValue: db },
       ],
     }).compile();
@@ -676,27 +687,26 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
       .expect(401);
   });
 
-  it('super_admin không tự có quyền phân lịch qua seed', async () => {
-    const assign = await db
-      .getRepository(E.permission)
-      .findOneByOrFail({ code: 'workShift.assign' });
+  it('seed quyền ghi HRM cho vai trò HRM', async () => {
     const superAdmin = await db
       .getRepository(E.role)
       .findOneByOrFail({ code: 'super_admin' });
     await new PermissionSeedService(db).onApplicationBootstrap();
-    expect(
-      await db
-        .getRepository(E.rolePermission)
-        .countBy({ roleId: superAdmin.id, permissionId: assign.id }),
-    ).toBe(0);
     const scheduler = await db
       .getRepository(E.role)
       .findOneByOrFail({ code: 'hr_scheduler' });
-    expect(
-      await db
-        .getRepository(E.rolePermission)
-        .countBy({ roleId: scheduler.id }),
-    ).toBe(2);
+    for (const code of ['workShift.assign', 'workShift.employee.create']) {
+      const { id: permissionId } = await db
+        .getRepository(E.permission)
+        .findOneByOrFail({ code });
+      const grants = db.getRepository(E.rolePermission);
+      expect(
+        await grants.countBy({ roleId: superAdmin.id, permissionId }),
+      ).toBe(0);
+      expect(await grants.countBy({ roleId: scheduler.id, permissionId })).toBe(
+        1,
+      );
+    }
   });
 
   it('trả danh sách nhân viên CSKH/Sale của cơ sở cho người được xem', async () => {
@@ -707,15 +717,90 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
         .expect(200)) as Body<{
         employees: { id: string; employeeTypes: string[] }[];
         unclassified: number;
+        canCreateEmployee: boolean;
       }>
     ).body.data;
     expect(list.employees).toEqual([
       expect.objectContaining({ id: otherStaffId, employeeTypes: ['cskh'] }),
     ]);
     expect(list.unclassified).toBeGreaterThanOrEqual(1);
+    expect(list.canCreateEmployee).toBe(false);
     await http()
       .get(`/work-shifts/branches/${branchId}/employees`)
       .set('Authorization', token(noPermission))
       .expect(403);
+  });
+
+  it('thêm hồ sơ nhân viên trong phạm vi chi nhánh và đưa vào danh sách phân ca', async () => {
+    const create = (actor: JwtPayload, target: string, data: object) =>
+      http()
+        .post(`/work-shifts/branches/${target}/employees`)
+        .set('Authorization', token(actor))
+        .send(data);
+    const input = {
+      code: '  NEW-SALE  ',
+      name: '  Nhân viên mới  ',
+      employeeType: 'sale',
+      email: 'new-sale@example.test',
+    };
+
+    await create(viewer, branchId, input).expect(403);
+    await create(otherBranchScheduler, branchId, input).expect(403);
+    await create(admin, branchId, { ...input, employeeType: 'ADMIN' }).expect(
+      400,
+    );
+    await create(admin, branchId, { ...input, branchId: otherBranchId }).expect(
+      400,
+    );
+    await create(admin, branchId, { ...input, name: '   ' }).expect(400);
+    const created = (
+      (await create(admin, branchId, input).expect(201)) as Body<{
+        id: string;
+        code: string;
+        name: string;
+      }>
+    ).body.data;
+    expect(created).toMatchObject({ code: 'NEW-SALE', name: 'Nhân viên mới' });
+    await create(admin, branchId, input).expect(409);
+    await create(admin, branchId, {
+      ...input,
+      code: 'OTHER-EMAIL',
+      email: input.email,
+    }).expect(409);
+    expect(
+      await db.getRepository(E.staff).findOneByOrFail({ id: created.id }),
+    ).toMatchObject({
+      branchId,
+      type: 'SALE',
+      status: 'active',
+      createdBy: admin.userId,
+    });
+    expect(
+      await db.getRepository(E.userAccount).countBy({ staffId: created.id }),
+    ).toBe(0);
+
+    const catalog = (await http()
+      .get(`/work-shifts/branches/${branchId}/employees`)
+      .set('Authorization', token(admin))
+      .expect(200)) as Body<{
+      canCreateEmployee: boolean;
+      employees: unknown[];
+    }>;
+    expect(catalog.body.data.canCreateEmployee).toBe(true);
+    expect(catalog.body.data.employees).toContainEqual(
+      expect.objectContaining({ ...created, employeeTypes: ['sale'] }),
+    );
+    await create(hrmOnly, otherBranchId, {
+      code: 'NEW-CSKH',
+      name: 'Nhân viên CSKH',
+      employeeType: 'cskh',
+    }).expect(201);
+    expect(
+      await db.getRepository(E.staff).findOneByOrFail({ code: 'NEW-CSKH' }),
+    ).toMatchObject({
+      branchId: otherBranchId,
+      type: 'CSKH',
+      createdBy: hrmOnly.userId,
+    });
   });
 });

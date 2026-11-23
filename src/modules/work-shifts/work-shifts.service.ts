@@ -18,6 +18,7 @@ import {
   WorkShiftDto,
 } from './work-shifts.dto';
 import { StaffEntity } from '../staff/staff.entity';
+import { StaffService } from '../staff/staff.service';
 import { UserAccountEntity } from '../user-account/user-account.entity';
 import { UserRoleEntity } from '../user-role/user-role.entity';
 import { RoleEntity } from '../role/role.entity';
@@ -33,9 +34,11 @@ import {
 import {
   SUPER_HRM_ROLE,
   WORK_SHIFT_ASSIGN_PERMISSION,
+  WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION,
   WORK_SHIFT_READ_PERMISSION,
 } from './work-shift.permissions';
 import { BranchTransactionService } from 'src/common/branch-scope/branch-transaction.service';
+import type { CreateWorkEmployeeDto } from './create-work-employee.dto';
 import {
   AssignEmployeeShiftsDto,
   CreateDayOffDto,
@@ -76,6 +79,7 @@ export class WorkShiftsService extends BaseService {
     private readonly db: DataSource,
     private readonly roster: WorkRosterService,
     private readonly transactions: BranchTransactionService,
+    private readonly staffService: StaffService,
   ) {
     super();
   }
@@ -242,6 +246,10 @@ export class WorkShiftsService extends BaseService {
   async employees(user: JwtPayload, branchId: string) {
     await this.authorize(user, branchId, 'read');
     await this.branch(this.db.manager, branchId);
+    const canCreateEmployee = await this.permitted(
+      user,
+      WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION,
+    );
     const manager = this.db.manager;
     const staff = (
       await manager.getRepository(StaffEntity).findBy({ branchId })
@@ -298,7 +306,31 @@ export class WorkShiftsService extends BaseService {
       })
       .filter((person) => person.employeeTypes.length > 0)
       .sort((a, b) => a.name.localeCompare(b.name, 'vi'));
-    return { branchId, employees, unclassified };
+    return { branchId, employees, unclassified, canCreateEmployee };
+  }
+
+  async createEmployee(
+    user: JwtPayload,
+    branchId: string,
+    dto: CreateWorkEmployeeDto,
+  ) {
+    await this.authorize(user, branchId, 'read');
+    if (!(await this.permitted(user, WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION)))
+      throw new ForbiddenException('Bạn không có quyền thêm nhân viên.');
+
+    const { id, code, name } = await this.staffService.create(
+      {
+        branchId,
+        code: dto.code,
+        name: dto.name,
+        type: dto.employeeType.toUpperCase(),
+        status: 'active',
+        phone: dto.phone || undefined,
+        email: dto.email?.toLowerCase(),
+      },
+      user,
+    );
+    return { id, code, name };
   }
   async configure(user: JwtPayload, branchId: string, dto: SaveWorkShiftsDto) {
     await this.authorize(user, branchId, 'assign');

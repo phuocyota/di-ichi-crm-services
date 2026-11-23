@@ -6,6 +6,7 @@ import { WorkShiftsService } from './work-shifts.service';
 import { BaseService } from 'src/common/sql/base.service';
 import { UserType } from 'src/common/enum/user-type.enum';
 import { WorkRosterService, emptyRoster } from './work-roster.service';
+import type { StaffService } from '../staff/staff.service';
 
 it('keeps WorkRosterService a workflow-only BaseService and preserves roster/audit behavior', async () => {
   const service = new WorkRosterService();
@@ -50,6 +51,7 @@ it('keeps WorkShiftsService a workflow-only BaseService without changing authori
     {
       hasGrant: () => false,
     } as unknown as BranchTransactionService,
+    {} as StaffService,
   );
   expect(service).toBeInstanceOf(BaseService);
   const branchId = randomUUID();

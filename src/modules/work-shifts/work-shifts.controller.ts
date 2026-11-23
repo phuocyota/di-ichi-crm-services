@@ -14,6 +14,7 @@ import { User } from 'src/common/decorator/user.decorator';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { WorkShiftsService } from './work-shifts.service';
 import { GetWorkShiftsDto, SaveWorkShiftsDto } from './work-shifts.dto';
+import { CreateWorkEmployeeDto } from './create-work-employee.dto';
 import {
   AssignEmployeeShiftsDto,
   CreateDayOffDto,
@@ -29,8 +30,7 @@ import { SUPER_HRM_ROLE } from './work-shift.permissions';
 @ApiBearerAuth('access-token')
 /**
  * Đọc: quản trị viên của cơ sở hoặc người có `workShift.read`/`workShift.assign`.
- * Ghi: chỉ người có `workShift.assign` qua vai trò (ứng dụng HRM); quản trị viên CRM chỉ xem.
- * Kiểm tra quyền nằm trong `WorkShiftsService.authorize`.
+ * Ghi: quyền `workShift.assign` để phân ca và `workShift.employee.create` để thêm hồ sơ.
  * Tài khoản có vai trò toàn cục `super_hrm` được thao tác mọi cơ sở: request chạy trong phạm vi
  * chi nhánh ở route `:branchId` (`CrossBranchScope`).
  */
@@ -68,6 +68,18 @@ export class WorkShiftsController {
     @Param('branchId', ParseUUIDPipe) branchId: string,
   ) {
     return this.service.employees(user, branchId);
+  }
+  @Post('branches/:branchId/employees')
+  @ApiOperation({
+    summary:
+      'Thêm nhân viên CSKH/Sale tại chi nhánh (quyền workShift.employee.create)',
+  })
+  createEmployee(
+    @User() user: JwtPayload,
+    @Param('branchId', ParseUUIDPipe) branchId: string,
+    @Body() dto: CreateWorkEmployeeDto,
+  ) {
+    return this.service.createEmployee(user, branchId, dto);
   }
   @Put('branches/:branchId')
   @ApiOperation({
