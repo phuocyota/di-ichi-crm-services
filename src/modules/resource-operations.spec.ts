@@ -355,7 +355,7 @@ describe('CrmService integration', () => {
       CRM_RESOURCES.length * 4 +
         SHIFT_REPORT_PERMISSIONS.length +
         WORK_SHIFT_PERMISSIONS.length -
-        3 +
+        4 +
         HR_SCHEDULER_ROLE.permissions.length +
         SUPER_HRM_ROLE.permissions.length +
         WORK_SHIFT_EMPLOYEE_ROLE.permissions.length,

@@ -10,6 +10,7 @@ import {
   WORK_SHIFT_ASSIGN_PERMISSION,
   WORK_SHIFT_DEPARTMENT_MANAGE_PERMISSION,
   WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION,
+  WORK_SHIFT_EMPLOYEE_UPDATE_PERMISSION,
   WORK_SHIFT_EMPLOYEE_ROLE,
   WORK_SHIFT_PERMISSIONS,
 } from '../work-shifts/work-shift.permissions';
@@ -59,6 +60,7 @@ export class PermissionSeedService
             (permission) =>
               permission.code !== WORK_SHIFT_ASSIGN_PERMISSION &&
               permission.code !== WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION &&
+              permission.code !== WORK_SHIFT_EMPLOYEE_UPDATE_PERMISSION &&
               permission.code !== WORK_SHIFT_DEPARTMENT_MANAGE_PERMISSION,
           )
           .map((permission) => ({

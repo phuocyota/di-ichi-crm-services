@@ -16,7 +16,10 @@ import { User } from 'src/common/decorator/user.decorator';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { WorkShiftsService } from './work-shifts.service';
 import { GetWorkShiftsDto, SaveWorkShiftsDto } from './work-shifts.dto';
-import { CreateWorkEmployeeDto } from './create-work-employee.dto';
+import {
+  CreateWorkEmployeeDto,
+  UpdateWorkEmployeeDto,
+} from './create-work-employee.dto';
 import { SaveWorkDepartmentDto } from './work-department.dto';
 import {
   AssignEmployeeShiftsDto,
@@ -77,6 +80,7 @@ export class WorkShiftsController {
     return this.service.snapshot(user, branchId, query);
   }
   @Get('branches/:branchId/employees')
+  @Header('Cache-Control', 'no-store')
   @ApiOperation({
     summary: 'Danh sách nhân viên CSKH/Sale của cơ sở để phân ca',
   })
@@ -99,6 +103,16 @@ export class WorkShiftsController {
     @Body() dto: CreateWorkEmployeeDto,
   ) {
     return this.service.createEmployee(user, branchId, dto);
+  }
+  @Patch('branches/:branchId/employees/:id')
+  @ApiOperation({ summary: 'Cập nhật hồ sơ nhân viên tại chi nhánh' })
+  updateEmployee(
+    @User() user: JwtPayload,
+    @Param('branchId', ParseUUIDPipe) branchId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateWorkEmployeeDto,
+  ) {
+    return this.service.updateEmployee(user, branchId, id, dto);
   }
   @Get('branches/:branchId/departments')
   @ApiOperation({ summary: 'Danh sách phòng ban (dùng chung mọi chi nhánh)' })

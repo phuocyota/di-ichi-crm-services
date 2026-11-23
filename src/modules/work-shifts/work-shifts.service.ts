@@ -45,11 +45,15 @@ import {
   SUPER_HRM_ROLE,
   WORK_SHIFT_ASSIGN_PERMISSION,
   WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION,
+  WORK_SHIFT_EMPLOYEE_UPDATE_PERMISSION,
   WORK_SHIFT_EMPLOYEE_ROLE,
   WORK_SHIFT_READ_PERMISSION,
 } from './work-shift.permissions';
 import { BranchTransactionService } from 'src/common/branch-scope/branch-transaction.service';
-import { CreateWorkEmployeeDto } from './create-work-employee.dto';
+import {
+  CreateWorkEmployeeDto,
+  type UpdateWorkEmployeeDto,
+} from './create-work-employee.dto';
 import type { SaveWorkDepartmentDto } from './work-department.dto';
 import {
   AssignEmployeeShiftsDto,
@@ -274,6 +278,10 @@ export class WorkShiftsService extends BaseService {
       user,
       WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION,
     );
+    const canEditEmployee = await this.permitted(
+      user,
+      WORK_SHIFT_EMPLOYEE_UPDATE_PERMISSION,
+    );
     const manager = this.db.manager;
     const staff = (
       await manager.getRepository(StaffEntity).find({
@@ -306,13 +314,9 @@ export class WorkShiftsService extends BaseService {
     let unclassified = 0;
     const employees = staff
       .map((person) => {
-        const accountIds = new Set(
-          accounts
-            .filter((account) => account.staffId === person.id)
-            .map((account) => account.id),
-        );
+        const account = accounts.find(({ staffId }) => staffId === person.id);
         const roles: RoleEntity[] = links
-          .filter((link) => accountIds.has(link.userId))
+          .filter((link) => link.userId === account?.id)
           .map((link) => link.role);
         const position = positions.find((row) => row.id === person.positionId);
         const employeeTypes = classifyWorkEmployee([
@@ -336,6 +340,14 @@ export class WorkShiftsService extends BaseService {
           position: position?.name || '',
           department: person.department?.name || '',
           employeeTypes,
+          ...(canEditEmployee && {
+            editProfile: {
+              departmentId: person.departmentId,
+              phone: person.phone,
+              email: account?.email ?? person.email,
+              hasAccount: Boolean(account),
+            },
+          }),
         };
       })
       .filter((person) => person.employeeTypes.length > 0)
@@ -354,6 +366,65 @@ export class WorkShiftsService extends BaseService {
       await this.requireDepartment(manager, dto.departmentId);
       await this.assertNoDuplicateEmployeeDraft(manager, branchId, dto);
       return this.persistEmployee(manager, user, branchId, dto);
+    });
+  }
+
+  async updateEmployee(
+    user: JwtPayload,
+    branchId: string,
+    id: string,
+    dto: UpdateWorkEmployeeDto,
+  ) {
+    await this.authorize(user, branchId, 'read');
+    if (!(await this.permitted(user, WORK_SHIFT_EMPLOYEE_UPDATE_PERMISSION)))
+      throw new ForbiddenException('Bạn không có quyền sửa hồ sơ nhân viên.');
+
+    return this.employeeTransaction(branchId, async (manager) => {
+      await this.branch(manager, branchId, true);
+      const staff = manager.getRepository(StaffEntity);
+      const person = await staff.findOne({
+        where: { id, branchId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!person || person.deletedAt || !isSchedulableStaff(person))
+        throw new NotFoundException(
+          'Không tìm thấy nhân viên trong chi nhánh.',
+        );
+
+      await this.requireDepartment(manager, dto.departmentId);
+      const accounts = manager.getRepository(UserAccountEntity);
+      const account = await accounts.findOne({
+        where: { staffId: id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      const email = dto.email
+        ? this.accounts.accountEmail(dto.email)
+        : undefined;
+      const changedEmail = email && email !== (account?.email ?? person.email);
+      if (changedEmail)
+        await this.accounts.assertAccountEmailAvailable(
+          manager,
+          email,
+          account?.id,
+        );
+      if (changedEmail || dto.code !== person.code)
+        await this.assertNoDuplicateEmployeeDraft(manager, branchId, dto);
+
+      const saved = await staff.save({
+        ...person,
+        code: dto.code,
+        name: dto.name,
+        departmentId: dto.departmentId,
+        phone: dto.phone === undefined ? person.phone : dto.phone || null,
+        email: email ?? person.email,
+        updatedBy: user.userId,
+      });
+      if (account && changedEmail) {
+        account.email = email;
+        account.updatedBy = user.userId;
+        await accounts.save(account);
+      }
+      return { id: saved.id, code: saved.code, name: saved.name };
     });
   }
 
@@ -417,7 +488,7 @@ export class WorkShiftsService extends BaseService {
   private async assertNoDuplicateEmployeeDraft(
     manager: EntityManager,
     branchId: string,
-    dto: CreateWorkEmployeeDto,
+    dto: { code: string; email?: string },
     ownDraftId?: string,
   ) {
     const drafts = await manager

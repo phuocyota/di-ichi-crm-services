@@ -729,7 +729,11 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
         .getRepository(E.rolePermission)
         .countBy({ roleId: scheduler.id, permissionId: departmentManage }),
     ).toBe(0);
-    for (const code of ['workShift.assign', 'workShift.employee.create']) {
+    for (const code of [
+      'workShift.assign',
+      'workShift.employee.create',
+      'workShift.employee.update',
+    ]) {
       const { id: permissionId } = await db
         .getRepository(E.permission)
         .findOneByOrFail({ code });
@@ -946,6 +950,55 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
       type: UserType.KINH_DOANH,
       createdBy: hrmOnly.userId,
     });
+
+    const path = `/work-shifts/branches/${branchId}/employees/${created.id}`;
+    const update = {
+      code: 'NV-UPDATED',
+      name: 'Nhân viên đã sửa',
+      departmentId: inactiveDepartment.id,
+      phone: '0900000000',
+      email: 'updated-employee@example.test',
+    };
+    const edit = (actor: JwtPayload, body = update) =>
+      http().patch(path).set('Authorization', token(actor)).send(body);
+    const readOnlyCatalog = (await http()
+      .get(`/work-shifts/branches/${branchId}/employees`)
+      .set('Authorization', token(viewer))
+      .expect(200)) as Body<{ employees: Array<{ id: string }> }>;
+    expect(
+      readOnlyCatalog.body.data.employees.find(({ id }) => id === created.id),
+    ).not.toHaveProperty('editProfile');
+    await edit(viewer).expect(403);
+    await edit(otherBranchScheduler).expect(403);
+    await edit(admin, { ...update, email: 'viewer@example.test' }).expect(409);
+    await edit(admin, { ...update, departmentId: randomUUID() }).expect(400);
+    await http()
+      .patch(`/work-shifts/branches/${otherBranchId}/employees/${created.id}`)
+      .set('Authorization', token(hrmOnly))
+      .send(update)
+      .expect(404);
+    await edit(hrmOnly).expect(200);
+    expect(
+      await db.getRepository(E.staff).findOneByOrFail({ id: created.id }),
+    ).toMatchObject({ ...update, branchId, type: UserType.KINH_DOANH });
+    expect(
+      await db
+        .getRepository(E.userAccount)
+        .findOneByOrFail({ staffId: created.id }),
+    ).toMatchObject({ id: account.id, email: update.email });
+    await http()
+      .post('/auth/staff/login')
+      .send(created.credentials)
+      .expect(401);
+    await http()
+      .post('/auth/staff/login')
+      .send({ email: update.email, password: created.credentials.password })
+      .expect(200);
+    await edit(admin, { ...update, phone: '' }).expect(200);
+    expect(
+      (await db.getRepository(E.staff).findOneByOrFail({ id: created.id }))
+        .phone,
+    ).toBeNull();
   });
 
   it('quản lý phòng ban và hoàn tất hồ sơ chờ trong phạm vi phòng ban', async () => {
