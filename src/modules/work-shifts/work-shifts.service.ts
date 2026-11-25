@@ -1059,15 +1059,26 @@ export class WorkShiftsService extends BaseService {
       );
     return staff;
   }
-  /** Chỉ trả lịch hôm nay của chính nhân viên; không lộ roster của người khác. */
-  private selfView(snapshot: Snapshot, staff: StaffEntity, now: number) {
-    const date = vnDate(now);
-    const assignments = snapshot.roster.assignments
+  /** Ca của chính nhân viên trong khoảng ngày [from, to], sắp theo ngày và giờ bắt đầu. */
+  private selfAssignments(
+    snapshot: Snapshot,
+    staff: StaffEntity,
+    now: number,
+    from: string,
+    to: string,
+  ) {
+    return snapshot.roster.assignments
       .filter(
         (a) =>
-          a.kind === 'employee' && a.personId === staff.id && a.date === date,
+          a.kind === 'employee' &&
+          a.personId === staff.id &&
+          a.date >= from &&
+          a.date <= to,
       )
-      .sort((a, b) => a.start.localeCompare(b.start))
+      .sort(
+        (a, b) =>
+          a.date.localeCompare(b.date) || a.start.localeCompare(b.start),
+      )
       .map((a) => {
         const record =
           snapshot.roster.attendance.find((r) => r.assignmentId === a.id) ||
@@ -1095,11 +1106,15 @@ export class WorkShiftsService extends BaseService {
             record?.source === 'self' && !!record.checkIn && !record.checkOut,
         };
       });
+  }
+  /** Chỉ trả lịch hôm nay của chính nhân viên; không lộ roster của người khác. */
+  private selfView(snapshot: Snapshot, staff: StaffEntity, now: number) {
+    const date = vnDate(now);
     return {
       serverTime: new Date(now).toISOString(),
       date,
       staff: { id: staff.id, name: staff.name },
-      assignments,
+      assignments: this.selfAssignments(snapshot, staff, now, date, date),
     };
   }
   /** Lịch làm hôm nay (giờ Việt Nam) của nhân viên đang đăng nhập kèm trạng thái chấm công. */
@@ -1111,6 +1126,34 @@ export class WorkShiftsService extends BaseService {
       await this.read(manager, staff.branchId),
     );
     return this.selfView(snapshot, staff, Date.now());
+  }
+  /**
+   * Lịch làm của nhân viên đang đăng nhập trong khoảng ngày (tối đa 62 ngày).
+   * Chỉ trả ca của chính nhân viên; chấm công vẫn chỉ áp dụng cho ca hôm nay.
+   */
+  async scheduleForSelf(user: JwtPayload, from: string, to: string) {
+    const days =
+      (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) /
+      86_400_000;
+    if (!Number.isFinite(days) || days < 0)
+      throw new BadRequestException('Khoảng ngày không hợp lệ.');
+    if (days > 61)
+      throw new BadRequestException('Chỉ xem tối đa 62 ngày mỗi lần.');
+    const manager = this.db.manager;
+    const staff = await this.resolveSelfStaff(manager, user);
+    const snapshot = this.response(
+      staff.branchId,
+      await this.read(manager, staff.branchId),
+    );
+    const now = Date.now();
+    return {
+      serverTime: new Date(now).toISOString(),
+      today: vnDate(now),
+      from,
+      to,
+      staff: { id: staff.id, name: staff.name },
+      assignments: this.selfAssignments(snapshot, staff, now, from, to),
+    };
   }
   /** Nhân viên tự check-in ca hôm nay; giờ ghi nhận là giờ server. */
   selfCheckIn(user: JwtPayload, assignmentId: string) {

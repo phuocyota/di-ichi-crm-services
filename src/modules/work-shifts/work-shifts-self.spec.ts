@@ -390,6 +390,43 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
     expect(JSON.stringify(view)).not.toContain(otherStaffId);
   });
 
+  it('trả lịch làm theo khoảng ngày chỉ gồm ca của chính nhân viên', async () => {
+    at('2026-11-23T06:59:00+07:00');
+    const schedule = (from: string, to: string, actor = employee) =>
+      http()
+        .get('/work-shifts/me/schedule')
+        .query({ from, to })
+        .set('Authorization', token(actor));
+    type ScheduleView = SelfView & { today: string; from: string; to: string };
+    const week = (
+      (await schedule('2026-11-23', '2026-11-29').expect(
+        200,
+      )) as Body<ScheduleView>
+    ).body.data;
+    expect(week).toMatchObject({
+      today: '2026-11-23',
+      from: '2026-11-23',
+      to: '2026-11-29',
+    });
+    expect(week.assignments.map((a) => a.id)).toEqual([
+      morning,
+      evening,
+      tomorrow,
+    ]);
+    expect(JSON.stringify(week)).not.toContain(otherStaffId);
+    const nextDay = (
+      (await schedule('2026-11-24', '2026-11-24').expect(
+        200,
+      )) as Body<ScheduleView>
+    ).body.data;
+    expect(nextDay.assignments.map((a) => a.id)).toEqual([tomorrow]);
+    expect(nextDay.assignments[0].canCheckIn).toBe(false); // Chỉ chấm công ca hôm nay.
+    await schedule('2026-11-29', '2026-11-23').expect(400);
+    await schedule('2026-11-01', '2027-01-15').expect(400);
+    await schedule('23/11/2026', '2026-11-29').expect(400);
+    await schedule('2026-11-23', '2026-11-29', noPermission).expect(403);
+  });
+
   it('kiểm tra cửa sổ giờ, quyền sở hữu và ngày của ca trước khi ghi', async () => {
     at('2026-11-23T06:59:00+07:00');
     await self(morning, 'check-in').expect(400); // Sớm hơn 30 phút trước 07:30.
