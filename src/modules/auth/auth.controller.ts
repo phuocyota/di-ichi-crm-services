@@ -36,6 +36,21 @@ export class AuthController {
     return this.authService.securityCapabilities();
   }
 
+  @Get('session')
+  @ApiOperation({
+    summary:
+      'Kiểm tra phiên đăng nhập hiện tại (dùng cho các service nội bộ như meeting)',
+  })
+  @ApiUnauthorizedResponse({ description: 'Phiên đăng nhập không hợp lệ' })
+  session(@User() user: JwtPayload) {
+    // AuthGuard đã kiểm tra chữ ký, trạng thái tài khoản và tokenVersion; chỉ trả định danh cần thiết.
+    return {
+      userId: user.userId,
+      userType: user.userType,
+      branchId: user.branchId ?? null,
+    };
+  }
+
   @Post('student/change-password')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Học sinh đổi mật khẩu bằng mật khẩu hiện tại' })

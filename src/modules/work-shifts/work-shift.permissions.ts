@@ -1,7 +1,13 @@
+export const WORK_SHIFT_DIRECTORY_READ_PERMISSION = 'workShift.directory.read';
+
 /** Quyền nghiệp vụ của ca làm ngoài CRUD registry; admin gán vào vai trò trong Cài đặt hệ thống. */
 export const WORK_SHIFT_PERMISSIONS = [
   { code: 'workShift.checkIn', name: 'Tự chấm công ca làm' },
   { code: 'workShift.read', name: 'Xem phân lịch ca làm' },
+  {
+    code: WORK_SHIFT_DIRECTORY_READ_PERMISSION,
+    name: 'Xem danh sách học viên và giáo viên (HRM)',
+  },
   { code: 'workShift.assign', name: 'Phân nhân viên vào ca làm (HRM)' },
   { code: 'workShift.employee.create', name: 'Thêm nhân viên phân ca (HRM)' },
   { code: 'workShift.employee.update', name: 'Sửa hồ sơ nhân viên (HRM)' },
@@ -37,6 +43,7 @@ export const HR_SCHEDULER_ROLE = {
   // Không có `workShift.department.manage`: phòng ban dùng chung mọi chi nhánh, chỉ super_hrm sửa.
   permissions: [
     WORK_SHIFT_READ_PERMISSION,
+    WORK_SHIFT_DIRECTORY_READ_PERMISSION,
     WORK_SHIFT_ASSIGN_PERMISSION,
     WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION,
     WORK_SHIFT_EMPLOYEE_UPDATE_PERMISSION,
@@ -53,6 +60,7 @@ export const SUPER_HRM_ROLE = {
   name: 'Nhân sự phân lịch toàn hệ thống',
   permissions: [
     WORK_SHIFT_READ_PERMISSION,
+    WORK_SHIFT_DIRECTORY_READ_PERMISSION,
     WORK_SHIFT_ASSIGN_PERMISSION,
     WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION,
     WORK_SHIFT_EMPLOYEE_UPDATE_PERMISSION,

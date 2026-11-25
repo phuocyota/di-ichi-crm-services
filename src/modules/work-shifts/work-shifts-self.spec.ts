@@ -15,6 +15,7 @@ import * as jwt from 'jsonwebtoken';
 import { CRM_ENTITIES, CRM_ENTITY_MAP as E } from '../entities';
 import { PermissionSeedService } from 'src/modules/permission/permission-seed.service';
 import { UserType } from 'src/common/enum/user-type.enum';
+import { StudentStatus } from 'src/common/enum/student-status.enum';
 import { UserStatus } from '../user-account/user-account.enum';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { WorkShiftsController } from './work-shifts.controller';
@@ -632,6 +633,98 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
     });
     expect(audit.scopeBranchId).toBe(branchId);
     expect(audit.actorUserId).toBeNull();
+  });
+
+  it('giới hạn danh sách HRM theo quyền, chi nhánh và loại hồ sơ', async () => {
+    const teachers = db.getRepository(E.staff);
+    const teacher = { name: 'Giáo viên QA', type: 'teacher', status: 'active' };
+    const local = await teachers.save({ ...teacher, code: 'DIR-T1', branchId });
+    await teachers.save({
+      ...teacher,
+      code: 'DIR-T2',
+      branchId: otherBranchId,
+    });
+    await teachers.save({
+      ...teacher,
+      code: 'DIR-T3',
+      branchId,
+      deletedAt: new Date(),
+    });
+    const students = db.getRepository(E.student);
+    const student = { name: 'Học viên QA', status: StudentStatus.ACTIVE };
+    const first = await students.save({ ...student, code: 'DIR-S1', branchId });
+    await students.save({
+      ...student,
+      code: 'DIR-S2',
+      branchId,
+      status: StudentStatus.RESERVED,
+    });
+    await students.save({
+      ...student,
+      code: 'DIR-S3',
+      branchId: otherBranchId,
+    });
+    await students.save({
+      ...student,
+      code: 'DIR-S4',
+      branchId,
+      deletedAt: new Date(),
+    });
+
+    const url = (branch: string, kind: string) =>
+      `/work-shifts/branches/${branch}/directory/${kind}`;
+    const list = (branch: string, kind: string, actor: JwtPayload) =>
+      http().get(url(branch, kind)).set('Authorization', token(actor));
+
+    await http().get(url(branchId, 'students')).expect(401);
+    await list(branchId, 'students', employee).expect(403);
+    await list(branchId, 'teachers', otherBranchScheduler).expect(403);
+    await list(branchId, 'employees', admin).expect(400);
+    await list(branchId, 'students', admin).query({ size: 101 }).expect(400);
+
+    const page = await list(branchId, 'students', admin)
+      .query({ search: 'học viên', page: 1, size: 1 })
+      .expect(200);
+    expect(page.body.data).toEqual({
+      page: 1,
+      size: 1,
+      total: 2,
+      data: [
+        {
+          id: first.id,
+          code: first.code,
+          name: first.name,
+          status: first.status,
+        },
+      ],
+    });
+    const next = await list(branchId, 'students', admin)
+      .query({ search: 'dir-s', page: 2, size: 1 })
+      .expect(200);
+    expect(
+      next.body.data.data.map((row: { code: string }) => row.code),
+    ).toEqual(['DIR-S2']);
+
+    const filtered = await list(branchId, 'students', admin)
+      .query({ search: 'dir-s', status: 'RESERVED', size: 1 })
+      .expect(200);
+    expect(filtered.body.data.total).toBe(1);
+    expect(filtered.body.data.data[0].code).toBe('DIR-S2');
+
+    const own = await list(branchId, 'teachers', admin).expect(200);
+    expect(own.headers['cache-control']).toBe('no-store');
+    expect(own.body.data.data).toEqual([
+      {
+        id: local.id,
+        code: local.code,
+        name: local.name,
+        status: local.status,
+      },
+    ]);
+    const cross = await list(otherBranchId, 'teachers', hrmOnly).expect(200);
+    expect(
+      cross.body.data.data.map((row: { code: string }) => row.code),
+    ).toEqual(['DIR-T2']);
   });
 
   it('SUPER_HRM không gắn nhân sự/chi nhánh xem và phân lịch mọi cơ sở', async () => {

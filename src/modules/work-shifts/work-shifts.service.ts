@@ -28,6 +28,7 @@ import {
 } from './work-shifts.dto';
 import { StaffEntity } from '../staff/staff.entity';
 import { StaffService } from '../staff/staff.service';
+import { StudentEntity } from '../student/student.entity';
 import { UserAccountEntity } from '../user-account/user-account.entity';
 import { AccountProvisioningService } from '../user-account/account-provisioning.service';
 import { UserRoleEntity } from '../user-role/user-role.entity';
@@ -44,6 +45,7 @@ import {
 import {
   SUPER_HRM_ROLE,
   WORK_SHIFT_ASSIGN_PERMISSION,
+  WORK_SHIFT_DIRECTORY_READ_PERMISSION,
   WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION,
   WORK_SHIFT_EMPLOYEE_UPDATE_PERMISSION,
   WORK_SHIFT_EMPLOYEE_ROLE,
@@ -55,6 +57,10 @@ import {
   type UpdateWorkEmployeeDto,
 } from './create-work-employee.dto';
 import type { SaveWorkDepartmentDto } from './work-department.dto';
+import {
+  WorkDirectoryKind,
+  type WorkDirectoryQueryDto,
+} from './work-directory.dto';
 import {
   AssignEmployeeShiftsDto,
   CreateDayOffDto,
@@ -266,6 +272,44 @@ export class WorkShiftsService extends BaseService {
       };
     }
     return snapshot;
+  }
+  async directory(
+    user: JwtPayload,
+    branchId: string,
+    kind: WorkDirectoryKind,
+    { page = 1, size = 10, search, status }: WorkDirectoryQueryDto,
+  ) {
+    if (!this.isSuperHrm() && user.branchId !== branchId)
+      throw new ForbiddenException('Chỉ được xem danh sách của cơ sở mình.');
+    if (!(await this.permitted(user, WORK_SHIFT_DIRECTORY_READ_PERMISSION)))
+      throw new ForbiddenException('Bạn không có quyền xem danh sách này.');
+
+    const teachers = kind === WorkDirectoryKind.TEACHERS;
+    const manager = this.db.manager;
+    await this.branch(manager, branchId);
+    const query = manager
+      .createQueryBuilder(teachers ? StaffEntity : StudentEntity, 'person')
+      .select(['person.id', 'person.code', 'person.name', 'person.status'])
+      .where('person.branchId = :branchId', { branchId })
+      .andWhere('person.deletedAt IS NULL')
+      .orderBy('person.name', 'ASC')
+      .addOrderBy('person.code', 'ASC')
+      .skip((page - 1) * size)
+      .take(size);
+    if (teachers)
+      query.andWhere('LOWER(person.type) = :type', { type: 'teacher' });
+    if (status)
+      query.andWhere('LOWER(person.status) = :status', {
+        status: status.toLowerCase(),
+      });
+    const keyword = search?.trim();
+    if (keyword) {
+      query.andWhere('(person.code ILIKE :term OR person.name ILIKE :term)', {
+        term: `%${keyword.replace(/[\\%_]/g, '\\$&')}%`,
+      });
+    }
+    const [data, total] = await query.getManyAndCount();
+    return { page, size, total, data };
   }
   /**
    * Danh sách nhân viên CSKH/Sale của cơ sở để phân ca (HRM không đọc được Cài đặt hệ thống).

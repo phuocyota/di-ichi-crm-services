@@ -5,6 +5,7 @@ import {
   Get,
   Header,
   Param,
+  ParseEnumPipe,
   ParseUUIDPipe,
   Patch,
   Post,
@@ -21,6 +22,7 @@ import {
   UpdateWorkEmployeeDto,
 } from './create-work-employee.dto';
 import { SaveWorkDepartmentDto } from './work-department.dto';
+import { WorkDirectoryKind, WorkDirectoryQueryDto } from './work-directory.dto';
 import {
   AssignEmployeeShiftsDto,
   CreateDayOffDto,
@@ -89,6 +91,20 @@ export class WorkShiftsController {
     @Param('branchId', ParseUUIDPipe) branchId: string,
   ) {
     return this.service.employees(user, branchId);
+  }
+  @Get('branches/:branchId/directory/:kind')
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({
+    summary: 'Danh sách học viên hoặc giáo viên của chi nhánh trên HRM',
+  })
+  directory(
+    @User() user: JwtPayload,
+    @Param('branchId', ParseUUIDPipe) branchId: string,
+    @Param('kind', new ParseEnumPipe(WorkDirectoryKind))
+    kind: WorkDirectoryKind,
+    @Query() query: WorkDirectoryQueryDto,
+  ) {
+    return this.service.directory(user, branchId, kind, query);
   }
   @Post('branches/:branchId/employees')
   @Header('Cache-Control', 'no-store')
