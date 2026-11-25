@@ -14,6 +14,7 @@ import { CRM_MODULES } from './modules/modules';
 import { AuthModule } from './modules/auth/auth.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { PotentialCandidateModule } from './modules/potential-candidate/potential-candidate.module';
+import { AcademicDirectoryModule } from './modules/academic-directory/academic-directory.module';
 import { ZoomTokenModule } from './modules/zoom-token/zoom-token.module';
 import { LiveClassroomModule } from './modules/live-classroom/live-classroom.module';
 import { StudentImportModule } from './modules/student-import/student-import.module';
@@ -33,6 +34,7 @@ import { ShiftReportModule } from './modules/shift-report/shift-report.module';
     AuthModule,
     DashboardModule,
     PotentialCandidateModule,
+    AcademicDirectoryModule,
     ZoomTokenModule,
     LiveClassroomModule,
     StudentImportModule,
