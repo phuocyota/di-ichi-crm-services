@@ -16,6 +16,7 @@ import { Public } from 'src/common/decorator/public.decorator';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
 import { ChangeStudentPasswordDto } from './dto/change-student-password.dto';
+import { ChangeStaffPasswordDto } from './dto/change-staff-password.dto';
 import { User } from 'src/common/decorator/user.decorator';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import {
@@ -59,6 +60,25 @@ export class AuthController {
     @Body() dto: ChangeStudentPasswordDto,
   ) {
     return this.authService.changeStudentPassword(user, dto);
+  }
+
+  @Get('staff/me')
+  @ApiOperation({ summary: 'Hồ sơ của nhân viên đang đăng nhập' })
+  staffProfile(@User() user: JwtPayload) {
+    return this.authService.staffProfile(user);
+  }
+
+  @Post('staff/change-password')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Nhân viên đổi mật khẩu bằng mật khẩu hiện tại; mọi phiên đăng nhập cũ bị thu hồi',
+  })
+  changeStaffPassword(
+    @User() user: JwtPayload,
+    @Body() dto: ChangeStaffPasswordDto,
+  ) {
+    return this.authService.changeStaffPassword(user, dto);
   }
 
   @Public()

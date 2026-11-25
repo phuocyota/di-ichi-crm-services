@@ -320,4 +320,72 @@ describe('AuthService integration', () => {
       status: 403,
     });
   });
+  it('trả hồ sơ của nhân viên đang đăng nhập', async () => {
+    await expect(
+      service.staffProfile({
+        userId: staffUserId,
+        userType: UserType.KINH_DOANH,
+      }),
+    ).resolves.toMatchObject({
+      userId: staffUserId,
+      email: 'staff@example.com',
+      code: 'TEST-STAFF',
+      name: 'Nhân viên Đà Lạt',
+      branchName: 'Cơ sở Đà Lạt',
+      departmentName: null,
+    });
+    await expect(
+      service.staffProfile({
+        userId: studentUserId,
+        userType: UserType.STUDENT,
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+  });
+
+  describe('changeStaffPassword', () => {
+    const staffPayload = () =>
+      ({ userId: staffUserId, userType: UserType.KINH_DOANH }) as JwtPayload;
+
+    it('từ chối tài khoản học sinh', async () => {
+      await expect(
+        service.changeStaffPassword(
+          { userId: studentUserId, userType: UserType.STUDENT },
+          { currentPassword: 'student-password', newPassword: 'NewPass123' },
+        ),
+      ).rejects.toMatchObject({ status: 403 });
+    });
+
+    it('từ chối khi mật khẩu hiện tại sai', async () => {
+      await expect(
+        service.changeStaffPassword(staffPayload(), {
+          currentPassword: 'wrong-password',
+          newPassword: 'NewPass123',
+        }),
+      ).rejects.toMatchObject({ status: 400 });
+    });
+
+    it('đổi mật khẩu, thu hồi phiên cũ và đăng nhập được bằng mật khẩu mới', async () => {
+      const repo = dataSource.getRepository(CRM_ENTITY_MAP.userAccount);
+      const before = await repo.findOneByOrFail({ id: staffUserId });
+
+      await expect(
+        service.changeStaffPassword(staffPayload(), {
+          currentPassword: '123456',
+          newPassword: 'NewPass123',
+        }),
+      ).resolves.toEqual({ changed: true });
+
+      const after = await repo.findOneByOrFail({ id: staffUserId });
+      expect(after.tokenVersion).toBe(before.tokenVersion + 1);
+      await expect(
+        service.staffLogin({ email: 'staff@example.com', password: '123456' }),
+      ).rejects.toMatchObject({ status: 401 });
+      await expect(
+        service.staffLogin({
+          email: 'staff@example.com',
+          password: 'NewPass123',
+        }),
+      ).resolves.toMatchObject({ userId: staffUserId });
+    });
+  });
 });

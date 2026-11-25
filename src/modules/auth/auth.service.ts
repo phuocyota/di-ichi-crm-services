@@ -14,13 +14,17 @@ import { StudentStatus } from 'src/common/enum/student-status.enum';
 import { UserType } from 'src/common/enum/user-type.enum';
 import { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { BaseService } from 'src/common/sql/base.service';
-import { Repository } from 'typeorm';
+import { EntityTarget, Repository } from 'typeorm';
 import { BranchEntity } from '../branch/branch.entity';
+import { DepartmentEntity } from '../department/department.entity';
+import { PositionEntity } from '../position/position.entity';
+import { SpecialtyEntity } from '../specialty/specialty.entity';
 import { UserAccountEntity } from '../user-account/user-account.entity';
 import { UserStatus } from '../user-account/user-account.enum';
 import { UserRoleEntity } from '../user-role/user-role.entity';
 import { hasGlobalRole } from '../permission/role-permission.query';
 import { SUPER_HRM_ROLE } from '../work-shifts/work-shift.permissions';
+import { ChangeStaffPasswordDto } from './dto/change-staff-password.dto';
 import { ChangeStudentPasswordDto } from './dto/change-student-password.dto';
 import { LoginDto } from './dto/login.dto';
 
@@ -77,6 +81,83 @@ export class AuthService extends BaseService {
       user.student.status !== StudentStatus.ACTIVE
     )
       throw new ForbiddenException('Tài khoản học sinh không hoạt động');
+    return this.replacePassword(user, dto);
+  }
+
+  /** Hồ sơ của nhân viên đang đăng nhập; SUPER_HRM không gắn nhân sự nên các trường nhân sự là null. */
+  async staffProfile(payload: JwtPayload) {
+    if (payload.userType === UserType.STUDENT)
+      throw new ForbiddenException('Chức năng dành cho nhân viên');
+    const user = await this.userRepo.findOne({
+      where: { id: payload.userId },
+      relations: { staff: true },
+    });
+    if (!user || user.status !== UserStatus.ACTIVE || user.lockedAt)
+      throw new ForbiddenException('Tài khoản nhân viên không hoạt động');
+    const staff = user.staff;
+    const manager = this.userRepo.manager;
+    const nameOf = async (
+      entity: EntityTarget<{ id: string; name: string }>,
+      id?: string | null,
+    ) =>
+      id
+        ? ((await manager.getRepository(entity).findOneBy({ id }))?.name ??
+          null)
+        : null;
+    const [branchName, departmentName, positionName, specialtyName] =
+      await Promise.all([
+        nameOf(BranchEntity, staff?.branchId),
+        nameOf(DepartmentEntity, staff?.departmentId),
+        nameOf(PositionEntity, staff?.positionId),
+        nameOf(SpecialtyEntity, staff?.specialtyId),
+      ]);
+    return {
+      userId: user.id,
+      email: user.email,
+      userType: payload.userType,
+      lastLoginAt: user.lastLoginAt ?? null,
+      staffId: staff?.id ?? null,
+      code: staff?.code ?? null,
+      name: staff?.name ?? null,
+      phone: staff?.phone ?? null,
+      gender: staff?.gender ?? null,
+      birthDate: staff?.birthDate ?? null,
+      startDate: staff?.startDate ?? null,
+      status: staff?.status ?? null,
+      branchName,
+      departmentName,
+      positionName,
+      specialtyName,
+    };
+  }
+
+  async changeStaffPassword(payload: JwtPayload, dto: ChangeStaffPasswordDto) {
+    if (payload.userType === UserType.STUDENT)
+      throw new ForbiddenException('Chức năng dành cho nhân viên');
+    const user = await this.userRepo
+      .createQueryBuilder('user')
+      .addSelect('user.passwordHash')
+      .leftJoinAndSelect('user.staff', 'staff')
+      .where('user.id = :id', { id: payload.userId })
+      .getOne();
+    // SUPER_HRM không gắn nhân sự; tài khoản có nhân sự thì nhân sự phải còn hoạt động.
+    if (
+      !user ||
+      user.status !== UserStatus.ACTIVE ||
+      user.lockedAt ||
+      user.studentId ||
+      (user.staff &&
+        (user.staff.deletedAt || user.staff.status.toLowerCase() !== 'active'))
+    )
+      throw new ForbiddenException('Tài khoản nhân viên không hoạt động');
+    return this.replacePassword(user, dto);
+  }
+
+  /** Đổi mật khẩu và tăng tokenVersion để thu hồi mọi phiên đăng nhập hiện có. */
+  private async replacePassword(
+    user: UserAccountEntity,
+    dto: ChangeStudentPasswordDto,
+  ) {
     if (!(await compare(dto.currentPassword, user.passwordHash)))
       throw new BadRequestException('Mật khẩu hiện tại không đúng');
     if (dto.currentPassword === dto.newPassword)
