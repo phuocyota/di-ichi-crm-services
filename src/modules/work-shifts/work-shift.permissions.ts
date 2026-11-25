@@ -33,7 +33,8 @@ export const WORK_SHIFT_DEPARTMENT_MANAGE_PERMISSION =
 export const WORK_SHIFT_EMPLOYEE_ROLE = {
   code: 'work_shift_employee',
   name: 'Nhân viên chấm công ca làm',
-  permissions: ['workShift.checkIn'],
+  // `student.read`: xem dashboard tổng quan trên app nhân viên (`GET /dashboard/overview`).
+  permissions: ['workShift.checkIn', 'student.read'],
 };
 
 /** Vai trò hệ thống dành cho nhân sự phân lịch trên ứng dụng HRM. */
