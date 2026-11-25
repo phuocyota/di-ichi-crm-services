@@ -33,8 +33,22 @@ export const WORK_SHIFT_DEPARTMENT_MANAGE_PERMISSION =
 export const WORK_SHIFT_EMPLOYEE_ROLE = {
   code: 'work_shift_employee',
   name: 'Nhân viên chấm công ca làm',
-  // `student.read`: xem dashboard tổng quan trên app nhân viên (`GET /dashboard/overview`).
-  permissions: ['workShift.checkIn', 'student.read'],
+  // Quyền dùng trên app nhân viên (Di-Ichi-Employee):
+  // - `student.read`: dashboard tổng quan (`GET /dashboard/overview`) và chọn ứng viên khi tạo lịch hẹn.
+  // - `course.read`, `class.read` và dữ liệu phụ của lớp: xem khóa học, danh sách lớp để đăng ký khóa học cho học viên.
+  // - `candidateAppointment.read/create`: xem và tạo lịch hẹn.
+  permissions: [
+    'workShift.checkIn',
+    'student.read',
+    'course.read',
+    'class.read',
+    'classStaff.read',
+    'classWeeklySchedule.read',
+    'classRoom.read',
+    'enrollment.read',
+    'candidateAppointment.read',
+    'candidateAppointment.create',
+  ],
 };
 
 /** Vai trò hệ thống dành cho nhân sự phân lịch trên ứng dụng HRM. */
