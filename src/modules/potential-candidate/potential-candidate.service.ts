@@ -10,9 +10,11 @@ import { isAdministrator } from 'src/common/branch-scope/administrator';
 import { StudentStatus } from 'src/common/enum/student-status.enum';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { BaseService } from 'src/common/sql/base.service';
+import { NotificationEntity } from 'src/modules/notification/notification.entity';
 import { StudentGuardianEntity } from 'src/modules/student-guardian/student-guardian.entity';
 import { StudentEntity } from 'src/modules/student/student.entity';
 import { UserAccountEntity } from 'src/modules/user-account/user-account.entity';
+import { UserStatus } from 'src/modules/user-account/user-account.enum';
 import {
   Brackets,
   DataSource,
@@ -213,7 +215,8 @@ export class PotentialCandidateService extends BaseService {
     for (let attempt = 1; attempt <= MAX_CODE_RETRIES; attempt++) {
       try {
         return await this.dataSource.transaction(async (manager) => {
-          const branchId = await this.getCreatorBranchId(manager, user.userId);
+          const creator = await this.getCreatorStaff(manager, user.userId);
+          const branchId = creator.branchId;
           const code = await this.generateStudentCode(manager);
           const studentRepo = manager.getRepository(StudentEntity);
           const student = await studentRepo.save(
@@ -255,6 +258,13 @@ export class PotentialCandidateService extends BaseService {
                 createdBy: user.userId,
               }),
             ),
+          );
+
+          await this.notifyBranchAdmins(
+            manager,
+            student,
+            creator.name,
+            user.userId,
           );
 
           return { ...student, guardians };
@@ -382,10 +392,10 @@ export class PotentialCandidateService extends BaseService {
     });
   }
 
-  private async getCreatorBranchId(
+  private async getCreatorStaff(
     manager: EntityManager,
     userId: string,
-  ): Promise<string> {
+  ): Promise<{ branchId: string; name: string }> {
     const account = await manager.getRepository(UserAccountEntity).findOne({
       where: { id: userId },
       relations: { staff: true },
@@ -395,7 +405,52 @@ export class PotentialCandidateService extends BaseService {
         'Tài khoản người tạo chưa được gắn với nhân sự và chi nhánh.',
       );
     }
-    return account.staff.branchId;
+    return { branchId: account.staff.branchId, name: account.staff.name };
+  }
+
+  /**
+   * Báo cho admin của chi nhánh khi có ứng viên mới. Ghi trong cùng transaction tạo ứng viên
+   * nên rollback cùng nhau; người tạo (kể cả khi là admin) không tự nhận thông báo.
+   */
+  private async notifyBranchAdmins(
+    manager: EntityManager,
+    student: StudentEntity,
+    creatorName: string,
+    creatorUserId: string,
+  ): Promise<void> {
+    const accounts = await manager.getRepository(UserAccountEntity).find({
+      where: {
+        status: UserStatus.ACTIVE,
+        lockedAt: IsNull(),
+        staff: { branchId: student.branchId, deletedAt: IsNull() },
+      },
+      relations: { staff: true },
+    });
+    // Cùng quy tắc chuẩn hóa loại nhân sự với AuthService.resolveUserType.
+    const admins = accounts.filter(
+      (account) =>
+        account.id !== creatorUserId &&
+        account.staff?.status?.toLowerCase() === 'active' &&
+        account.staff.type
+          ?.trim()
+          .toUpperCase()
+          .replace(/[\s-]+/g, '_') === 'ADMIN',
+    );
+    if (!admins.length) return;
+    const notificationRepo = manager.getRepository(NotificationEntity);
+    await notificationRepo.save(
+      admins.map((admin) =>
+        notificationRepo.create({
+          userId: admin.id,
+          scopeBranchId: student.branchId,
+          type: 'candidate',
+          title: 'Ứng viên tiềm năng mới',
+          content: `${creatorName} vừa thêm ứng viên ${student.name} (${student.code}).`,
+          targetPath: `/students?search=${encodeURIComponent(student.code)}`,
+          createdBy: creatorUserId,
+        }),
+      ),
+    );
   }
 
   private async generateStudentCode(manager: EntityManager): Promise<string> {

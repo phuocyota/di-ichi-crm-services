@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { DataSource, EntityManager, QueryFailedError } from 'typeorm';
 import { UserType } from 'src/common/enum/user-type.enum';
+import { NotificationEntity } from 'src/modules/notification/notification.entity';
 import { StudentGuardianEntity } from 'src/modules/student-guardian/student-guardian.entity';
 import { StudentEntity } from 'src/modules/student/student.entity';
 import { UserRoleEntity } from 'src/modules/user-role/user-role.entity';
@@ -303,12 +304,22 @@ describe('PotentialCandidateService', () => {
     expect(studentRepo.save).toHaveBeenCalledWith(student);
   });
 
-  const createManager = () => {
+  const createManager = (branchAccounts: object[] = []) => {
     const userRepo = {
       findOne: jest.fn().mockResolvedValue({
         status: 'ACTIVE',
-        staff: { branchId, type: 'KINH_DOANH', status: 'active' },
+        staff: {
+          branchId,
+          name: 'Sale Một',
+          type: 'KINH_DOANH',
+          status: 'active',
+        },
       }),
+      find: jest.fn().mockResolvedValue(branchAccounts),
+    };
+    const notificationRepo = {
+      create: jest.fn((value: object) => value),
+      save: jest.fn((value: object[]) => Promise.resolve(value)),
     };
     const studentRepo = {
       create: jest.fn((value: object) => value),
@@ -328,11 +339,71 @@ describe('PotentialCandidateService', () => {
           return { exists: jest.fn().mockResolvedValue(false) };
         if (entity === StudentEntity) return studentRepo;
         if (entity === StudentGuardianEntity) return guardianRepo;
+        if (entity === NotificationEntity) return notificationRepo;
         throw new Error('Unexpected repository');
       }),
     } as unknown as EntityManager;
-    return { manager, userRepo, studentRepo, guardianRepo };
+    return { manager, userRepo, studentRepo, guardianRepo, notificationRepo };
   };
+
+  const candidateDto = {
+    name: 'Nguyễn Minh Anh',
+    gender: 'Nữ',
+    motherName: 'Trần Thị B',
+    motherPhone: '0912345678',
+  };
+  const runCreate = async (context: ReturnType<typeof createManager>) => {
+    const dataSource = {
+      transaction: jest.fn((callback: (manager: EntityManager) => unknown) =>
+        callback(context.manager),
+      ),
+    } as unknown as DataSource;
+    await new PotentialCandidateService(dataSource).create(candidateDto, user);
+  };
+
+  it('gửi thông báo ứng viên mới cho admin đang hoạt động của chi nhánh', async () => {
+    const adminId = randomUUID();
+    const staff = (type: string, status = 'active') => ({
+      branchId,
+      type,
+      status,
+    });
+    const context = createManager([
+      { id: adminId, staff: staff(' admin ') },
+      { id: randomUUID(), staff: staff('KINH_DOANH') },
+      { id: randomUUID(), staff: staff('ADMIN', 'inactive') },
+      { id: userId, staff: staff('ADMIN') },
+    ]);
+
+    await runCreate(context);
+
+    const [query] = context.userRepo.find.mock.calls[0] as [
+      { where: { status: string; staff: { branchId: string } } },
+    ];
+    expect(query.where.status).toBe('ACTIVE');
+    expect(query.where.staff.branchId).toBe(branchId);
+    expect(context.notificationRepo.save).toHaveBeenCalledWith([
+      expect.objectContaining({
+        userId: adminId,
+        scopeBranchId: branchId,
+        type: 'candidate',
+        title: 'Ứng viên tiềm năng mới',
+        content: 'Sale Một vừa thêm ứng viên Nguyễn Minh Anh (HV000012).',
+        targetPath: '/students?search=HV000012',
+        createdBy: userId,
+      }),
+    ]);
+  });
+
+  it('không tạo thông báo khi chi nhánh chưa có admin', async () => {
+    const context = createManager([
+      { id: randomUUID(), staff: { branchId, type: 'CSKH', status: 'active' } },
+    ]);
+
+    await runCreate(context);
+
+    expect(context.notificationRepo.save).not.toHaveBeenCalled();
+  });
 
   it('tạo student và guardians trong cùng transaction', async () => {
     const context = createManager();
