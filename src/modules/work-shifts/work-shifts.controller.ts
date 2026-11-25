@@ -11,11 +11,14 @@ import {
   Post,
   Put,
   Query,
+  Res,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import type { Response } from 'express';
 import { User } from 'src/common/decorator/user.decorator';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { WorkShiftsService } from './work-shifts.service';
+import { sendAttendancePhoto } from './work-attendance-photo.response';
 import { GetWorkShiftsDto, SaveWorkShiftsDto } from './work-shifts.dto';
 import {
   CreateWorkEmployeeDto,
@@ -80,6 +83,22 @@ export class WorkShiftsController {
     @Query() query: GetWorkShiftsDto,
   ) {
     return this.service.snapshot(user, branchId, query);
+  }
+  @Get('branches/:branchId/attendance-photos/:fileId')
+  @ApiOperation({
+    summary:
+      'Ảnh nhân viên chụp khi tự check-in, thuộc chấm công của cơ sở (admin hoặc quyền workShift.read)',
+  })
+  async attendancePhoto(
+    @User() user: JwtPayload,
+    @Param('branchId', ParseUUIDPipe) branchId: string,
+    @Param('fileId', ParseUUIDPipe) fileId: string,
+    @Res() res: Response,
+  ) {
+    sendAttendancePhoto(
+      res,
+      await this.service.branchAttendancePhoto(user, branchId, fileId),
+    );
   }
   @Get('branches/:branchId/employees')
   @Header('Cache-Control', 'no-store')

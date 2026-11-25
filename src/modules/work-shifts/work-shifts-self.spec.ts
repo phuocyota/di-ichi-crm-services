@@ -30,6 +30,21 @@ import { DepartmentService } from '../department/department.service';
 import { AccountProvisioningService } from '../user-account/account-provisioning.service';
 import { AuthController } from '../auth/auth.controller';
 import { AuthService } from '../auth/auth.service';
+import { LocalFileStorageService } from 'src/common/services/local-file-storage.service';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+/** Ảnh JPEG tối thiểu (đúng magic bytes) dùng cho check-in trong test. */
+const JPEG = Buffer.from('ffd8ffe000104a46494600010100000100010000ffd9', 'hex');
+const binary = (
+  res: NodeJS.ReadableStream,
+  done: (error: Error | null, body: Buffer) => void,
+) => {
+  const chunks: Buffer[] = [];
+  res.on('data', (chunk: Buffer) => chunks.push(chunk));
+  res.on('end', () => done(null, Buffer.concat(chunks)));
+};
 
 type Body<T> = { body: { data: T } };
 type SelfView = {
@@ -44,6 +59,7 @@ type SelfView = {
       checkIn: string | null;
       checkOut: string | null;
       source: string;
+      checkInPhotoId: string | null;
     } | null;
   }[];
 };
@@ -74,6 +90,8 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
   let now = Date.parse('2026-11-23T07:10:00+07:00');
   const secret = 'work-shifts-self-test-secret';
   const originalSecret = process.env.JWT_SECRET;
+  const originalPhotoDir = process.env.WORK_SHIFT_PHOTO_DIR;
+  let photoDir: string;
   const at = (iso: string) => {
     now = Date.parse(iso);
   };
@@ -82,10 +100,17 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
   const http = () => request(app.getHttpServer());
   const today = () =>
     http().get('/work-shifts/me/today').set('Authorization', token(employee));
-  const self = (id: string, mode: 'check-in' | 'check-out', actor = employee) =>
-    http()
+  // Check-in luôn kèm ảnh hợp lệ; các test về ảnh gọi trực tiếp không qua helper.
+  const self = (
+    id: string,
+    mode: 'check-in' | 'check-out',
+    actor = employee,
+  ) => {
+    const req = http()
       .post(`/work-shifts/me/assignments/${id}/${mode}`)
       .set('Authorization', token(actor));
+    return mode === 'check-in' ? req.attach('photo', JPEG, 'checkin.jpg') : req;
+  };
   const adminSnapshot = async () =>
     (
       (await http()
@@ -110,6 +135,8 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
 
   beforeAll(async () => {
     jest.spyOn(Date, 'now').mockImplementation(() => now);
+    photoDir = await mkdtemp(join(tmpdir(), 'work-shift-photos-'));
+    process.env.WORK_SHIFT_PHOTO_DIR = photoDir;
     const memory = newDb({ autoCreateForeignKeyIndices: true });
     memory.public.registerFunction({
       name: 'current_database',
@@ -290,6 +317,7 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
         WorkShiftsService,
         WorkRosterService,
         AccountProvisioningService,
+        LocalFileStorageService,
         {
           provide: AuthService,
           useValue: new AuthService(
@@ -363,6 +391,9 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
     if (db?.isInitialized) await db.destroy();
     if (originalSecret === undefined) delete process.env.JWT_SECRET;
     else process.env.JWT_SECRET = originalSecret;
+    if (originalPhotoDir === undefined) delete process.env.WORK_SHIFT_PHOTO_DIR;
+    else process.env.WORK_SHIFT_PHOTO_DIR = originalPhotoDir;
+    if (photoDir) await rm(photoDir, { recursive: true, force: true });
   });
 
   it('chặn tài khoản chưa được cấp quyền workShift.checkIn', async () => {
@@ -449,6 +480,7 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
       checkIn: new Date(now).toISOString(),
       checkOut: null,
       source: 'self',
+      checkInPhotoId: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown,
     });
     expect(checkedIn.assignments[0].canCheckOut).toBe(true);
     await self(morning, 'check-in').expect(409);
@@ -507,6 +539,93 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
       morningRecord,
     ]).expect(200);
     await self(evening, 'check-out').expect(409);
+  });
+
+  it('ảnh check-in: bắt buộc, đúng định dạng, không để lại tệp khi lỗi, chỉ người có quyền xem', async () => {
+    const files = async () => (await readdir(photoDir)).length;
+    const storedFiles = await files();
+    const storedRows = await db.getRepository(E.fileObject).count();
+    const checkIn = (id: string) =>
+      http()
+        .post(`/work-shifts/me/assignments/${id}/check-in`)
+        .set('Authorization', token(employee));
+    at('2026-11-23T07:10:00+07:00');
+    await checkIn(morning).expect(400); // Thiếu ảnh.
+    await checkIn(morning)
+      .attach('photo', Buffer.from('<html>x</html>'), 'fake.jpg')
+      .expect(400); // Đặt tên .jpg nhưng không phải ảnh.
+    await self(morning, 'check-in').expect(409); // Ảnh hợp lệ nhưng ca đã check-in.
+    await self(others, 'check-in').expect(404); // Ca của người khác.
+    expect(await files()).toBe(storedFiles);
+    expect(await db.getRepository(E.fileObject).count()).toBe(storedRows);
+
+    let snapshot = await adminSnapshot();
+    const morningRecord = snapshot.roster.attendance.find(
+      (r) => r.assignmentId === morning,
+    )!;
+    const eveningRecord = snapshot.roster.attendance.find(
+      (r) => r.assignmentId === evening,
+    )!;
+    const photoId = morningRecord.checkInPhotoId as string;
+    expect(
+      await db.getRepository(E.fileObject).findOneByOrFail({ id: photoId }),
+    ).toMatchObject({
+      mimeType: 'image/jpeg',
+      uploadedBy: employee.userId,
+      storageKey: expect.stringMatching(/^work-shift\//) as unknown,
+    });
+
+    const own = await http()
+      .get(`/work-shifts/me/attendance-photos/${photoId}`)
+      .set('Authorization', token(employee))
+      .buffer(true)
+      .parse(binary)
+      .expect(200);
+    expect(own.headers['content-type']).toBe('image/jpeg');
+    expect(own.headers['cache-control']).toBe('private, max-age=300');
+    expect(Buffer.compare(own.body as Buffer, JPEG)).toBe(0);
+    await http()
+      .get(`/work-shifts/me/attendance-photos/${randomUUID()}`)
+      .set('Authorization', token(employee))
+      .expect(404);
+    await http()
+      .get(`/work-shifts/me/attendance-photos/${photoId}`)
+      .set('Authorization', token(noPermission))
+      .expect(403);
+
+    const branchPhoto = (actor: JwtPayload, id = photoId, branch = branchId) =>
+      http()
+        .get(`/work-shifts/branches/${branch}/attendance-photos/${id}`)
+        .set('Authorization', token(actor));
+    await branchPhoto(admin).buffer(true).parse(binary).expect(200);
+    await branchPhoto(viewer).buffer(true).parse(binary).expect(200);
+    await branchPhoto(otherBranchScheduler).expect(403);
+    await branchPhoto(admin, randomUUID()).expect(404);
+
+    // Admin không được gắn ảnh khác, cũng không được bỏ ảnh của bản ghi self.
+    await adminPut(snapshot, [
+      morningRecord,
+      { ...eveningRecord, checkInPhotoId: photoId },
+    ]).expect(400);
+    await adminPut(snapshot, [
+      { ...morningRecord, checkInPhotoId: null },
+      eveningRecord,
+    ]).expect(400);
+    // Đổi bản ghi self sang admin vẫn giữ ảnh cũ (sau giờ check-out để không ở tương lai).
+    at('2026-11-23T14:00:00+07:00');
+    await adminPut(snapshot, [
+      {
+        ...morningRecord,
+        source: 'admin',
+        note: 'Điều chỉnh giờ check-out',
+      },
+      eveningRecord,
+    ]).expect(200);
+    snapshot = await adminSnapshot();
+    expect(
+      snapshot.roster.attendance.find((r) => r.assignmentId === morning),
+    ).toMatchObject({ source: 'admin', checkInPhotoId: photoId });
+    await branchPhoto(admin).buffer(true).parse(binary).expect(200);
   });
 
   it('xóa lịch cũng xóa bản ghi tự chấm công gắn với lịch đó', async () => {
@@ -1044,6 +1163,7 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
         `/work-shifts/me/assignments/${todayView.body.data.assignments[0].id}/check-in`,
       )
       .set('Authorization', employeeToken)
+      .attach('photo', JPEG, 'checkin.jpg')
       .expect(201);
 
     const catalog = (await http()

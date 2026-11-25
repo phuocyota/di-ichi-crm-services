@@ -58,6 +58,14 @@ export class WorkAttendanceDto {
   @IsIn(['admin', 'self'])
   source!: string;
   @ApiProperty() @IsString() @MaxLength(2000) note!: string;
+  /**
+   * Ảnh chụp lúc nhân viên tự check-in (`file_object.id`), do server gán.
+   * Lần lưu roster của admin chỉ được giữ nguyên giá trị cũ hoặc bỏ trống.
+   */
+  @ApiPropertyOptional({ format: 'uuid', nullable: true })
+  @IsOptional()
+  @IsUUID()
+  checkInPhotoId?: string | null;
 }
 
 export class WorkDayOffDto {

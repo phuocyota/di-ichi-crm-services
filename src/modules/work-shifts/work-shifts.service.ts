@@ -52,6 +52,9 @@ import {
   WORK_SHIFT_READ_PERMISSION,
 } from './work-shift.permissions';
 import { BranchTransactionService } from 'src/common/branch-scope/branch-transaction.service';
+import { LocalFileStorageService } from 'src/common/services/local-file-storage.service';
+import { detectImageMime } from 'src/common/utils/image-signature';
+import { FileObjectEntity } from '../file-object/file-object.entity';
 import {
   CreateWorkEmployeeDto,
   type UpdateWorkEmployeeDto,
@@ -75,6 +78,20 @@ import {
 } from './work-roster.service';
 
 const kind = 'work-shifts';
+/** Giới hạn ảnh chụp khi tự check-in (client đã nén JPEG trước khi gửi). */
+export const CHECK_IN_PHOTO_MAX_BYTES = 5 * 1024 * 1024;
+const PHOTO_KEY_PREFIX = 'work-shift/';
+/** Thư mục riêng tư (không public) chứa ảnh check-in, đọc lại khi mỗi request cần. */
+const photoDirectory = () =>
+  process.env.WORK_SHIFT_PHOTO_DIR || './private-uploads/work-shift';
+/** Ảnh check-in nhận từ multipart (`FileInterceptor`, lưu tạm trong bộ nhớ). */
+export type CheckInPhotoUpload = { buffer: Buffer; size: number };
+type CheckInPhoto = {
+  id: string;
+  key: string;
+  mimeType: string;
+  size: number;
+};
 const defaults = (branchId: string): WorkShiftDto[] => [
   { id: `${branchId}-morning`, name: 'Ca sáng', start: '07:30', end: '13:30' },
   { id: `${branchId}-evening`, name: 'Ca tối', start: '13:30', end: '20:00' },
@@ -104,6 +121,7 @@ export class WorkShiftsService extends BaseService {
     private readonly staffService: StaffService,
     private readonly departmentService: DepartmentService,
     private readonly accounts: AccountProvisioningService,
+    private readonly storage: LocalFileStorageService,
   ) {
     super();
   }
@@ -1097,6 +1115,7 @@ export class WorkShiftsService extends BaseService {
                 checkIn: record.checkIn || null,
                 checkOut: record.checkOut || null,
                 source: record.source,
+                checkInPhotoId: record.checkInPhotoId || null,
               }
             : null,
           checkInOpensAt: new Date(window.open).toISOString(),
@@ -1155,9 +1174,85 @@ export class WorkShiftsService extends BaseService {
       assignments: this.selfAssignments(snapshot, staff, now, from, to),
     };
   }
-  /** Nhân viên tự check-in ca hôm nay; giờ ghi nhận là giờ server. */
-  selfCheckIn(user: JwtPayload, assignmentId: string) {
-    return this.selfAttendance(user, assignmentId, 'check-in');
+  /**
+   * Nhân viên tự check-in ca hôm nay kèm ảnh chụp tại chỗ; giờ ghi nhận là giờ server.
+   * Ảnh được ghi đĩa trước transaction (không giữ khóa cơ sở khi ghi tệp) và bị xóa nếu check-in lỗi.
+   */
+  async selfCheckIn(
+    user: JwtPayload,
+    assignmentId: string,
+    photo?: CheckInPhotoUpload,
+  ) {
+    if (!photo?.buffer?.length)
+      throw new BadRequestException('Vui lòng chụp ảnh khi check-in.');
+    if (photo.buffer.length > CHECK_IN_PHOTO_MAX_BYTES)
+      throw new BadRequestException('Ảnh check-in tối đa 5 MB.');
+    const mimeType = detectImageMime(photo.buffer);
+    if (!mimeType)
+      throw new BadRequestException(
+        'Ảnh check-in phải là JPEG, PNG hoặc WebP.',
+      );
+    const directory = photoDirectory();
+    const key = await this.storage.write(directory, photo.buffer);
+    try {
+      return await this.selfAttendance(user, assignmentId, 'check-in', {
+        id: randomUUID(),
+        key,
+        mimeType,
+        size: photo.buffer.length,
+      });
+    } catch (error) {
+      await this.storage.remove(directory, key).catch(() => undefined);
+      throw error;
+    }
+  }
+  /** Ảnh check-in của chính nhân viên (chỉ ảnh gắn với ca của mình trong roster cơ sở). */
+  async selfAttendancePhoto(user: JwtPayload, fileId: string) {
+    const manager = this.db.manager;
+    const staff = await this.resolveSelfStaff(manager, user);
+    const roster = this.response(
+      staff.branchId,
+      await this.read(manager, staff.branchId),
+    ).roster;
+    const record = roster.attendance.find((r) => r.checkInPhotoId === fileId);
+    if (
+      !record ||
+      !roster.assignments.some(
+        (a) => a.id === record.assignmentId && a.personId === staff.id,
+      )
+    )
+      throw new NotFoundException('Không tìm thấy ảnh chấm công.');
+    return this.loadAttendancePhoto(manager, fileId);
+  }
+  /** Ảnh check-in thuộc roster của cơ sở; cùng điều kiện xem như phân lịch. */
+  async branchAttendancePhoto(
+    user: JwtPayload,
+    branchId: string,
+    fileId: string,
+  ) {
+    await this.authorize(user, branchId, 'read');
+    const manager = this.db.manager;
+    const roster = this.response(
+      branchId,
+      await this.read(manager, branchId),
+    ).roster;
+    if (!roster.attendance.some((r) => r.checkInPhotoId === fileId))
+      throw new NotFoundException('Không tìm thấy ảnh chấm công.');
+    return this.loadAttendancePhoto(manager, fileId);
+  }
+  private async loadAttendancePhoto(manager: EntityManager, fileId: string) {
+    const file = await manager
+      .getRepository(FileObjectEntity)
+      .findOneBy({ id: fileId });
+    if (!file?.storageKey.startsWith(PHOTO_KEY_PREFIX))
+      throw new NotFoundException('Không tìm thấy ảnh chấm công.');
+    return {
+      mimeType: file.mimeType,
+      buffer: await this.storage.read(
+        photoDirectory(),
+        file.storageKey.slice(PHOTO_KEY_PREFIX.length),
+      ),
+    };
   }
   /** Nhân viên tự check-out ca đã check-in; giờ ghi nhận là giờ server. */
   selfCheckOut(user: JwtPayload, assignmentId: string) {
@@ -1167,6 +1262,7 @@ export class WorkShiftsService extends BaseService {
     user: JwtPayload,
     assignmentId: string,
     mode: 'check-in' | 'check-out',
+    photo?: CheckInPhoto,
   ) {
     return this.db.transaction(async (manager) => {
       const staff = await this.resolveSelfStaff(manager, user);
@@ -1213,6 +1309,7 @@ export class WorkShiftsService extends BaseService {
               checkOut: null,
               source: 'self',
               note: '',
+              checkInPhotoId: photo?.id ?? null,
             });
             return;
           }
@@ -1226,6 +1323,22 @@ export class WorkShiftsService extends BaseService {
         },
         { selfAssignmentId: assignmentId },
       );
+      // Chỉ lưu metadata ảnh sau khi check-in hợp lệ; cùng transaction với roster.
+      if (mode === 'check-in' && photo) {
+        const files = manager.getRepository(FileObjectEntity);
+        await files.save(
+          files.create({
+            id: photo.id,
+            fileName: `checkin-${assignmentId}.${photo.mimeType.split('/')[1]}`,
+            mimeType: photo.mimeType,
+            sizeBytes: photo.size,
+            storageKey: `${PHOTO_KEY_PREFIX}${photo.key}`,
+            uploadedBy: user.userId,
+            scopeBranchId: staff.branchId,
+            createdBy: user.userId,
+          }),
+        );
+      }
       return this.selfView(after, staff, at);
     });
   }

@@ -807,6 +807,18 @@ Giáo viên ACTIVE có thể tạo bài và sửa/xóa/upload/gỡ tệp trên b
 | DELETE | `/workspace/records/:id` | remove; [remove](../../src/modules/workspace/workspace.controller.ts#L77) → [WorkspaceService.removeRecord](../../src/modules/workspace/workspace.service.ts#L319) | `@User() user: JwtPayload; @Param('id', ParseUUIDPipe) id: string` | `static keys {id}` | JWT + branch RLS; kiểm tra service WorkspaceService | `@Param('id', ParseUUIDPipe)` |
 | GET | `/workspace/:area` | Tổng quan finance / reports / marketing / parents / staff từ dữ liệu thực; [snapshot](../../src/modules/workspace/workspace.controller.ts#L83) → [WorkspaceService.snapshot](../../src/modules/workspace/workspace.service.ts#L162) | `@User() user: JwtPayload; @Param('area') area: string` | `static keys {data, records, users, ...base, generatedAt}` | JWT + branch RLS; kiểm tra service WorkspaceService | `Global ValidationPipe; kiểm tra bổ sung ở service` |
 
+## WorkShiftsSelfController / WorkShiftsController — ảnh check-in (2026-11-25)
+
+Chỉ liệt kê các route tự chấm công và ảnh check-in. [WorkShiftsSelfController](../../src/modules/work-shifts/work-shifts-self.controller.ts), [WorkShiftsController](../../src/modules/work-shifts/work-shifts.controller.ts).
+
+| Method | Full route | Mục đích / handler | Request DTO và params | Response data | Authentication / Authorization | Validation / interceptor |
+|---|---|---|---|---|---|---|
+| POST | `/work-shifts/me/assignments/:assignmentId/check-in` | Tự check-in ca hôm nay kèm ảnh → [WorkShiftsService.selfCheckIn](../../src/modules/work-shifts/work-shifts.service.ts) | `multipart/form-data`, trường `photo` (bắt buộc; JPEG/PNG/WebP theo magic bytes; ≤ 5 MB); `@Param('assignmentId', ParseUUIDPipe)` | Bản xem hôm nay `{serverTime, date, staff, assignments[]}`; `assignments[].attendance` có `checkInPhotoId` | JWT + branch RLS; 'workShift.checkIn' | `FileInterceptor('photo')`; tệp ghi trước transaction, xóa nếu check-in lỗi |
+| GET | `/work-shifts/me/attendance-photos/:fileId` | Ảnh check-in của chính nhân viên → `selfAttendancePhoto` | `@Param('fileId', ParseUUIDPipe)` | Nhị phân (không envelope); `Content-Type` ảnh, `Cache-Control: private, max-age=300`, `X-Content-Type-Options: nosniff` | JWT + branch RLS; 'workShift.checkIn'; ảnh phải gắn với ca của chính nhân viên | 404 nếu không thuộc nhân viên |
+| GET | `/work-shifts/branches/:branchId/attendance-photos/:fileId` | Ảnh check-in thuộc chấm công của cơ sở → `branchAttendancePhoto` | `@Param('branchId'/'fileId', ParseUUIDPipe)` | Nhị phân như trên | JWT + branch RLS; admin cơ sở hoặc 'workShift.read'/'workShift.assign' (`authorize(..., 'read')`) | 404 nếu ảnh không nằm trong roster cơ sở |
+
+- Ảnh lưu ở `WORK_SHIFT_PHOTO_DIR` (mặc định `./private-uploads/work-shift`), metadata ở `file_object` (`storage_key = 'work-shift/<uuid>'`). Bản ghi `roster.attendance[].checkInPhotoId` do server gán; lần lưu roster của admin chỉ được giữ nguyên hoặc bỏ trống ở bản ghi admin, không được đổi ở bản ghi self.
+
 ## ZoomTokenController — ZoomTokenModule
 
 [ZoomTokenController](../../src/modules/zoom-token/zoom-token.controller.ts#L12).

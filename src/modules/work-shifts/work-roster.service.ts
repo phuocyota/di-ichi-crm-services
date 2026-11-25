@@ -174,6 +174,14 @@ export class WorkRosterService extends BaseService {
           (!r.checkIn && r.checkOut)
         )
           fail();
+        // Ảnh check-in chỉ do server gán: admin được giữ ảnh cũ (kể cả khi đổi bản ghi self
+        // sang admin) hoặc bỏ trống, không được gắn ảnh khác.
+        if (
+          r.checkInPhotoId &&
+          r.checkInPhotoId !==
+            previousAttendance.get(r.assignmentId)?.checkInPhotoId
+        )
+          fail();
       } else {
         // Bản ghi tự chấm công do server sở hữu: chỉ luồng tự chấm công được tạo/sửa,
         // các lần lưu của admin phải giữ nguyên hoặc thay bằng bản ghi nguồn admin.
@@ -186,6 +194,7 @@ export class WorkRosterService extends BaseService {
             !sameValue(previous.checkIn, r.checkIn) ||
             !sameValue(previous.checkOut, r.checkOut) ||
             !sameValue(previous.note, r.note) ||
+            !sameValue(previous.checkInPhotoId, r.checkInPhotoId) ||
             previousAssignment?.personId !== assignment.personId ||
             previousAssignment?.date !== assignment.date
           )

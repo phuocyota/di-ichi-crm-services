@@ -5,13 +5,29 @@ import {
   ParseUUIDPipe,
   Post,
   Query,
+  Res,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { FileInterceptor } from '@nestjs/platform-express';
+import {
+  ApiBearerAuth,
+  ApiBody,
+  ApiConsumes,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
+import type { Response } from 'express';
 import { User } from 'src/common/decorator/user.decorator';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { Permission } from '../permission/permission.decorator';
-import { WorkShiftsService } from './work-shifts.service';
+import {
+  CHECK_IN_PHOTO_MAX_BYTES,
+  WorkShiftsService,
+  type CheckInPhotoUpload,
+} from './work-shifts.service';
 import { WorkSelfScheduleQueryDto } from './work-self-schedule.dto';
+import { sendAttendancePhoto } from './work-attendance-photo.response';
 
 /** Nhân viên tự chấm công ca làm của chính mình (app Di-Ichi-Employee). */
 @ApiTags('Ca làm')
@@ -37,12 +53,35 @@ export class WorkShiftsSelfController {
     return this.service.scheduleForSelf(user, query.from, query.to);
   }
   @Post('assignments/:assignmentId/check-in')
-  @ApiOperation({ summary: 'Nhân viên tự check-in ca hôm nay (giờ server)' })
+  @ApiOperation({
+    summary:
+      'Nhân viên tự check-in ca hôm nay kèm ảnh chụp tại chỗ (giờ server)',
+  })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['photo'],
+      properties: {
+        photo: {
+          type: 'string',
+          format: 'binary',
+          description: 'Ảnh JPEG, PNG hoặc WebP, tối đa 5 MB',
+        },
+      },
+    },
+  })
+  @UseInterceptors(
+    FileInterceptor('photo', {
+      limits: { fileSize: CHECK_IN_PHOTO_MAX_BYTES, files: 1 },
+    }),
+  )
   checkIn(
     @User() user: JwtPayload,
     @Param('assignmentId', ParseUUIDPipe) assignmentId: string,
+    @UploadedFile() photo?: CheckInPhotoUpload,
   ) {
-    return this.service.selfCheckIn(user, assignmentId);
+    return this.service.selfCheckIn(user, assignmentId, photo);
   }
   @Post('assignments/:assignmentId/check-out')
   @ApiOperation({
@@ -53,5 +92,19 @@ export class WorkShiftsSelfController {
     @Param('assignmentId', ParseUUIDPipe) assignmentId: string,
   ) {
     return this.service.selfCheckOut(user, assignmentId);
+  }
+  @Get('attendance-photos/:fileId')
+  @ApiOperation({
+    summary: 'Ảnh check-in của chính nhân viên đang đăng nhập (nhị phân)',
+  })
+  async photo(
+    @User() user: JwtPayload,
+    @Param('fileId', ParseUUIDPipe) fileId: string,
+    @Res() res: Response,
+  ) {
+    sendAttendancePhoto(
+      res,
+      await this.service.selfAttendancePhoto(user, fileId),
+    );
   }
 }
