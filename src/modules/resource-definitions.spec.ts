@@ -5,7 +5,7 @@ import { CRM_MODULES } from './modules';
 describe('CRM resource registry', () => {
   it('khai báo đủ resource CRUD và entity schema', () => {
     expect(CRM_RESOURCES).toHaveLength(50);
-    expect(CRM_ENTITIES).toHaveLength(66);
+    expect(CRM_ENTITIES).toHaveLength(67);
     expect(CRM_MODULES).toHaveLength(50);
     expect(new Set(CRM_RESOURCES.map((item) => item.route)).size).toBe(50);
     expect(new Set(CRM_RESOURCES.map((item) => item.table)).size).toBe(50);

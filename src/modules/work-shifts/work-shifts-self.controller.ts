@@ -1,4 +1,5 @@
 import {
+  Body,
   Controller,
   Get,
   Param,
@@ -28,6 +29,7 @@ import {
 } from './work-shifts.service';
 import { WorkSelfScheduleQueryDto } from './work-self-schedule.dto';
 import { sendAttendancePhoto } from './work-attendance-photo.response';
+import { SelfCheckOutDto } from './work-attendance-check.dto';
 
 /** Nhân viên tự chấm công ca làm của chính mình (app Di-Ichi-Employee). */
 @ApiTags('Ca làm')
@@ -68,6 +70,12 @@ export class WorkShiftsSelfController {
           format: 'binary',
           description: 'Ảnh JPEG, PNG hoặc WebP, tối đa 5 MB',
         },
+        reason: {
+          type: 'string',
+          maxLength: 500,
+          description:
+            'Lý do check-in muộn (bắt buộc khi check-in sau giờ bắt đầu ca)',
+        },
       },
     },
   })
@@ -80,18 +88,22 @@ export class WorkShiftsSelfController {
     @User() user: JwtPayload,
     @Param('assignmentId', ParseUUIDPipe) assignmentId: string,
     @UploadedFile() photo?: CheckInPhotoUpload,
+    // Multipart không đi qua DTO; service tự trim và giới hạn độ dài.
+    @Body('reason') reason?: string,
   ) {
-    return this.service.selfCheckIn(user, assignmentId, photo);
+    return this.service.selfCheckIn(user, assignmentId, photo, reason);
   }
   @Post('assignments/:assignmentId/check-out')
   @ApiOperation({
-    summary: 'Nhân viên tự check-out ca đã check-in (giờ server)',
+    summary:
+      'Nhân viên tự check-out ca đã check-in (giờ server); check-out sớm phải có lý do',
   })
   checkOut(
     @User() user: JwtPayload,
     @Param('assignmentId', ParseUUIDPipe) assignmentId: string,
+    @Body() dto: SelfCheckOutDto,
   ) {
-    return this.service.selfCheckOut(user, assignmentId);
+    return this.service.selfCheckOut(user, assignmentId, dto?.reason);
   }
   @Get('attendance-photos/:fileId')
   @ApiOperation({

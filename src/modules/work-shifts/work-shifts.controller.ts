@@ -19,6 +19,8 @@ import { User } from 'src/common/decorator/user.decorator';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { WorkShiftsService } from './work-shifts.service';
 import { sendAttendancePhoto } from './work-attendance-photo.response';
+import { CorrectAttendanceCheckDto } from './work-attendance-check.dto';
+import { WorkSelfScheduleQueryDto } from './work-self-schedule.dto';
 import { GetWorkShiftsDto, SaveWorkShiftsDto } from './work-shifts.dto';
 import {
   CreateWorkEmployeeDto,
@@ -99,6 +101,36 @@ export class WorkShiftsController {
       res,
       await this.service.branchAttendancePhoto(user, branchId, fileId),
     );
+  }
+  @Get('branches/:branchId/attendance-checks')
+  @ApiOperation({
+    summary:
+      'Lịch sử từng lần nhân viên tự check-in/check-out của cơ sở theo khoảng ngày (admin hoặc quyền workShift.read)',
+  })
+  attendanceChecks(
+    @User() user: JwtPayload,
+    @Param('branchId', ParseUUIDPipe) branchId: string,
+    @Query() query: WorkSelfScheduleQueryDto,
+  ) {
+    return this.service.branchAttendanceChecks(
+      user,
+      branchId,
+      query.from,
+      query.to,
+    );
+  }
+  @Patch('branches/:branchId/attendance-checks/:id')
+  @ApiOperation({
+    summary:
+      'Nhân sự sửa giờ một lần check của nhân viên (quyền workShift.attendance.correct)',
+  })
+  correctAttendanceCheck(
+    @User() user: JwtPayload,
+    @Param('branchId', ParseUUIDPipe) branchId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CorrectAttendanceCheckDto,
+  ) {
+    return this.service.correctAttendanceCheck(user, branchId, id, dto);
   }
   @Get('branches/:branchId/employees')
   @Header('Cache-Control', 'no-store')

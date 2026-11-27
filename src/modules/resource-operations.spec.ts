@@ -6,6 +6,7 @@ import { UserType } from 'src/common/enum/user-type.enum';
 import { CRM_ENTITIES, CRM_ENTITY_MAP } from './entities';
 import { CrmService } from '../crm/crm.service';
 import { SHIFT_REPORT_PERMISSIONS } from './shift-report/shift-report.permissions';
+import { POTENTIAL_CANDIDATE_PERMISSIONS } from './potential-candidate/potential-candidate.permissions';
 import {
   HR_SCHEDULER_ROLE,
   SUPER_HRM_ROLE,
@@ -346,7 +347,8 @@ describe('CrmService integration', () => {
     ).toBe(
       CRM_RESOURCES.length * 4 +
         SHIFT_REPORT_PERMISSIONS.length +
-        WORK_SHIFT_PERMISSIONS.length,
+        WORK_SHIFT_PERMISSIONS.length +
+        POTENTIAL_CANDIDATE_PERMISSIONS.length,
     );
     // Các quyền ghi HRM được cấp qua vai trò riêng.
     expect(
@@ -354,8 +356,9 @@ describe('CrmService integration', () => {
     ).toBe(
       CRM_RESOURCES.length * 4 +
         SHIFT_REPORT_PERMISSIONS.length +
-        WORK_SHIFT_PERMISSIONS.length -
-        4 +
+        WORK_SHIFT_PERMISSIONS.length +
+        POTENTIAL_CANDIDATE_PERMISSIONS.length -
+        5 +
         HR_SCHEDULER_ROLE.permissions.length +
         SUPER_HRM_ROLE.permissions.length +
         WORK_SHIFT_EMPLOYEE_ROLE.permissions.length,

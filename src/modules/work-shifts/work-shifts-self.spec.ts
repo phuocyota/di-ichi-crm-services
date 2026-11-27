@@ -101,15 +101,20 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
   const today = () =>
     http().get('/work-shifts/me/today').set('Authorization', token(employee));
   // Check-in luôn kèm ảnh hợp lệ; các test về ảnh gọi trực tiếp không qua helper.
+  // `reason`: lý do check-in muộn (multipart) hoặc check-out sớm (JSON).
   const self = (
     id: string,
     mode: 'check-in' | 'check-out',
     actor = employee,
+    reason?: string,
   ) => {
     const req = http()
       .post(`/work-shifts/me/assignments/${id}/${mode}`)
       .set('Authorization', token(actor));
-    return mode === 'check-in' ? req.attach('photo', JPEG, 'checkin.jpg') : req;
+    if (mode === 'check-out')
+      return reason === undefined ? req : req.send({ reason });
+    const upload = req.attach('photo', JPEG, 'checkin.jpg');
+    return reason === undefined ? upload : upload.field('reason', reason);
   };
   const adminSnapshot = async () =>
     (
@@ -503,7 +508,8 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
 
   it('admin giữ nguyên được bản ghi self, không được giả mạo/sửa, nhưng được thay bằng bản ghi admin', async () => {
     at('2026-11-23T14:00:00+07:00');
-    await self(evening, 'check-in').expect(201);
+    await self(evening, 'check-in').expect(400); // Muộn 30 phút mà chưa có lý do.
+    await self(evening, 'check-in', employee, 'Kẹt xe').expect(201);
     let snapshot = await adminSnapshot();
     const selfRecords = snapshot.roster.attendance;
     expect(selfRecords).toHaveLength(2);
@@ -982,6 +988,7 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
       'workShift.assign',
       'workShift.employee.create',
       'workShift.employee.update',
+      'workShift.attendance.correct',
     ]) {
       const { id: permissionId } = await db
         .getRepository(E.permission)
@@ -1400,5 +1407,188 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
       departmentId: department.id,
       name: 'Đã chỉnh sửa',
     });
+  });
+  it('lý do lệch giờ: bắt buộc khi check-in muộn/check-out sớm, lưu lịch sử từng lần check', async () => {
+    const created = await service.assignEmployees(admin, branchId, {
+      revision: (await adminSnapshot()).revision,
+      assignments: [
+        {
+          personId: employeeStaffId,
+          date: '2026-12-01',
+          shiftId: `${branchId}-morning`,
+          employeeType: 'sale',
+        },
+        {
+          personId: employeeStaffId,
+          date: '2026-12-01',
+          shiftId: `${branchId}-evening`,
+          employeeType: 'sale',
+        },
+      ],
+    });
+    const late = created.roster.assignments.find(
+      (a) => a.date === '2026-12-01' && a.start === '07:30',
+    )!.id;
+    const onTime = created.roster.assignments.find(
+      (a) => a.date === '2026-12-01' && a.start === '13:30',
+    )!.id;
+    const files = (await readdir(photoDir)).length;
+    // Đúng 07:30: chưa muộn (dưới 1 phút) nên không cần lý do; 07:31 đã muộn.
+    at('2026-12-01T07:31:00+07:00');
+    await self(late, 'check-in').expect(400);
+    await self(late, 'check-in', employee, '   ').expect(400);
+    await self(late, 'check-in', employee, 'x'.repeat(501)).expect(400);
+    expect((await readdir(photoDir)).length).toBe(files); // Không để lại ảnh.
+    const view = (
+      (await self(late, 'check-in', employee, '  Kẹt xe  ').expect(
+        201,
+      )) as Body<SelfView & { assignments: { checks: unknown[] }[] }>
+    ).body.data;
+    expect(view.assignments.find((a) => a.id === late)?.checks).toEqual([
+      {
+        type: 'check-in',
+        checkAt: new Date(now).toISOString(),
+        reason: 'Kẹt xe',
+      },
+    ]);
+    // Check-out sớm trước 13:30 phải có lý do (JSON body).
+    at('2026-12-01T13:00:00+07:00');
+    await self(late, 'check-out').expect(400);
+    await self(late, 'check-out', employee, 'y'.repeat(501)).expect(400);
+    await self(late, 'check-out', employee, 'Đi khám bệnh').expect(201);
+    // Ca chiều check-in sớm và check-out đúng giờ: lý do gửi kèm bị bỏ qua.
+    at('2026-12-01T13:05:00+07:00');
+    await self(onTime, 'check-in', employee, 'không cần').expect(201);
+    at('2026-12-01T20:00:00+07:00');
+    await self(onTime, 'check-out', employee, 'không cần').expect(201);
+
+    const rows = await db
+      .getRepository(E.workAttendanceCheck)
+      .find({ where: { scopeBranchId: branchId }, order: { checkAt: 'ASC' } });
+    const today = rows.filter((r) => [late, onTime].includes(r.assignmentId));
+    expect(
+      today.map((r) => [r.assignmentId, r.type, r.reason ?? null]),
+    ).toEqual([
+      [late, 'check-in', 'Kẹt xe'],
+      [late, 'check-out', 'Đi khám bệnh'],
+      [onTime, 'check-in', null],
+      [onTime, 'check-out', null],
+    ]);
+    for (const row of today) {
+      expect(row.usersId).toBe(employee.userId);
+      expect(row.description ?? null).toBeNull();
+      expect(new Date(row.checkAt).getTime()).toBe(
+        new Date(row.createdAt).getTime(),
+      );
+    }
+    expect(today[0].photoId).toEqual(expect.any(String));
+    expect(today[1].photoId ?? null).toBeNull();
+
+    // HRM đọc lịch sử check theo cơ sở; khác cơ sở bị chặn.
+    type ChecksView = {
+      canCorrect: boolean;
+      checks: {
+        id: string;
+        type: string;
+        assignmentId: string;
+        reason: string | null;
+        deviationMinutes: number;
+        corrected: boolean;
+        personId: string | null;
+      }[];
+    };
+    const list = (
+      actor: JwtPayload,
+      query = { from: '2026-12-01', to: '2026-12-01' },
+    ) =>
+      http()
+        .get(`/work-shifts/branches/${branchId}/attendance-checks`)
+        .query(query)
+        .set('Authorization', token(actor));
+    const listed = ((await list(admin).expect(200)) as Body<ChecksView>).body
+      .data;
+    expect(listed.canCorrect).toBe(true);
+    expect(listed.checks.map((c) => [c.type, c.deviationMinutes])).toEqual([
+      ['check-out', 0],
+      ['check-in', 0],
+      ['check-out', 30],
+      ['check-in', 1],
+    ]);
+    expect(listed.checks[3]).toMatchObject({
+      assignmentId: late,
+      personId: employeeStaffId,
+      reason: 'Kẹt xe',
+      corrected: false,
+    });
+    const viewerList = ((await list(viewer).expect(200)) as Body<ChecksView>)
+      .body.data;
+    expect(viewerList.canCorrect).toBe(false);
+    await list(otherBranchScheduler).expect(403);
+    await list(employee).expect(403);
+    await list(admin, { from: '2026-12-01', to: '2026-11-30' }).expect(400);
+
+    // Nhân sự sửa giờ check-in (gửi trễ): roster và lịch sử đồng bộ, created_at giữ nguyên.
+    const checkInRow = today[0];
+    const correct = (
+      actor: JwtPayload,
+      body: Record<string, unknown>,
+      id = checkInRow.id,
+    ) =>
+      http()
+        .patch(`/work-shifts/branches/${branchId}/attendance-checks/${id}`)
+        .set('Authorization', token(actor))
+        .send(body);
+    const fixed = '2026-12-01T07:29:00+07:00';
+    await correct(viewer, { checkAt: fixed, note: 'Mất mạng' }).expect(403);
+    await correct(otherBranchScheduler, { checkAt: fixed, note: 'x' }).expect(
+      403,
+    );
+    await correct(admin, { checkAt: fixed, note: '' }).expect(400);
+    await correct(admin, { checkAt: fixed }).expect(400);
+    await correct(admin, {
+      checkAt: '2026-12-02T07:29:00+07:00',
+      note: 'x',
+    }).expect(400); // Khác ngày/tương lai.
+    await correct(admin, {
+      checkAt: '2026-12-01T13:10:00+07:00',
+      note: 'x',
+    }).expect(400); // Sau giờ check-out.
+    await correct(admin, { checkAt: fixed, note: 'x' }, randomUUID()).expect(
+      404,
+    );
+    const corrected = (
+      (await correct(admin, {
+        checkAt: fixed,
+        note: 'Mất mạng lúc chấm',
+      }).expect(200)) as Body<
+        ChecksView['checks'][number] & { checkAt: string; createdAt: string }
+      >
+    ).body.data;
+    expect(corrected).toMatchObject({
+      corrected: true,
+      deviationMinutes: 0,
+      reason: 'Kẹt xe',
+      checkAt: new Date(fixed).toISOString(),
+      createdAt: new Date('2026-12-01T07:31:00+07:00').toISOString(),
+    });
+    const snapshot = await adminSnapshot();
+    expect(
+      snapshot.roster.attendance.find((r) => r.assignmentId === late),
+    ).toMatchObject({ source: 'self', checkIn: new Date(fixed).toISOString() });
+    const audit = await db.getRepository(E.auditLog).findBy({
+      entityType: 'work-shifts',
+      action: 'correct-attendance-check',
+    });
+    expect(audit).toHaveLength(1);
+    // Bản ghi đã chuyển sang admin chấm thì không sửa giờ check được nữa.
+    await adminPut(snapshot, [
+      ...snapshot.roster.attendance.filter((r) => r.assignmentId !== late),
+      {
+        ...snapshot.roster.attendance.find((r) => r.assignmentId === late),
+        source: 'admin',
+        note: 'Quản trị viên chấm lại',
+      },
+    ]).expect(200);
+    await correct(admin, { checkAt: fixed, note: 'x' }).expect(409);
   });
 });

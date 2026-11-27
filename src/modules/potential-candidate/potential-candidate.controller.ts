@@ -30,6 +30,7 @@ import {
 } from './dto/potential-candidate.dto';
 import { PotentialCandidateSummaryResponseDto } from './dto/potential-candidate-summary.dto';
 import { PotentialCandidateService } from './potential-candidate.service';
+import { POTENTIAL_CANDIDATE_CREATE_PERMISSION } from './potential-candidate.permissions';
 
 @ApiTags('Ứng viên tiềm năng')
 @ApiBearerAuth('access-token')
@@ -67,7 +68,8 @@ export class PotentialCandidateController {
   }
 
   @Post()
-  @Permission('student.create')
+  // Vai trò CRM cũ có `student.create` vẫn tạo được; nhân viên chỉ cần quyền tạo lead riêng.
+  @Permission(['student.create', POTENTIAL_CANDIDATE_CREATE_PERMISSION])
   @ApiOperation({ summary: 'Tạo hồ sơ học viên tiềm năng' })
   @ApiCreatedResponse({ type: PotentialCandidateResponseDto })
   create(@Body() dto: CreatePotentialCandidateDto, @User() user: JwtPayload) {

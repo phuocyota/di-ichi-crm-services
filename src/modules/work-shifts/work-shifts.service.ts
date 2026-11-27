@@ -7,7 +7,13 @@ import {
 } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
-import { DataSource, EntityManager, In, QueryFailedError } from 'typeorm';
+import {
+  Between,
+  DataSource,
+  EntityManager,
+  In,
+  QueryFailedError,
+} from 'typeorm';
 import { hash } from 'bcryptjs';
 import { BaseService } from 'src/common/sql/base.service';
 import { isAdministrator } from 'src/common/branch-scope/administrator';
@@ -35,7 +41,16 @@ import { UserRoleEntity } from '../user-role/user-role.entity';
 import { RoleEntity } from '../role/role.entity';
 import { PositionEntity } from '../position/position.entity';
 import { classifyWorkEmployee, isSchedulableStaff } from './work-employee-type';
-import { selfCheckInWindow, vnDate } from './work-shift-time';
+import {
+  ATTENDANCE_REASON_MAX,
+  earlyCheckOutMinutes,
+  lateCheckInMinutes,
+  selfCheckInWindow,
+  vnDate,
+  vnTimestamp,
+} from './work-shift-time';
+import { WorkAttendanceCheckEntity } from './work-attendance-check.entity';
+import type { CorrectAttendanceCheckDto } from './work-attendance-check.dto';
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { WorkRosterDto } from './work-roster.dto';
 import {
@@ -45,6 +60,7 @@ import {
 import {
   SUPER_HRM_ROLE,
   WORK_SHIFT_ASSIGN_PERMISSION,
+  WORK_SHIFT_ATTENDANCE_CORRECT_PERMISSION,
   WORK_SHIFT_DIRECTORY_READ_PERMISSION,
   WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION,
   WORK_SHIFT_EMPLOYEE_UPDATE_PERMISSION,
@@ -1084,6 +1100,7 @@ export class WorkShiftsService extends BaseService {
     now: number,
     from: string,
     to: string,
+    checks: WorkAttendanceCheckEntity[],
   ) {
     return snapshot.roster.assignments
       .filter(
@@ -1118,6 +1135,14 @@ export class WorkShiftsService extends BaseService {
                 checkInPhotoId: record.checkInPhotoId || null,
               }
             : null,
+          // Các lần tự check của ca (cũ trước), để nhân viên xem lại lý do đã gửi.
+          checks: checks
+            .filter((c) => c.assignmentId === a.id)
+            .map((c) => ({
+              type: c.type,
+              checkAt: new Date(c.checkAt).toISOString(),
+              reason: c.reason || null,
+            })),
           checkInOpensAt: new Date(window.open).toISOString(),
           checkInClosesAt: new Date(window.close).toISOString(),
           canCheckIn: !record && now >= window.open && now <= window.close,
@@ -1127,14 +1152,59 @@ export class WorkShiftsService extends BaseService {
       });
   }
   /** Chỉ trả lịch hôm nay của chính nhân viên; không lộ roster của người khác. */
-  private selfView(snapshot: Snapshot, staff: StaffEntity, now: number) {
+  private async selfView(
+    manager: EntityManager,
+    snapshot: Snapshot,
+    staff: StaffEntity,
+    now: number,
+  ) {
     const date = vnDate(now);
     return {
       serverTime: new Date(now).toISOString(),
       date,
       staff: { id: staff.id, name: staff.name },
-      assignments: this.selfAssignments(snapshot, staff, now, date, date),
+      assignments: this.selfAssignments(
+        snapshot,
+        staff,
+        now,
+        date,
+        date,
+        await this.selfChecks(manager, snapshot, staff, date, date),
+      ),
     };
+  }
+  /** Các lần tự check thuộc ca của chính nhân viên trong khoảng ngày, sắp theo giờ check. */
+  private async selfChecks(
+    manager: EntityManager,
+    snapshot: Snapshot,
+    staff: StaffEntity,
+    from: string,
+    to: string,
+  ) {
+    const ids = snapshot.roster.assignments
+      .filter(
+        (a) =>
+          a.kind === 'employee' &&
+          a.personId === staff.id &&
+          a.date >= from &&
+          a.date <= to,
+      )
+      .map((a) => a.id);
+    if (!ids.length) return [];
+    return manager.getRepository(WorkAttendanceCheckEntity).find({
+      where: { assignmentId: In(ids), scopeBranchId: staff.branchId },
+      order: { checkAt: 'ASC' },
+    });
+  }
+  /** Khoảng ngày YYYY-MM-DD hợp lệ, tối đa 62 ngày (dùng chung cho lịch nhân viên và lịch sử check). */
+  private assertDayRange(from: string, to: string) {
+    const days =
+      (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) /
+      86_400_000;
+    if (!Number.isFinite(days) || days < 0)
+      throw new BadRequestException('Khoảng ngày không hợp lệ.');
+    if (days > 61)
+      throw new BadRequestException('Chỉ xem tối đa 62 ngày mỗi lần.');
   }
   /** Lịch làm hôm nay (giờ Việt Nam) của nhân viên đang đăng nhập kèm trạng thái chấm công. */
   async todayForSelf(user: JwtPayload) {
@@ -1144,20 +1214,14 @@ export class WorkShiftsService extends BaseService {
       staff.branchId,
       await this.read(manager, staff.branchId),
     );
-    return this.selfView(snapshot, staff, Date.now());
+    return this.selfView(manager, snapshot, staff, Date.now());
   }
   /**
    * Lịch làm của nhân viên đang đăng nhập trong khoảng ngày (tối đa 62 ngày).
    * Chỉ trả ca của chính nhân viên; chấm công vẫn chỉ áp dụng cho ca hôm nay.
    */
   async scheduleForSelf(user: JwtPayload, from: string, to: string) {
-    const days =
-      (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) /
-      86_400_000;
-    if (!Number.isFinite(days) || days < 0)
-      throw new BadRequestException('Khoảng ngày không hợp lệ.');
-    if (days > 61)
-      throw new BadRequestException('Chỉ xem tối đa 62 ngày mỗi lần.');
+    this.assertDayRange(from, to);
     const manager = this.db.manager;
     const staff = await this.resolveSelfStaff(manager, user);
     const snapshot = this.response(
@@ -1171,18 +1235,28 @@ export class WorkShiftsService extends BaseService {
       from,
       to,
       staff: { id: staff.id, name: staff.name },
-      assignments: this.selfAssignments(snapshot, staff, now, from, to),
+      assignments: this.selfAssignments(
+        snapshot,
+        staff,
+        now,
+        from,
+        to,
+        await this.selfChecks(manager, snapshot, staff, from, to),
+      ),
     };
   }
   /**
    * Nhân viên tự check-in ca hôm nay kèm ảnh chụp tại chỗ; giờ ghi nhận là giờ server.
    * Ảnh được ghi đĩa trước transaction (không giữ khóa cơ sở khi ghi tệp) và bị xóa nếu check-in lỗi.
+   * `reason` bắt buộc khi check-in sau giờ bắt đầu ca (tính theo giờ server).
    */
   async selfCheckIn(
     user: JwtPayload,
     assignmentId: string,
     photo?: CheckInPhotoUpload,
+    reason?: unknown,
   ) {
+    const text = this.attendanceReason(reason);
     if (!photo?.buffer?.length)
       throw new BadRequestException('Vui lòng chụp ảnh khi check-in.');
     if (photo.buffer.length > CHECK_IN_PHOTO_MAX_BYTES)
@@ -1195,7 +1269,7 @@ export class WorkShiftsService extends BaseService {
     const directory = photoDirectory();
     const key = await this.storage.write(directory, photo.buffer);
     try {
-      return await this.selfAttendance(user, assignmentId, 'check-in', {
+      return await this.selfAttendance(user, assignmentId, 'check-in', text, {
         id: randomUUID(),
         key,
         mimeType,
@@ -1205,6 +1279,13 @@ export class WorkShiftsService extends BaseService {
       await this.storage.remove(directory, key).catch(() => undefined);
       throw error;
     }
+  }
+  /** Lý do lệch giờ: chuỗi đã trim (rỗng nếu không gửi), tối đa 500 ký tự. */
+  private attendanceReason(reason: unknown) {
+    const text = typeof reason === 'string' ? reason.trim() : '';
+    if (text.length > ATTENDANCE_REASON_MAX)
+      throw new BadRequestException('Lý do tối đa 500 ký tự.');
+    return text;
   }
   /** Ảnh check-in của chính nhân viên (chỉ ảnh gắn với ca của mình trong roster cơ sở). */
   async selfAttendancePhoto(user: JwtPayload, fileId: string) {
@@ -1254,19 +1335,27 @@ export class WorkShiftsService extends BaseService {
       ),
     };
   }
-  /** Nhân viên tự check-out ca đã check-in; giờ ghi nhận là giờ server. */
-  selfCheckOut(user: JwtPayload, assignmentId: string) {
-    return this.selfAttendance(user, assignmentId, 'check-out');
+  /** Nhân viên tự check-out ca đã check-in; giờ ghi nhận là giờ server. Check-out sớm phải có lý do. */
+  selfCheckOut(user: JwtPayload, assignmentId: string, reason?: unknown) {
+    return this.selfAttendance(
+      user,
+      assignmentId,
+      'check-out',
+      this.attendanceReason(reason),
+    );
   }
   private selfAttendance(
     user: JwtPayload,
     assignmentId: string,
     mode: 'check-in' | 'check-out',
+    reason: string,
     photo?: CheckInPhoto,
   ) {
     return this.db.transaction(async (manager) => {
       const staff = await this.resolveSelfStaff(manager, user);
       let at = Date.now();
+      // Lý do chỉ lưu khi lệch giờ ca; đúng giờ thì bỏ qua giá trị client gửi.
+      let storedReason: string | null = null;
       const after = await this.applyRosterChange(
         manager,
         user,
@@ -1303,6 +1392,13 @@ export class WorkShiftsService extends BaseService {
               throw new BadRequestException(
                 'Chưa đến hoặc đã quá giờ check-in của ca.',
               );
+            if (lateCheckInMinutes(item, at) >= 1) {
+              if (!reason)
+                throw new BadRequestException(
+                  'Vui lòng nhập lý do check-in muộn.',
+                );
+              storedReason = reason;
+            }
             roster.attendance.push({
               assignmentId: item.id,
               checkIn: timestamp,
@@ -1319,6 +1415,13 @@ export class WorkShiftsService extends BaseService {
             );
           if (record.checkOut)
             throw new ConflictException('Bạn đã check-out ca này.');
+          if (earlyCheckOutMinutes(item, at) >= 1) {
+            if (!reason)
+              throw new BadRequestException(
+                'Vui lòng nhập lý do check-out sớm.',
+              );
+            storedReason = reason;
+          }
           roster.attendance[index] = { ...record, checkOut: timestamp };
         },
         { selfAssignmentId: assignmentId },
@@ -1339,7 +1442,157 @@ export class WorkShiftsService extends BaseService {
           }),
         );
       }
-      return this.selfView(after, staff, at);
+      // Lịch sử từng lần check; `check_at` = `created_at` = giờ server lúc ghi nhận.
+      const checks = manager.getRepository(WorkAttendanceCheckEntity);
+      await checks.save(
+        checks.create({
+          scopeBranchId: staff.branchId,
+          checkAt: new Date(at),
+          createdAt: new Date(at),
+          type: mode,
+          assignmentId,
+          usersId: user.userId,
+          photoId: photo?.id ?? null,
+          reason: storedReason,
+          description: null,
+          createdBy: user.userId,
+        }),
+      );
+      return this.selfView(manager, after, staff, at);
+    });
+  }
+  /** Một dòng lịch sử check kèm thông tin ca (ca đã bị xóa khỏi roster: các trường ca = null). */
+  private attendanceCheckView(
+    check: WorkAttendanceCheckEntity,
+    assignments: Map<string, WorkRosterSnapshot['assignments'][number]>,
+  ) {
+    const a = assignments.get(check.assignmentId);
+    const checkAt = new Date(check.checkAt).getTime();
+    const corrected = checkAt !== new Date(check.createdAt).getTime();
+    return {
+      id: check.id,
+      type: check.type,
+      checkAt: new Date(checkAt).toISOString(),
+      createdAt: new Date(check.createdAt).toISOString(),
+      // Nhân sự đã sửa giờ check: `check_at` khác giờ hệ thống nhận (`created_at`).
+      corrected,
+      correctedBy: corrected ? check.updatedBy || null : null,
+      reason: check.reason || null,
+      description: check.description || null,
+      photoId: check.photoId || null,
+      assignmentId: check.assignmentId,
+      personId: a?.personId ?? null,
+      date: a?.date ?? null,
+      start: a?.start ?? null,
+      end: a?.end ?? null,
+      shiftName: a?.shiftName ?? null,
+      // Muộn (check-in) hoặc sớm (check-out) so với giờ ca, tính lại theo `check_at` hiện tại.
+      deviationMinutes: a
+        ? check.type === 'check-in'
+          ? lateCheckInMinutes(a, checkAt)
+          : earlyCheckOutMinutes(a, checkAt)
+        : 0,
+    };
+  }
+  /**
+   * Lịch sử check-in/check-out của cơ sở theo ngày check (giờ Việt Nam), mới nhất lên trước.
+   * Cùng điều kiện xem như phân lịch; `canCorrect` cho biết người xem được sửa giờ check.
+   */
+  async branchAttendanceChecks(
+    user: JwtPayload,
+    branchId: string,
+    from: string,
+    to: string,
+  ) {
+    this.assertDayRange(from, to);
+    await this.authorize(user, branchId, 'read');
+    const manager = this.db.manager;
+    const roster = this.response(
+      branchId,
+      await this.read(manager, branchId),
+    ).roster;
+    const rows = await manager.getRepository(WorkAttendanceCheckEntity).find({
+      where: {
+        scopeBranchId: branchId,
+        checkAt: Between(
+          new Date(vnTimestamp(from, '00:00')),
+          new Date(vnTimestamp(to, '00:00') + 86_400_000 - 1),
+        ),
+      },
+      order: { checkAt: 'DESC' },
+    });
+    const assignments = new Map(roster.assignments.map((a) => [a.id, a]));
+    return {
+      from,
+      to,
+      canCorrect: await this.permitted(
+        user,
+        WORK_SHIFT_ATTENDANCE_CORRECT_PERMISSION,
+      ),
+      checks: rows.map((row) => this.attendanceCheckView(row, assignments)),
+    };
+  }
+  /**
+   * Nhân sự sửa giờ một lần check (nhân viên chấm đúng giờ nhưng gửi trễ). Chỉ sửa `check_at`,
+   * `created_at` giữ nguyên; giờ check-in/check-out của roster đồng bộ theo và ghi nhật ký kèm lý do sửa.
+   */
+  async correctAttendanceCheck(
+    user: JwtPayload,
+    branchId: string,
+    id: string,
+    dto: CorrectAttendanceCheckDto,
+  ) {
+    await this.authorize(user, branchId, 'read');
+    if (!(await this.permitted(user, WORK_SHIFT_ATTENDANCE_CORRECT_PERMISSION)))
+      throw new ForbiddenException(
+        'Chỉ nhân sự được cấp quyền mới được sửa giờ chấm công.',
+      );
+    const note = dto.note.trim();
+    if (!note) throw new BadRequestException('Vui lòng nhập lý do sửa giờ.');
+    const checkAt = new Date(Date.parse(dto.checkAt));
+    return this.db.transaction(async (manager) => {
+      const checks = manager.getRepository(WorkAttendanceCheckEntity);
+      const check = await checks.findOneBy({ id, scopeBranchId: branchId });
+      if (!check) throw new NotFoundException('Không tìm thấy lần chấm công.');
+      const key = check.type === 'check-in' ? 'checkIn' : 'checkOut';
+      const after = await this.applyRosterChange(
+        manager,
+        user,
+        branchId,
+        null,
+        'correct-attendance-check',
+        `Nhân sự sửa giờ ${check.type}: ${note}`,
+        (roster) => {
+          const index = roster.attendance.findIndex(
+            (r) => r.assignmentId === check.assignmentId,
+          );
+          const record = index >= 0 ? roster.attendance[index] : undefined;
+          if (!record || record.source !== 'self')
+            throw new ConflictException(
+              'Ca đã được quản trị viên chấm công hoặc không còn bản ghi tự chấm công.',
+            );
+          // Chỉ sửa lần check đang là giờ chấm công của ca (không sửa lần check cũ đã bị thay).
+          if (
+            !record[key] ||
+            Date.parse(record[key]) !== new Date(check.checkAt).getTime()
+          )
+            throw new ConflictException(
+              'Lần check này không còn là giờ chấm công hiện tại của ca.',
+            );
+          roster.attendance[index] = {
+            ...record,
+            [key]: checkAt.toISOString(),
+          };
+        },
+        { selfAssignmentId: check.assignmentId },
+      );
+      check.checkAt = checkAt;
+      check.updatedBy = user.userId;
+      const saved = await checks.save(check);
+      return this.attendanceCheckView(
+        saved,
+        new Map(after.roster.assignments.map((a) => [a.id, a])),
+      );
     });
   }
 }

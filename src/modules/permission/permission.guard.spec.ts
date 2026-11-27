@@ -7,7 +7,7 @@ import { UserType } from 'src/common/enum/user-type.enum';
 
 describe('PermissionGuard teacher assignment reads', () => {
   const staffId = '00000000-0000-4000-8000-000000000001';
-  let permission: string;
+  let permission: string | string[];
   let selfRead: boolean;
   let guard: PermissionGuard;
   let findOneBy: jest.Mock;
@@ -103,5 +103,22 @@ describe('PermissionGuard teacher assignment reads', () => {
     await expect(guard.canActivate(context({ staffId }))).rejects.toThrow(
       'Bạn không có quyền',
     );
+  });
+
+  it('cho phép khi tài khoản có một trong các quyền được liệt kê', async () => {
+    permission = ['student.create', 'potentialCandidate.create'];
+    getExists.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    await expect(
+      guard.canActivate(context({}, UserType.KINH_DOANH, 'POST')),
+    ).resolves.toBe(true);
+    expect(getExists).toHaveBeenCalledTimes(2);
+  });
+
+  it('từ chối khi tài khoản không có quyền nào trong danh sách', async () => {
+    permission = ['student.create', 'potentialCandidate.create'];
+    await expect(
+      guard.canActivate(context({}, UserType.KINH_DOANH, 'POST')),
+    ).rejects.toThrow('Bạn không có quyền');
+    expect(getExists).toHaveBeenCalledTimes(2);
   });
 });

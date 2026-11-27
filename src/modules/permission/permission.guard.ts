@@ -25,7 +25,7 @@ export class PermissionGuard implements CanActivate {
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    const permission = this.reflector.getAllAndOverride<string>(
+    const permission = this.reflector.getAllAndOverride<string | string[]>(
       PERMISSION_KEY,
       [context.getHandler(), context.getClass()],
     );
@@ -75,11 +75,11 @@ export class PermissionGuard implements CanActivate {
       return true;
     }
 
-    const match = await hasRolePermission(
-      this.dataSource,
-      user.userId,
-      permission,
-    );
+    let match = false;
+    for (const code of Array.isArray(permission) ? permission : [permission]) {
+      match = await hasRolePermission(this.dataSource, user.userId, code);
+      if (match) break;
+    }
 
     if (!match) throw new ForbiddenException('Bạn không có quyền truy cập');
     return true;

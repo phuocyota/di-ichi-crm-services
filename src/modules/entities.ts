@@ -61,6 +61,7 @@ import { MessageJobEntity } from './message-job/message-job.entity';
 import { MessageChannelEntity } from './message-channel/message-channel.entity';
 import { MessageRecipientEntity } from './message-recipient/message-recipient.entity';
 import { FileObjectEntity } from './file-object/file-object.entity';
+import { WorkAttendanceCheckEntity } from './work-shifts/work-attendance-check.entity';
 import { AuditLogEntity } from './audit-log/audit-log.entity';
 import { ClassroomParticipantPermissionEntity } from './live-classroom/classroom-participant-permission.entity';
 import { LiveKitParticipantSessionEntity } from './livekit/livekit-participant-session.entity';
@@ -130,6 +131,7 @@ export const CRM_ENTITIES = [
   MessageChannelEntity,
   MessageRecipientEntity,
   FileObjectEntity,
+  WorkAttendanceCheckEntity,
   AuditLogEntity,
   ClassroomParticipantPermissionEntity,
   LiveKitSessionEntity,
@@ -189,6 +191,7 @@ export const CRM_ENTITY_MAP = {
   messageChannel: MessageChannelEntity,
   messageRecipient: MessageRecipientEntity,
   fileObject: FileObjectEntity,
+  workAttendanceCheck: WorkAttendanceCheckEntity,
   auditLog: AuditLogEntity,
   classroomParticipantPermission: ClassroomParticipantPermissionEntity,
   livekitSession: LiveKitSessionEntity,

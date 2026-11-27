@@ -3,11 +3,13 @@ import { BaseService } from 'src/common/sql/base.service';
 import { CRM_ENTITY_MAP } from 'src/modules/entities';
 import { DataSource, In } from 'typeorm';
 import { CRM_RESOURCES } from '../resource-definitions';
+import { POTENTIAL_CANDIDATE_PERMISSIONS } from '../potential-candidate/potential-candidate.permissions';
 import { SHIFT_REPORT_PERMISSIONS } from '../shift-report/shift-report.permissions';
 import {
   HR_SCHEDULER_ROLE,
   SUPER_HRM_ROLE,
   WORK_SHIFT_ASSIGN_PERMISSION,
+  WORK_SHIFT_ATTENDANCE_CORRECT_PERMISSION,
   WORK_SHIFT_DEPARTMENT_MANAGE_PERMISSION,
   WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION,
   WORK_SHIFT_EMPLOYEE_UPDATE_PERMISSION,
@@ -48,6 +50,9 @@ export class PermissionSeedService
         ),
         ...SHIFT_REPORT_PERMISSIONS.map((permission) => ({ ...permission })),
         ...WORK_SHIFT_PERMISSIONS.map((permission) => ({ ...permission })),
+        ...POTENTIAL_CANDIDATE_PERMISSIONS.map((permission) => ({
+          ...permission,
+        })),
       ];
       await permissionRepo.upsert(definitions, ['code']);
       const permissions = (await permissionRepo.findBy({
@@ -61,7 +66,8 @@ export class PermissionSeedService
               permission.code !== WORK_SHIFT_ASSIGN_PERMISSION &&
               permission.code !== WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION &&
               permission.code !== WORK_SHIFT_EMPLOYEE_UPDATE_PERMISSION &&
-              permission.code !== WORK_SHIFT_DEPARTMENT_MANAGE_PERMISSION,
+              permission.code !== WORK_SHIFT_DEPARTMENT_MANAGE_PERMISSION &&
+              permission.code !== WORK_SHIFT_ATTENDANCE_CORRECT_PERMISSION,
           )
           .map((permission) => ({
             roleId: role.id,

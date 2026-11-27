@@ -12,6 +12,10 @@ export const WORK_SHIFT_PERMISSIONS = [
   { code: 'workShift.employee.create', name: 'Thêm nhân viên phân ca (HRM)' },
   { code: 'workShift.employee.update', name: 'Sửa hồ sơ nhân viên (HRM)' },
   {
+    code: 'workShift.attendance.correct',
+    name: 'Sửa giờ check-in/check-out của nhân viên (HRM)',
+  },
+  {
     code: 'workShift.department.manage',
     name: 'Quản lý phòng ban dùng chung (HRM, chỉ super_hrm)',
   },
@@ -29,6 +33,9 @@ export const WORK_SHIFT_EMPLOYEE_UPDATE_PERMISSION =
   'workShift.employee.update';
 export const WORK_SHIFT_DEPARTMENT_MANAGE_PERMISSION =
   'workShift.department.manage';
+/** Nhân sự sửa giờ check khi nhân viên chấm đúng giờ nhưng gửi trễ; quản trị viên CRM không có. */
+export const WORK_SHIFT_ATTENDANCE_CORRECT_PERMISSION =
+  'workShift.attendance.correct';
 
 export const WORK_SHIFT_EMPLOYEE_ROLE = {
   code: 'work_shift_employee',
@@ -37,6 +44,7 @@ export const WORK_SHIFT_EMPLOYEE_ROLE = {
   // - `student.read`: dashboard tổng quan (`GET /dashboard/overview`) và chọn ứng viên khi tạo lịch hẹn.
   // - `course.read`, `class.read` và dữ liệu phụ của lớp: xem khóa học, danh sách lớp để đăng ký khóa học cho học viên.
   // - `candidateAppointment.read/create`: xem và tạo lịch hẹn.
+  // - `potentialCandidate.create`: thêm ứng viên tiềm năng (lead), không mở `POST /student`.
   permissions: [
     'workShift.checkIn',
     'student.read',
@@ -48,6 +56,7 @@ export const WORK_SHIFT_EMPLOYEE_ROLE = {
     'enrollment.read',
     'candidateAppointment.read',
     'candidateAppointment.create',
+    'potentialCandidate.create',
   ],
 };
 
@@ -62,6 +71,7 @@ export const HR_SCHEDULER_ROLE = {
     WORK_SHIFT_ASSIGN_PERMISSION,
     WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION,
     WORK_SHIFT_EMPLOYEE_UPDATE_PERMISSION,
+    WORK_SHIFT_ATTENDANCE_CORRECT_PERMISSION,
   ],
 };
 
@@ -80,6 +90,7 @@ export const SUPER_HRM_ROLE = {
     WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION,
     WORK_SHIFT_EMPLOYEE_UPDATE_PERMISSION,
     WORK_SHIFT_DEPARTMENT_MANAGE_PERMISSION,
+    WORK_SHIFT_ATTENDANCE_CORRECT_PERMISSION,
   ],
 };
 

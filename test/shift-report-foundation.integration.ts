@@ -348,7 +348,7 @@ describe(
     it('round trips additive online migrations, preserves legacy tables, and verifies columns, indexes, foreign keys and forced RLS', async () => {
       // S1-00 was last executed by the previous test; TypeORM rollback uses execution id.
       // Hoàn tác cả các migration bổ sung sau nhóm online.
-      for (let i = 0; i < 8; i++) await db.undoLastMigration();
+      for (let i = 0; i < 9; i++) await db.undoLastMigration();
       // Dữ liệu cũ: phòng ban trùng tên ở chi nhánh khác, được nhân sự và hồ sơ chờ HRM tham chiếu.
       const duplicate = randomUUID();
       await db.query(
@@ -393,6 +393,7 @@ describe(
         'AllowHrSchedulerGlobalRole1794700800000',
         'MakeDepartmentGlobal1794787200000',
         'AllowWorkShiftEmployeeGlobalRole1794873600000',
+        'CreateWorkAttendanceCheck1794960000000',
       ]);
       expect(
         await db.query(

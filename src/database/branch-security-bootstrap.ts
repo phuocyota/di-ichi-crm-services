@@ -13,6 +13,11 @@ const DEFERRED_FEATURES = [
     migration: 'AddShiftReportFoundation1793836800000',
   },
   {
+    label: 'Work Attendance Check',
+    tables: ['work_attendance_check'],
+    migration: 'CreateWorkAttendanceCheck1794960000000',
+  },
+  {
     label: 'Homework Lesson',
     tables: ['homework_lesson', 'homework_learner', 'homework_answer'],
     migration: 'AddHomeworkLessons1794484800000',
