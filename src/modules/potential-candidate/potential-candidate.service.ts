@@ -10,6 +10,15 @@ import { isAdministrator } from 'src/common/branch-scope/administrator';
 import { StudentStatus } from 'src/common/enum/student-status.enum';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { BaseService } from 'src/common/sql/base.service';
+import { assertCanMutateRecord } from 'src/modules/permission/record-ownership';
+import {
+  POTENTIAL_CANDIDATE_DELETE_PERMISSION,
+  POTENTIAL_CANDIDATE_UPDATE_PERMISSION,
+} from './potential-candidate.permissions';
+
+/** Ngoài admin: thấy lead mình phụ trách (Sale) hoặc lead do mình tạo. */
+const OWN_CANDIDATE_SCOPE = (alias: string) =>
+  `(${alias}.assignedSaleUserId = :saleUserId OR ${alias}.createdBy = :saleUserId)`;
 import { NotificationEntity } from 'src/modules/notification/notification.entity';
 import { StudentGuardianEntity } from 'src/modules/student-guardian/student-guardian.entity';
 import { StudentEntity } from 'src/modules/student/student.entity';
@@ -77,7 +86,7 @@ export class PotentialCandidateService extends BaseService {
       });
 
     if (!isAdministrator(user.userType)) {
-      queryBuilder.andWhere('student.assignedSaleUserId = :saleUserId', {
+      queryBuilder.andWhere(OWN_CANDIDATE_SCOPE('student'), {
         saleUserId: user.userId,
       });
     }
@@ -126,7 +135,7 @@ export class PotentialCandidateService extends BaseService {
       .andWhere('candidate.deletedAt IS NULL');
 
     if (!isAdministrator(user.userType)) {
-      qb.andWhere('candidate.assignedSaleUserId = :saleUserId', {
+      qb.andWhere(OWN_CANDIDATE_SCOPE('candidate'), {
         saleUserId: user.userId,
       });
     }
@@ -191,7 +200,7 @@ export class PotentialCandidateService extends BaseService {
       .andWhere('candidate.deletedAt IS NULL');
 
     if (!isAdministrator(user.userType)) {
-      queryBuilder.andWhere('candidate.assignedSaleUserId = :saleUserId', {
+      queryBuilder.andWhere(OWN_CANDIDATE_SCOPE('candidate'), {
         saleUserId: user.userId,
       });
     }
@@ -285,7 +294,7 @@ export class PotentialCandidateService extends BaseService {
     throw new ConflictException('Không thể sinh mã học viên.');
   }
 
-  /** Cùng phạm vi với sửa/xóa: admin xem mọi ứng viên, Sale chỉ xem ứng viên mình phụ trách. */
+  /** Admin xem mọi ứng viên; người khác xem lead mình phụ trách hoặc do mình tạo. */
   async findOne(id: string, user: JwtPayload) {
     const student = await this.dataSource.getRepository(StudentEntity).findOne({
       where: { id, status: StudentStatus.TRIAL, deletedAt: IsNull() },
@@ -293,7 +302,8 @@ export class PotentialCandidateService extends BaseService {
     if (!student) this.throwCandidateNotFound();
     if (
       !isAdministrator(user.userType) &&
-      student.assignedSaleUserId !== user.userId
+      student.assignedSaleUserId !== user.userId &&
+      student.createdBy !== user.userId
     ) {
       throw new ForbiddenException('Ứng viên không thuộc Sale đang đăng nhập.');
     }
@@ -310,14 +320,13 @@ export class PotentialCandidateService extends BaseService {
         where: { id, status: StudentStatus.TRIAL, deletedAt: IsNull() },
       });
       if (!student) this.throwCandidateNotFound();
-      if (
-        !isAdministrator(user.userType) &&
-        student.assignedSaleUserId !== user.userId
-      ) {
-        throw new ForbiddenException(
-          'Ứng viên không thuộc Sale đang đăng nhập.',
-        );
-      }
+      // Người tạo mặc định được sửa; Sale phụ trách cần quyền sửa lead; người khác cần thêm record.manageOthers.
+      await assertCanMutateRecord(manager, user, {
+        createdBy: student.createdBy,
+        permissions: ['student.update', POTENTIAL_CANDIDATE_UPDATE_PERMISSION],
+        allowOthers: student.assignedSaleUserId === user.userId,
+        message: 'Ứng viên không thuộc Sale đang đăng nhập.',
+      });
 
       if (dto.assignedSaleUserId !== undefined) {
         student.assignedSaleUserId = await resolveStudentSale(
@@ -391,14 +400,12 @@ export class PotentialCandidateService extends BaseService {
         where: { id, status: StudentStatus.TRIAL, deletedAt: IsNull() },
       });
       if (!student) this.throwCandidateNotFound();
-      if (
-        !isAdministrator(user.userType) &&
-        student.assignedSaleUserId !== user.userId
-      ) {
-        throw new ForbiddenException(
-          'Ứng viên không thuộc Sale đang đăng nhập.',
-        );
-      }
+      // Người tạo mặc định được xóa; lead của người khác cần quyền xóa và record.manageOthers.
+      await assertCanMutateRecord(manager, user, {
+        createdBy: student.createdBy,
+        permissions: ['student.delete', POTENTIAL_CANDIDATE_DELETE_PERMISSION],
+        message: 'Chỉ người tạo ứng viên hoặc admin được xóa ứng viên này.',
+      });
 
       student.deletedAt = new Date();
       student.updatedBy = user.userId;

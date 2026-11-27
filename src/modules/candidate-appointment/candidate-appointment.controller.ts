@@ -65,7 +65,7 @@ export class CandidateAppointmentController {
   }
 
   @Patch(':id')
-  @Permission('candidateAppointment.update')
+  @Permission('candidateAppointment.update', { ownRecord: true })
   @ApiOkResponse({ type: CandidateAppointmentResponseDto })
   update(
     @Param('id', ParseUUIDPipe) id: string,
@@ -76,7 +76,7 @@ export class CandidateAppointmentController {
   }
 
   @Delete(':id')
-  @Permission('candidateAppointment.delete')
+  @Permission('candidateAppointment.delete', { ownRecord: true })
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiNoContentResponse()
   remove(@Param('id', ParseUUIDPipe) id: string, @User() user: JwtPayload) {

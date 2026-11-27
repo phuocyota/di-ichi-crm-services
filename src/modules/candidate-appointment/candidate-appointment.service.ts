@@ -9,6 +9,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { isAdministrator } from 'src/common/branch-scope/administrator';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { BaseService } from 'src/common/sql/base.service';
+import { assertCanMutateRecord } from 'src/modules/permission/record-ownership';
 import { Brackets, IsNull, Repository } from 'typeorm';
 import { BranchEntity } from '../branch/branch.entity';
 import { StudentGuardianEntity } from '../student-guardian/student-guardian.entity';
@@ -137,6 +138,7 @@ export class CandidateAppointmentService extends BaseService {
   ) {
     const appointment = await this.getAppointment(id);
     await this.ensureBranchAccess(appointment.branchId, user);
+    await this.ensureOwner(appointment, user, 'candidateAppointment.update');
     const branchId = dto.branchId ?? appointment.branchId;
     await this.ensureBranchAccess(branchId, user);
     const candidateId =
@@ -167,6 +169,7 @@ export class CandidateAppointmentService extends BaseService {
   async remove(id: string, user: JwtPayload): Promise<void> {
     const appointment = await this.getAppointment(id);
     await this.ensureBranchAccess(appointment.branchId, user);
+    await this.ensureOwner(appointment, user, 'candidateAppointment.delete');
     if (appointment.status === 'Đã hoàn thành') {
       throw new ConflictException('Không thể xóa lịch hẹn đã hoàn thành');
     }
@@ -234,6 +237,19 @@ export class CandidateAppointmentService extends BaseService {
         'Bạn không có quyền truy cập lịch hẹn của chi nhánh này',
       );
     }
+  }
+
+  /** Người tạo lịch hẹn mặc định được sửa/xóa; lịch của người khác cần thêm `record.manageOthers` (hoặc admin). */
+  private ensureOwner(
+    appointment: CandidateAppointmentEntity,
+    user: JwtPayload,
+    permission: string,
+  ) {
+    return assertCanMutateRecord(this.appointmentRepo.manager, user, {
+      createdBy: appointment.createdBy,
+      permissions: [permission],
+      message: 'Chỉ người tạo lịch hẹn hoặc admin được sửa, xóa lịch hẹn này',
+    });
   }
 
   private async getAppointment(id: string) {

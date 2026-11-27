@@ -7,6 +7,7 @@ import { CRM_ENTITIES, CRM_ENTITY_MAP } from './entities';
 import { CrmService } from '../crm/crm.service';
 import { SHIFT_REPORT_PERMISSIONS } from './shift-report/shift-report.permissions';
 import { POTENTIAL_CANDIDATE_PERMISSIONS } from './potential-candidate/potential-candidate.permissions';
+import { RECORD_PERMISSIONS } from './permission/record-ownership';
 import {
   HR_SCHEDULER_ROLE,
   SUPER_HRM_ROLE,
@@ -348,7 +349,8 @@ describe('CrmService integration', () => {
       CRM_RESOURCES.length * 4 +
         SHIFT_REPORT_PERMISSIONS.length +
         WORK_SHIFT_PERMISSIONS.length +
-        POTENTIAL_CANDIDATE_PERMISSIONS.length,
+        POTENTIAL_CANDIDATE_PERMISSIONS.length +
+        RECORD_PERMISSIONS.length,
     );
     // Các quyền ghi HRM được cấp qua vai trò riêng.
     expect(
@@ -357,7 +359,8 @@ describe('CrmService integration', () => {
       CRM_RESOURCES.length * 4 +
         SHIFT_REPORT_PERMISSIONS.length +
         WORK_SHIFT_PERMISSIONS.length +
-        POTENTIAL_CANDIDATE_PERMISSIONS.length -
+        POTENTIAL_CANDIDATE_PERMISSIONS.length +
+        RECORD_PERMISSIONS.length -
         5 +
         HR_SCHEDULER_ROLE.permissions.length +
         SUPER_HRM_ROLE.permissions.length +

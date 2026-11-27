@@ -9,6 +9,11 @@ import { UserRoleEntity } from 'src/modules/user-role/user-role.entity';
 import { UserAccountEntity } from 'src/modules/user-account/user-account.entity';
 import { SortOrder } from './dto/get-potential-candidate.dto';
 import { PotentialCandidateService } from './potential-candidate.service';
+import { hasRolePermission } from 'src/modules/permission/role-permission.query';
+
+jest.mock('src/modules/permission/role-permission.query', () => ({
+  hasRolePermission: jest.fn().mockResolvedValue(false),
+}));
 
 describe('PotentialCandidateService', () => {
   const userId = randomUUID();
@@ -44,7 +49,7 @@ describe('PotentialCandidateService', () => {
       stopped: 4,
     });
     expect(queryBuilder.andWhere).toHaveBeenCalledWith(
-      'student.assignedSaleUserId = :saleUserId',
+      '(student.assignedSaleUserId = :saleUserId OR student.createdBy = :saleUserId)',
       { saleUserId: userId },
     );
   });
@@ -113,7 +118,7 @@ describe('PotentialCandidateService', () => {
       { status: 'trial' },
     );
     expect(queryBuilder.andWhere).toHaveBeenCalledWith(
-      'candidate.assignedSaleUserId = :saleUserId',
+      '(candidate.assignedSaleUserId = :saleUserId OR candidate.createdBy = :saleUserId)',
       { saleUserId: userId },
     );
     expect(queryBuilder.orderBy).toHaveBeenCalledWith(
@@ -209,12 +214,14 @@ describe('PotentialCandidateService', () => {
       },
     ]);
     expect(queryBuilder.andWhere).toHaveBeenCalledWith(
-      'candidate.assignedSaleUserId = :saleUserId',
+      '(candidate.assignedSaleUserId = :saleUserId OR candidate.createdBy = :saleUserId)',
       { saleUserId: userId },
     );
   });
 
   it('updates candidate and guardians in one transaction', async () => {
+    // Sale phụ trách (không phải người tạo) có quyền sửa lead.
+    (hasRolePermission as jest.Mock).mockResolvedValueOnce(true);
     const student = {
       id: studentId,
       name: 'Candidate',
@@ -278,6 +285,7 @@ describe('PotentialCandidateService', () => {
       id: studentId,
       status: 'trial',
       assignedSaleUserId: userId,
+      createdBy: userId,
       deletedAt: null,
     } as StudentEntity;
     const studentRepo = {
@@ -302,6 +310,79 @@ describe('PotentialCandidateService', () => {
     expect(student.deletedAt).toBeInstanceOf(Date);
     expect(student.updatedBy).toBe(userId);
     expect(studentRepo.save).toHaveBeenCalledWith(student);
+  });
+
+  const updateService = (student: object) => {
+    const studentRepo = {
+      findOne: jest.fn().mockResolvedValue(student),
+      save: jest.fn((value: object) => Promise.resolve(value)),
+    };
+    const guardianRepo = { find: jest.fn().mockResolvedValue([]) };
+    const manager = {
+      getRepository: jest.fn((entity: unknown) =>
+        entity === StudentEntity ? studentRepo : guardianRepo,
+      ),
+    } as unknown as EntityManager;
+    const dataSource = {
+      transaction: jest.fn((callback: (value: EntityManager) => unknown) =>
+        callback(manager),
+      ),
+    } as unknown as DataSource;
+    return { service: new PotentialCandidateService(dataSource), studentRepo };
+  };
+
+  it('người tạo mặc định sửa được lead của mình dù không có quyền sửa', async () => {
+    const { service, studentRepo } = updateService({
+      id: studentId,
+      status: 'trial',
+      assignedSaleUserId: null,
+      createdBy: userId,
+      deletedAt: null,
+    });
+    await service.update(studentId, { school: 'THCS A' }, user);
+    expect(studentRepo.save).toHaveBeenCalled();
+  });
+
+  it('Sale phụ trách không phải người tạo cần quyền sửa lead', async () => {
+    const { service, studentRepo } = updateService({
+      id: studentId,
+      status: 'trial',
+      assignedSaleUserId: userId,
+      createdBy: randomUUID(),
+      deletedAt: null,
+    });
+    await expect(
+      service.update(studentId, { school: 'THCS A' }, user),
+    ).rejects.toThrow('Ứng viên không thuộc Sale đang đăng nhập.');
+    expect(studentRepo.save).not.toHaveBeenCalled();
+  });
+
+  it('từ chối xóa lead khi không phải người tạo', async () => {
+    const student = {
+      id: studentId,
+      status: 'trial',
+      assignedSaleUserId: userId,
+      createdBy: randomUUID(),
+      deletedAt: null,
+    } as StudentEntity;
+    const studentRepo = {
+      findOne: jest.fn().mockResolvedValue(student),
+      save: jest.fn(),
+    };
+    const manager = {
+      getRepository: jest.fn().mockReturnValue(studentRepo),
+    } as unknown as EntityManager;
+    const dataSource = {
+      transaction: jest.fn((callback: (value: EntityManager) => unknown) =>
+        callback(manager),
+      ),
+    } as unknown as DataSource;
+    const service = new PotentialCandidateService(dataSource);
+
+    await expect(service.remove(studentId, user)).rejects.toThrow(
+      'Chỉ người tạo ứng viên hoặc admin được xóa ứng viên này.',
+    );
+    expect(studentRepo.save).not.toHaveBeenCalled();
   });
 
   const createManager = (branchAccounts: object[] = []) => {

@@ -21,6 +21,7 @@ import {
 } from 'typeorm';
 import { CRM_ENTITY_MAP as E } from '../entities';
 import { POTENTIAL_CANDIDATE_PERMISSION_GROUPS } from '../potential-candidate/potential-candidate.permissions';
+import { RECORD_PERMISSION_GROUPS } from '../permission/record-ownership';
 import { SHIFT_REPORT_PERMISSION_GROUPS } from '../shift-report/shift-report.permissions';
 import { WORK_SHIFT_PERMISSION_GROUPS } from '../work-shifts/work-shift.permissions';
 import { UserStatus } from '../user-account/user-account.enum';
@@ -156,6 +157,7 @@ export class SystemSettingsService extends BaseService {
         ...SHIFT_REPORT_PERMISSION_GROUPS,
         ...WORK_SHIFT_PERMISSION_GROUPS,
         ...POTENTIAL_CANDIDATE_PERMISSION_GROUPS,
+        ...RECORD_PERMISSION_GROUPS,
       ],
       currentUserId: user.userId,
     };

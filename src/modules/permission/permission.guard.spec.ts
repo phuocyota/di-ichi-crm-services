@@ -2,13 +2,18 @@ import { ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { DataSource } from 'typeorm';
 import { PermissionGuard } from './permission.guard';
-import { PERMISSION_KEY, TEACHER_SELF_READ_KEY } from './permission.decorator';
+import {
+  OWN_RECORD_KEY,
+  PERMISSION_KEY,
+  TEACHER_SELF_READ_KEY,
+} from './permission.decorator';
 import { UserType } from 'src/common/enum/user-type.enum';
 
 describe('PermissionGuard teacher assignment reads', () => {
   const staffId = '00000000-0000-4000-8000-000000000001';
   let permission: string | string[];
   let selfRead: boolean;
+  let ownRecord: boolean;
   let guard: PermissionGuard;
   let findOneBy: jest.Mock;
   let getExists: jest.Mock;
@@ -34,6 +39,7 @@ describe('PermissionGuard teacher assignment reads', () => {
   beforeEach(() => {
     permission = 'classStaff.read';
     selfRead = true;
+    ownRecord = false;
     findOneBy = jest.fn().mockResolvedValue({ staffId });
     getExists = jest.fn().mockResolvedValue(false);
     const qb = {
@@ -49,7 +55,9 @@ describe('PermissionGuard teacher assignment reads', () => {
       getAllAndOverride: (key: string) =>
         key === PERMISSION_KEY
           ? permission
-          : key === TEACHER_SELF_READ_KEY && selfRead,
+          : key === OWN_RECORD_KEY
+            ? ownRecord
+            : key === TEACHER_SELF_READ_KEY && selfRead,
     } as unknown as Reflector;
     guard = new PermissionGuard(reflector, {
       getRepository,
@@ -112,6 +120,31 @@ describe('PermissionGuard teacher assignment reads', () => {
       guard.canActivate(context({}, UserType.KINH_DOANH, 'POST')),
     ).resolves.toBe(true);
     expect(getExists).toHaveBeenCalledTimes(2);
+  });
+
+  it('ownRecord: cho nhân viên thiếu quyền sửa/xóa đi tiếp để service kiểm tra người tạo', async () => {
+    permission = 'candidateAppointment.update';
+    ownRecord = true;
+    await expect(
+      guard.canActivate(context({}, UserType.KINH_DOANH, 'PATCH')),
+    ).resolves.toBe(true);
+    await expect(
+      guard.canActivate(context({}, UserType.KINH_DOANH, 'DELETE')),
+    ).resolves.toBe(true);
+  });
+
+  it('ownRecord: không áp cho GET/POST và học viên', async () => {
+    permission = 'candidateAppointment.update';
+    ownRecord = true;
+    selfRead = false;
+    for (const method of ['GET', 'POST']) {
+      await expect(
+        guard.canActivate(context({}, UserType.KINH_DOANH, method)),
+      ).rejects.toThrow('Bạn không có quyền');
+    }
+    await expect(
+      guard.canActivate(context({}, UserType.STUDENT, 'PATCH')),
+    ).rejects.toThrow('Bạn không có quyền');
   });
 
   it('từ chối khi tài khoản không có quyền nào trong danh sách', async () => {

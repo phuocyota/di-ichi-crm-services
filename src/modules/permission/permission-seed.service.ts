@@ -5,6 +5,7 @@ import { DataSource, In } from 'typeorm';
 import { CRM_RESOURCES } from '../resource-definitions';
 import { POTENTIAL_CANDIDATE_PERMISSIONS } from '../potential-candidate/potential-candidate.permissions';
 import { SHIFT_REPORT_PERMISSIONS } from '../shift-report/shift-report.permissions';
+import { RECORD_PERMISSIONS } from './record-ownership';
 import {
   HR_SCHEDULER_ROLE,
   SUPER_HRM_ROLE,
@@ -53,6 +54,7 @@ export class PermissionSeedService
         ...POTENTIAL_CANDIDATE_PERMISSIONS.map((permission) => ({
           ...permission,
         })),
+        ...RECORD_PERMISSIONS.map((permission) => ({ ...permission })),
       ];
       await permissionRepo.upsert(definitions, ['code']);
       const permissions = (await permissionRepo.findBy({

@@ -32,6 +32,7 @@ import { PotentialCandidateSummaryResponseDto } from './dto/potential-candidate-
 import { PotentialCandidateService } from './potential-candidate.service';
 import {
   POTENTIAL_CANDIDATE_CREATE_PERMISSION,
+  POTENTIAL_CANDIDATE_DELETE_PERMISSION,
   POTENTIAL_CANDIDATE_UPDATE_PERMISSION,
 } from './potential-candidate.permissions';
 
@@ -88,7 +89,9 @@ export class PotentialCandidateController {
   }
 
   @Patch(':id')
-  @Permission(['student.update', POTENTIAL_CANDIDATE_UPDATE_PERMISSION])
+  @Permission(['student.update', POTENTIAL_CANDIDATE_UPDATE_PERMISSION], {
+    ownRecord: true,
+  })
   @ApiOperation({ summary: 'Cập nhật ứng viên tiềm năng' })
   @ApiOkResponse({ type: PotentialCandidateResponseDto })
   update(
@@ -100,7 +103,9 @@ export class PotentialCandidateController {
   }
 
   @Delete(':id')
-  @Permission('student.delete')
+  @Permission(['student.delete', POTENTIAL_CANDIDATE_DELETE_PERMISSION], {
+    ownRecord: true,
+  })
   @ApiOperation({ summary: 'Xóa ứng viên tiềm năng' })
   @ApiOkResponse({ type: PotentialCandidateResponseDto })
   remove(@Param('id', ParseUUIDPipe) id: string, @User() user: JwtPayload) {

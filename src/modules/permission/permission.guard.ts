@@ -9,6 +9,7 @@ import { Reflector } from '@nestjs/core';
 import { DataSource } from 'typeorm';
 import { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import {
+  OWN_RECORD_KEY,
   PERMISSION_KEY,
   PORTAL_SCOPED_READ_KEY,
   TEACHER_SELF_READ_KEY,
@@ -81,7 +82,19 @@ export class PermissionGuard implements CanActivate {
       if (match) break;
     }
 
-    if (!match) throw new ForbiddenException('Bạn không có quyền truy cập');
-    return true;
+    if (match) return true;
+
+    // Người tạo mặc định được sửa/xóa bản ghi của mình; service kiểm tra người tạo (assertCanMutateRecord).
+    if (
+      user.userType !== UserType.STUDENT &&
+      ['PATCH', 'PUT', 'DELETE'].includes(request.method ?? '') &&
+      this.reflector.getAllAndOverride<boolean>(OWN_RECORD_KEY, [
+        context.getHandler(),
+        context.getClass(),
+      ])
+    )
+      return true;
+
+    throw new ForbiddenException('Bạn không có quyền truy cập');
   }
 }
