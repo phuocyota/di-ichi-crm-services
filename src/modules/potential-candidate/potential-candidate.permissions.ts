@@ -2,10 +2,18 @@
 export const POTENTIAL_CANDIDATE_CREATE_PERMISSION =
   'potentialCandidate.create';
 
+/** Sửa ứng viên tiềm năng; service vẫn giới hạn Sale chỉ sửa ứng viên mình phụ trách. */
+export const POTENTIAL_CANDIDATE_UPDATE_PERMISSION =
+  'potentialCandidate.update';
+
 export const POTENTIAL_CANDIDATE_PERMISSIONS = [
   {
     code: POTENTIAL_CANDIDATE_CREATE_PERMISSION,
     name: 'Tạo ứng viên tiềm năng (lead)',
+  },
+  {
+    code: POTENTIAL_CANDIDATE_UPDATE_PERMISSION,
+    name: 'Sửa ứng viên tiềm năng (lead) mình phụ trách',
   },
 ];
 

@@ -45,6 +45,7 @@ export const WORK_SHIFT_EMPLOYEE_ROLE = {
   // - `course.read`, `class.read` và dữ liệu phụ của lớp: xem khóa học, danh sách lớp để đăng ký khóa học cho học viên.
   // - `candidateAppointment.read/create`: xem và tạo lịch hẹn.
   // - `potentialCandidate.create`: thêm ứng viên tiềm năng (lead), không mở `POST /student`.
+  // - `potentialCandidate.update`: Kinh doanh sửa lead mình phụ trách, không mở `PATCH /student`.
   permissions: [
     'workShift.checkIn',
     'student.read',
@@ -57,6 +58,7 @@ export const WORK_SHIFT_EMPLOYEE_ROLE = {
     'candidateAppointment.read',
     'candidateAppointment.create',
     'potentialCandidate.create',
+    'potentialCandidate.update',
   ],
 };
 

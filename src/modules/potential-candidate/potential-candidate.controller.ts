@@ -30,7 +30,10 @@ import {
 } from './dto/potential-candidate.dto';
 import { PotentialCandidateSummaryResponseDto } from './dto/potential-candidate-summary.dto';
 import { PotentialCandidateService } from './potential-candidate.service';
-import { POTENTIAL_CANDIDATE_CREATE_PERMISSION } from './potential-candidate.permissions';
+import {
+  POTENTIAL_CANDIDATE_CREATE_PERMISSION,
+  POTENTIAL_CANDIDATE_UPDATE_PERMISSION,
+} from './potential-candidate.permissions';
 
 @ApiTags('Ứng viên tiềm năng')
 @ApiBearerAuth('access-token')
@@ -85,7 +88,7 @@ export class PotentialCandidateController {
   }
 
   @Patch(':id')
-  @Permission('student.update')
+  @Permission(['student.update', POTENTIAL_CANDIDATE_UPDATE_PERMISSION])
   @ApiOperation({ summary: 'Cập nhật ứng viên tiềm năng' })
   @ApiOkResponse({ type: PotentialCandidateResponseDto })
   update(
