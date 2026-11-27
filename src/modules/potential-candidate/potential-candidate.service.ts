@@ -285,6 +285,24 @@ export class PotentialCandidateService extends BaseService {
     throw new ConflictException('Không thể sinh mã học viên.');
   }
 
+  /** Cùng phạm vi với sửa/xóa: admin xem mọi ứng viên, Sale chỉ xem ứng viên mình phụ trách. */
+  async findOne(id: string, user: JwtPayload) {
+    const student = await this.dataSource.getRepository(StudentEntity).findOne({
+      where: { id, status: StudentStatus.TRIAL, deletedAt: IsNull() },
+    });
+    if (!student) this.throwCandidateNotFound();
+    if (
+      !isAdministrator(user.userType) &&
+      student.assignedSaleUserId !== user.userId
+    ) {
+      throw new ForbiddenException('Ứng viên không thuộc Sale đang đăng nhập.');
+    }
+    const guardians = await this.dataSource
+      .getRepository(StudentGuardianEntity)
+      .find({ where: { studentId: id } });
+    return { ...student, guardians };
+  }
+
   async update(id: string, dto: UpdatePotentialCandidateDto, user: JwtPayload) {
     return this.dataSource.transaction(async (manager) => {
       const studentRepo = manager.getRepository(StudentEntity);

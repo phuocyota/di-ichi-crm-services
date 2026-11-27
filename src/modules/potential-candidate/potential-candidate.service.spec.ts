@@ -495,4 +495,65 @@ describe('PotentialCandidateService', () => {
 
     expect(transaction).toHaveBeenCalledTimes(2);
   });
+
+  describe('findOne', () => {
+    const makeService = (student: unknown, guardians: unknown[] = []) => {
+      const findGuardians = jest.fn().mockResolvedValue(guardians);
+      const dataSource = {
+        getRepository: jest.fn((entity: unknown) =>
+          entity === StudentGuardianEntity
+            ? { find: findGuardians }
+            : { findOne: jest.fn().mockResolvedValue(student) },
+        ),
+      } as unknown as DataSource;
+      return {
+        service: new PotentialCandidateService(dataSource),
+        findGuardians,
+      };
+    };
+
+    it('trả chi tiết kèm người giám hộ cho Sale phụ trách', async () => {
+      const guardian = { id: randomUUID(), studentId, isPrimary: true };
+      const { service, findGuardians } = makeService(
+        { id: studentId, status: 'trial', assignedSaleUserId: userId },
+        [guardian],
+      );
+      await expect(service.findOne(studentId, user)).resolves.toEqual({
+        id: studentId,
+        status: 'trial',
+        assignedSaleUserId: userId,
+        guardians: [guardian],
+      });
+      expect(findGuardians).toHaveBeenCalledWith({ where: { studentId } });
+    });
+
+    it('cho admin xem ứng viên của Sale khác', async () => {
+      const { service } = makeService({
+        id: studentId,
+        status: 'trial',
+        assignedSaleUserId: randomUUID(),
+      });
+      await expect(
+        service.findOne(studentId, { userId, userType: UserType.ADMIN }),
+      ).resolves.toMatchObject({ id: studentId, guardians: [] });
+    });
+
+    it('từ chối Sale không phụ trách ứng viên', async () => {
+      const { service } = makeService({
+        id: studentId,
+        status: 'trial',
+        assignedSaleUserId: randomUUID(),
+      });
+      await expect(service.findOne(studentId, user)).rejects.toThrow(
+        'Ứng viên không thuộc Sale đang đăng nhập.',
+      );
+    });
+
+    it('trả 404 khi không có ứng viên', async () => {
+      const { service } = makeService(null);
+      await expect(service.findOne(studentId, user)).rejects.toThrow(
+        'Ứng viên tiềm năng không tồn tại.',
+      );
+    });
+  });
 });

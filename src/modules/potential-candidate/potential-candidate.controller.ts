@@ -67,6 +67,14 @@ export class PotentialCandidateController {
     return this.potentialCandidateService.findAll(query, user);
   }
 
+  @Get(':id')
+  @Permission('student.read')
+  @ApiOperation({ summary: 'Lấy chi tiết ứng viên tiềm năng' })
+  @ApiOkResponse({ type: PotentialCandidateResponseDto })
+  findOne(@Param('id', ParseUUIDPipe) id: string, @User() user: JwtPayload) {
+    return this.potentialCandidateService.findOne(id, user);
+  }
+
   @Post()
   // Vai trò CRM cũ có `student.create` vẫn tạo được; nhân viên chỉ cần quyền tạo lead riêng.
   @Permission(['student.create', POTENTIAL_CANDIDATE_CREATE_PERMISSION])
