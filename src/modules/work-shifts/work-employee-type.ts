@@ -41,6 +41,8 @@ const EXCLUDED_TYPES = new Set([
   'ADMIN',
   'SUPER_ADMIN',
   'STUDENT',
+  // Nhân sự HRM phân lịch cho người khác, không được phân ca/chấm công.
+  'HRM',
 ]);
 const INACTIVE_STATUSES = new Set([
   'INACTIVE',

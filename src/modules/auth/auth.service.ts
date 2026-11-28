@@ -23,7 +23,10 @@ import { UserAccountEntity } from '../user-account/user-account.entity';
 import { UserStatus } from '../user-account/user-account.enum';
 import { UserRoleEntity } from '../user-role/user-role.entity';
 import { hasGlobalRole } from '../permission/role-permission.query';
-import { SUPER_HRM_ROLE } from '../work-shifts/work-shift.permissions';
+import {
+  HR_SCHEDULER_ROLE,
+  SUPER_HRM_ROLE,
+} from '../work-shifts/work-shift.permissions';
 import { ChangeStaffPasswordDto } from './dto/change-staff-password.dto';
 import { ChangeStudentPasswordDto } from './dto/change-student-password.dto';
 import { LoginDto } from './dto/login.dto';
@@ -210,6 +213,11 @@ export class AuthService extends BaseService {
       user.staff?.type,
       Boolean(user.student),
     );
+    // Nhân sự HRM chỉ đăng nhập ứng dụng HRM (`/auth/staff/login`), không vào CRM.
+    if (userType === UserType.HRM)
+      throw new ForbiddenException(
+        'Tài khoản nhân sự HRM chỉ đăng nhập được ứng dụng HRM',
+      );
     return this.createLoginResponse(
       user.id,
       userType,
@@ -394,6 +402,10 @@ export class AuthService extends BaseService {
     // SUPER_HRM chỉ cấp cho tài khoản không gắn nhân sự (xem `staffLogin`), không lấy từ loại nhân sự.
     if (normalized === UserType.SUPER_HRM)
       throw new ForbiddenException('Loại người dùng chưa được cấu hình');
+    if (normalized === UserType.HRM && !roles.includes(HR_SCHEDULER_ROLE.code))
+      throw new ForbiddenException(
+        'Tài khoản nhân sự HRM chưa được cấp vai trò phân lịch',
+      );
     if (
       normalized &&
       Object.values(UserType).includes(normalized as UserType)

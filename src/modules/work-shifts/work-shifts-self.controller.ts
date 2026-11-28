@@ -29,7 +29,6 @@ import {
 } from './work-shifts.service';
 import { WorkSelfScheduleQueryDto } from './work-self-schedule.dto';
 import { sendAttendancePhoto } from './work-attendance-photo.response';
-import { SelfCheckOutDto } from './work-attendance-check.dto';
 
 /** Nhân viên tự chấm công ca làm của chính mình (app Di-Ichi-Employee). */
 @ApiTags('Ca làm')
@@ -96,18 +95,46 @@ export class WorkShiftsSelfController {
   @Post('assignments/:assignmentId/check-out')
   @ApiOperation({
     summary:
-      'Nhân viên tự check-out ca đã check-in (giờ server); check-out sớm phải có lý do',
+      'Nhân viên tự check-out ca đã check-in kèm ảnh chụp tại chỗ (giờ server); check-out sớm phải có lý do',
   })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['photo'],
+      properties: {
+        photo: {
+          type: 'string',
+          format: 'binary',
+          description: 'Ảnh JPEG, PNG hoặc WebP, tối đa 5 MB',
+        },
+        reason: {
+          type: 'string',
+          maxLength: 500,
+          description:
+            'Lý do check-out sớm (bắt buộc khi check-out trước giờ kết thúc ca)',
+        },
+      },
+    },
+  })
+  @UseInterceptors(
+    FileInterceptor('photo', {
+      limits: { fileSize: CHECK_IN_PHOTO_MAX_BYTES, files: 1 },
+    }),
+  )
   checkOut(
     @User() user: JwtPayload,
     @Param('assignmentId', ParseUUIDPipe) assignmentId: string,
-    @Body() dto: SelfCheckOutDto,
+    @UploadedFile() photo?: CheckInPhotoUpload,
+    // Multipart không đi qua DTO; service tự trim và giới hạn độ dài.
+    @Body('reason') reason?: string,
   ) {
-    return this.service.selfCheckOut(user, assignmentId, dto?.reason);
+    return this.service.selfCheckOut(user, assignmentId, photo, reason);
   }
   @Get('attendance-photos/:fileId')
   @ApiOperation({
-    summary: 'Ảnh check-in của chính nhân viên đang đăng nhập (nhị phân)',
+    summary:
+      'Ảnh check-in/check-out của chính nhân viên đang đăng nhập (nhị phân)',
   })
   async photo(
     @User() user: JwtPayload,

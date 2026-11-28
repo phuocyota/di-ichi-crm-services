@@ -273,6 +273,58 @@ describe('AuthService integration', () => {
       .update(role.id, { scopeBranchId: null });
   });
 
+  it('nhân sự HRM chi nhánh: bắt buộc vai trò hr_scheduler, chỉ đăng nhập ứng dụng HRM', async () => {
+    const branch = await dataSource
+      .getRepository(CRM_ENTITY_MAP.branch)
+      .findOneByOrFail({ code: 'TEST-BRANCH' });
+    const staff = await dataSource.getRepository(CRM_ENTITY_MAP.staff).save({
+      code: 'TEST-HRM',
+      branchId: branch.id,
+      name: 'Nhân sự Đà Lạt',
+      type: UserType.HRM,
+      status: 'active',
+    });
+    const account = await dataSource
+      .getRepository(CRM_ENTITY_MAP.userAccount)
+      .save({
+        staffId: staff.id,
+        email: 'branch-hrm@example.com',
+        passwordHash: await hash('hrm-password', 12),
+        status: UserStatus.ACTIVE,
+      });
+    const credentials = {
+      email: 'branch-hrm@example.com',
+      password: 'hrm-password',
+    };
+    // Chưa có vai trò hr_scheduler: không đăng nhập được.
+    await expect(service.staffLogin(credentials)).rejects.toMatchObject({
+      status: 403,
+    });
+    const role = await dataSource
+      .getRepository(CRM_ENTITY_MAP.role)
+      .save({ code: 'hr_scheduler', name: 'Nhân sự phân lịch' });
+    await dataSource
+      .getRepository(CRM_ENTITY_MAP.userRole)
+      .save({ userId: account.id, roleId: role.id });
+
+    const result = await service.staffLogin(credentials);
+    expect(result).toMatchObject({
+      userId: account.id,
+      userType: UserType.HRM,
+      branchId: branch.id,
+      fullName: 'Nhân sự Đà Lạt',
+    });
+    const payload = jwt.verify(result.accessToken, jwtSecret) as JwtPayload;
+    expect(payload).toMatchObject({
+      userType: UserType.HRM,
+      branchId: branch.id,
+    });
+    // Không dùng được đăng nhập CRM.
+    await expect(service.login(credentials)).rejects.toMatchObject({
+      status: 403,
+    });
+  });
+
   it('đăng nhập tài khoản học sinh không cần liên kết staff', async () => {
     const result = await service.studentLogin({
       email: 'STUDENT@example.com',

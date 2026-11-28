@@ -361,7 +361,8 @@ describe('CrmService integration', () => {
         WORK_SHIFT_PERMISSIONS.length +
         POTENTIAL_CANDIDATE_PERMISSIONS.length +
         RECORD_PERMISSIONS.length -
-        5 +
+        // assign, employee.create/update/delete, department.manage, attendance.correct, teacher.manage
+        7 +
         HR_SCHEDULER_ROLE.permissions.length +
         SUPER_HRM_ROLE.permissions.length +
         WORK_SHIFT_EMPLOYEE_ROLE.permissions.length,

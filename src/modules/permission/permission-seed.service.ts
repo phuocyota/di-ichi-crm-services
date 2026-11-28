@@ -14,6 +14,8 @@ import {
   WORK_SHIFT_DEPARTMENT_MANAGE_PERMISSION,
   WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION,
   WORK_SHIFT_EMPLOYEE_UPDATE_PERMISSION,
+  WORK_SHIFT_EMPLOYEE_DELETE_PERMISSION,
+  WORK_SHIFT_TEACHER_MANAGE_PERMISSION,
   WORK_SHIFT_EMPLOYEE_ROLE,
   WORK_SHIFT_PERMISSIONS,
 } from '../work-shifts/work-shift.permissions';
@@ -69,7 +71,9 @@ export class PermissionSeedService
               permission.code !== WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION &&
               permission.code !== WORK_SHIFT_EMPLOYEE_UPDATE_PERMISSION &&
               permission.code !== WORK_SHIFT_DEPARTMENT_MANAGE_PERMISSION &&
-              permission.code !== WORK_SHIFT_ATTENDANCE_CORRECT_PERMISSION,
+              permission.code !== WORK_SHIFT_ATTENDANCE_CORRECT_PERMISSION &&
+              permission.code !== WORK_SHIFT_EMPLOYEE_DELETE_PERMISSION &&
+              permission.code !== WORK_SHIFT_TEACHER_MANAGE_PERMISSION,
           )
           .map((permission) => ({
             roleId: role.id,

@@ -40,6 +40,8 @@ export class BranchScopeInterceptor implements NestInterceptor {
       return this.superHrm(context, request, next);
     if (!user.branchId)
       throw new ForbiddenException('Tài khoản chưa được gắn chi nhánh');
+    if (user.userType === UserType.HRM)
+      return this.branchHrm(context, request, next);
     // Chỉ Start/Join mới cần nhiều transaction độc lập; đường legacy giữ nguyên.
     if (this.reflector.get<boolean>('onlineWorkflow', context.getHandler())) {
       return defer(() =>
@@ -81,6 +83,47 @@ export class BranchScopeInterceptor implements NestInterceptor {
       if (granted) grants.add(options.role);
       if (permissionGranted && permission) grants.add(permission);
       return this.transactions.run(branchId, handle, grants);
+    });
+  }
+
+  /**
+   * Nhân sự HRM của một chi nhánh: chỉ chạy handler phân lịch (khai báo `CrossBranchScope` của super_hrm)
+   * và luôn trong phạm vi RLS của chi nhánh tài khoản. Không bao giờ mở chi nhánh khác, kể cả khi có
+   * quyền `options.permission` (đường tạo nhân viên liên chi nhánh của người khác vẫn giữ nguyên).
+   */
+  private branchHrm(
+    context: ExecutionContext,
+    request: { user?: JwtPayload; params?: Record<string, string> },
+    next: CallHandler,
+  ): Observable<unknown> {
+    const user = request.user!;
+    const options = this.reflector.getAllAndOverride<
+      CrossBranchScopeOptions | undefined
+    >(CROSS_BRANCH_SCOPE, [context.getHandler(), context.getClass()]);
+    if (
+      options?.role !== SUPER_HRM_ROLE.code ||
+      this.reflector.get<boolean>('onlineWorkflow', context.getHandler())
+    )
+      throw new ForbiddenException(
+        'Tài khoản nhân sự HRM chỉ dùng được ứng dụng HRM',
+      );
+    const target = request.params?.[options.param ?? 'branchId'];
+    if (target !== undefined && target !== user.branchId)
+      throw new ForbiddenException(
+        'Tài khoản nhân sự HRM chỉ thao tác được chi nhánh của mình',
+      );
+    const handle = (): Promise<unknown> => lastValueFrom(next.handle());
+    return defer(async () => {
+      const grants = new Set<string>();
+      const permission = options.permission;
+      if (permission) {
+        if (!(await hasRolePermission(this.db, user.userId, permission)))
+          throw new ForbiddenException(
+            'Bạn không có quyền thực hiện thao tác này.',
+          );
+        grants.add(permission);
+      }
+      return this.transactions.run(user.branchId!, handle, grants);
     });
   }
 

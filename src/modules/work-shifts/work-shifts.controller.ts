@@ -29,6 +29,11 @@ import {
 import { SaveWorkDepartmentDto } from './work-department.dto';
 import { WorkDirectoryKind, WorkDirectoryQueryDto } from './work-directory.dto';
 import {
+  CreateWorkTeacherDto,
+  UpdateWorkTeacherDto,
+  WorkClassScheduleQueryDto,
+} from './work-hrm-staff.dto';
+import {
   AssignEmployeeShiftsDto,
   CreateDayOffDto,
   DeleteDayOffQueryDto,
@@ -180,6 +185,74 @@ export class WorkShiftsController {
     @Body() dto: UpdateWorkEmployeeDto,
   ) {
     return this.service.updateEmployee(user, branchId, id, dto);
+  }
+  @Delete('branches/:branchId/employees/:id')
+  @ApiOperation({
+    summary:
+      'Cho nhân viên kinh doanh nghỉ việc: khóa tài khoản, giữ lịch sử (quyền workShift.employee.delete)',
+  })
+  deactivateEmployee(
+    @User() user: JwtPayload,
+    @Param('branchId', ParseUUIDPipe) branchId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.deactivateEmployee(user, branchId, id);
+  }
+  @Get('branches/:branchId/specialties')
+  @ApiOperation({ summary: 'Danh mục chuyên môn cho form giáo viên trên HRM' })
+  specialties(
+    @User() user: JwtPayload,
+    @Param('branchId', ParseUUIDPipe) branchId: string,
+  ) {
+    return this.service.specialties(user, branchId);
+  }
+  @Post('branches/:branchId/teachers')
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({
+    summary:
+      'Thêm giáo viên kèm tài khoản app giáo viên (quyền workShift.teacher.manage)',
+  })
+  createTeacher(
+    @User() user: JwtPayload,
+    @Param('branchId', ParseUUIDPipe) branchId: string,
+    @Body() dto: CreateWorkTeacherDto,
+  ) {
+    return this.service.createTeacher(user, branchId, dto);
+  }
+  @Patch('branches/:branchId/teachers/:id')
+  @ApiOperation({ summary: 'Cập nhật hồ sơ giáo viên tại chi nhánh' })
+  updateTeacher(
+    @User() user: JwtPayload,
+    @Param('branchId', ParseUUIDPipe) branchId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateWorkTeacherDto,
+  ) {
+    return this.service.updateTeacher(user, branchId, id, dto);
+  }
+  @Delete('branches/:branchId/teachers/:id')
+  @ApiOperation({
+    summary:
+      'Cho giáo viên nghỉ việc (từ chối nếu còn buổi dạy sắp tới; lịch học do admin xử lý)',
+  })
+  deactivateTeacher(
+    @User() user: JwtPayload,
+    @Param('branchId', ParseUUIDPipe) branchId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.deactivateTeacher(user, branchId, id);
+  }
+  @Get('branches/:branchId/class-schedules')
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({
+    summary:
+      'Lịch học của chi nhánh, chỉ xem (quyền workShift.classSchedule.read); thao tác qua CRM admin',
+  })
+  classSchedules(
+    @User() user: JwtPayload,
+    @Param('branchId', ParseUUIDPipe) branchId: string,
+    @Query() query: WorkClassScheduleQueryDto,
+  ) {
+    return this.service.classSchedules(user, branchId, query);
   }
   @Get('branches/:branchId/departments')
   @ApiOperation({ summary: 'Danh sách phòng ban (dùng chung mọi chi nhánh)' })

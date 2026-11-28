@@ -16,6 +16,7 @@ import { CRM_ENTITIES, CRM_ENTITY_MAP as E } from '../entities';
 import { PermissionSeedService } from 'src/modules/permission/permission-seed.service';
 import { UserType } from 'src/common/enum/user-type.enum';
 import { StudentStatus } from 'src/common/enum/student-status.enum';
+import { ScheduleStatus } from '../schedule/schedule.enum';
 import { UserStatus } from '../user-account/user-account.enum';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { WorkShiftsController } from './work-shifts.controller';
@@ -84,6 +85,7 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
     superHrm: JwtPayload,
     hrmOnly: JwtPayload,
     noRoleAccount: JwtPayload,
+    branchHrm: JwtPayload,
     otherBranchId: string,
     employeeStaffId: string,
     otherStaffId: string;
@@ -100,8 +102,8 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
   const http = () => request(app.getHttpServer());
   const today = () =>
     http().get('/work-shifts/me/today').set('Authorization', token(employee));
-  // Check-in luôn kèm ảnh hợp lệ; các test về ảnh gọi trực tiếp không qua helper.
-  // `reason`: lý do check-in muộn (multipart) hoặc check-out sớm (JSON).
+  // Check-in/check-out luôn kèm ảnh hợp lệ; các test về ảnh gọi trực tiếp không qua helper.
+  // `reason`: lý do check-in muộn hoặc check-out sớm (multipart).
   const self = (
     id: string,
     mode: 'check-in' | 'check-out',
@@ -111,9 +113,7 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
     const req = http()
       .post(`/work-shifts/me/assignments/${id}/${mode}`)
       .set('Authorization', token(actor));
-    if (mode === 'check-out')
-      return reason === undefined ? req : req.send({ reason });
-    const upload = req.attach('photo', JPEG, 'checkin.jpg');
+    const upload = req.attach('photo', JPEG, `${mode}.jpg`);
     return reason === undefined ? upload : upload.field('reason', reason);
   };
   const adminSnapshot = async () =>
@@ -308,6 +308,28 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
       passwordHash: 'not-used-for-login',
     });
     noRoleAccount = { userId: noRole.id, userType: UserType.SUPER_HRM };
+    // Nhân sự HRM của cơ sở chính: loại `HRM`, vai trò hr_scheduler.
+    const branchHrmStaff = await db.getRepository(E.staff).save({
+      code: 'BRANCH-HRM',
+      branchId,
+      name: 'BRANCH-HRM',
+      type: 'HRM',
+      status: 'active',
+    });
+    const branchHrmAccount = await db.getRepository(E.userAccount).save({
+      staffId: branchHrmStaff.id,
+      email: 'branch-hrm@example.test',
+      status: UserStatus.ACTIVE,
+      passwordHash: 'not-used-for-login',
+    });
+    await db
+      .getRepository(E.userRole)
+      .save({ userId: branchHrmAccount.id, roleId: scheduler.id });
+    branchHrm = {
+      userId: branchHrmAccount.id,
+      userType: UserType.HRM,
+      branchId,
+    };
     process.env.JWT_SECRET = secret;
     const module = await Test.createTestingModule({
       controllers: [
@@ -875,12 +897,18 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
 
     const own = await list(branchId, 'teachers', admin).expect(200);
     expect(own.headers['cache-control']).toBe('no-store');
+    // `admin` có vai trò hr_scheduler (quản lý giáo viên) nên nhận thêm các trường của form sửa.
+    expect(own.body.data.canManage).toBe(true);
     expect(own.body.data.data).toEqual([
       {
         id: local.id,
         code: local.code,
         name: local.name,
         status: local.status,
+        email: null,
+        phone: null,
+        specialtyId: null,
+        specialty: null,
       },
     ]);
     const cross = await list(otherBranchId, 'teachers', hrmOnly).expect(200);
@@ -965,6 +993,293 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
         token({ userId: superHrm.userId, userType: UserType.SUPER_HRM }),
       )
       .expect(401);
+  });
+
+  it('nhân sự HRM chỉ dùng route phân lịch trong chi nhánh của mình, không bị phân ca', async () => {
+    const as = (req: request.Test) =>
+      req.set('Authorization', token(branchHrm));
+    expect(
+      (
+        (await as(http().get(`/work-shifts/branches/${branchId}`)).expect(
+          200,
+        )) as Body<{ canAssign: boolean }>
+      ).body.data.canAssign,
+    ).toBe(true);
+    await as(http().get(`/work-shifts/branches/${otherBranchId}`)).expect(403);
+    const branches = (await as(http().get('/work-shifts/branches')).expect(
+      200,
+    )) as Body<{ allBranches: boolean; branches: { id: string }[] }>;
+    expect(branches.body.data.allBranches).toBe(false);
+    expect(branches.body.data.branches.map(({ id }) => id)).toEqual([branchId]);
+    const choices = (await as(
+      http().get('/work-shifts/employee-branches'),
+    ).expect(200)) as Body<{ id: string }[]>;
+    expect(choices.body.data.map(({ id }) => id)).toEqual([branchId]);
+    const department = await db
+      .getRepository(E.department)
+      .save({ name: 'HRM chi nhánh', code: 'WS-BHRM', status: 'active' });
+    const input = {
+      code: 'BHRM-NEW',
+      name: 'Nhân viên do HRM chi nhánh tạo',
+      departmentId: department.id,
+      email: 'bhrm-new@example.test',
+    };
+    // Không tạo được nhân viên hay hồ sơ chờ ở chi nhánh khác.
+    await as(http().post(`/work-shifts/branches/${otherBranchId}/employees`))
+      .send(input)
+      .expect(403);
+    await as(
+      http().post(`/work-shifts/branches/${otherBranchId}/employee-drafts`),
+    )
+      .send(input)
+      .expect(403);
+    expect(await db.getRepository(E.staff).existsBy({ code: 'BHRM-NEW' })).toBe(
+      false,
+    );
+    await as(http().post(`/work-shifts/branches/${branchId}/employees`))
+      .send(input)
+      .expect(201);
+    // Không chấm công, không dùng route ngoài HRM.
+    await as(http().get('/work-shifts/me/today')).expect(403);
+    // Không nằm trong danh sách nhân viên phân ca.
+    const employees = (await as(
+      http().get(`/work-shifts/branches/${branchId}/employees`),
+    ).expect(200)) as Body<
+      { id: string; name: string }[] | { items?: unknown }
+    >;
+    expect(JSON.stringify(employees.body.data)).not.toContain('BRANCH-HRM');
+    // Dọn nhân viên vừa tạo: các test sau đếm danh sách nhân viên của cơ sở.
+    const created = await db
+      .getRepository(E.staff)
+      .findOneByOrFail({ code: 'BHRM-NEW' });
+    await db.getRepository(E.userAccount).delete({ staffId: created.id });
+    await db.getRepository(E.staff).delete({ id: created.id });
+  });
+
+  it('nhân sự HRM: cho nghỉ việc nhân viên, CRUD giáo viên, lịch học chỉ xem', async () => {
+    at('2026-11-25T08:00:00+07:00');
+    const as = (req: request.Test, actor = branchHrm) =>
+      req.set('Authorization', token(actor));
+    const base = `/work-shifts/branches/${branchId}`;
+    const otherBase = `/work-shifts/branches/${otherBranchId}`;
+
+    // Nhân viên kinh doanh: cho nghỉ việc (khóa tài khoản), ẩn khỏi danh sách phân ca.
+    const department = await db
+      .getRepository(E.department)
+      .save({ name: 'HRM nghỉ việc', code: 'WS-RETIRE', status: 'active' });
+    const hired = (await as(http().post(`${base}/employees`))
+      .send({
+        code: 'RETIRE-1',
+        name: 'Nhân viên nghỉ việc',
+        departmentId: department.id,
+        email: 'retire-1@example.test',
+      })
+      .expect(201)) as Body<{ id: string }>;
+    const hiredId = hired.body.data.id;
+    const list = (await as(http().get(`${base}/employees`)).expect(
+      200,
+    )) as Body<{
+      canDeleteEmployee: boolean;
+    }>;
+    expect(list.body.data.canDeleteEmployee).toBe(true);
+    await as(http().delete(`${otherBase}/employees/${hiredId}`)).expect(403);
+    await as(http().delete(`${base}/employees/${hiredId}`), viewer).expect(403);
+    await as(http().delete(`${base}/employees/${hiredId}`)).expect(200);
+    expect(
+      await db.getRepository(E.staff).findOneByOrFail({ id: hiredId }),
+    ).toMatchObject({ status: 'inactive' });
+    const retiredAccount = await db
+      .getRepository(E.userAccount)
+      .findOneByOrFail({ staffId: hiredId });
+    expect(retiredAccount.lockedAt).toBeTruthy();
+    const after = (await as(http().get(`${base}/employees`)).expect(
+      200,
+    )) as Body<{ employees: { id: string }[] }>;
+    expect(after.body.data.employees.map(({ id }) => id)).not.toContain(
+      hiredId,
+    );
+    await as(http().delete(`${base}/employees/${hiredId}`)).expect(404);
+
+    // Giáo viên: thêm, sửa, cho nghỉ việc trong chi nhánh của mình.
+    if (!(await db.getRepository(E.role).existsBy({ code: 'teacher' })))
+      await db
+        .getRepository(E.role)
+        .save({ code: 'teacher', name: 'Giáo viên' });
+    const specialty = await db
+      .getRepository(E.specialty)
+      .save({ code: 'IELTS', name: 'IELTS', status: 'active' });
+    const specialties = (await as(http().get(`${base}/specialties`)).expect(
+      200,
+    )) as Body<{ id: string }[]>;
+    expect(specialties.body.data.map(({ id }) => id)).toContain(specialty.id);
+    const teacherInput = {
+      code: 'HRM-GV1',
+      name: 'Giáo viên HRM',
+      email: 'hrm-gv1@example.test',
+      phone: '0900000001',
+      specialtyId: specialty.id,
+    };
+    await as(http().post(`${otherBase}/teachers`))
+      .send(teacherInput)
+      .expect(403);
+    await as(http().post(`${base}/teachers`), viewer)
+      .send(teacherInput)
+      .expect(403);
+    const createdTeacher = (await as(http().post(`${base}/teachers`))
+      .send(teacherInput)
+      .expect(201)) as Body<{
+      id: string;
+      credentials: { email: string; password: string };
+    }>;
+    const teacherId = createdTeacher.body.data.id;
+    expect(createdTeacher.body.data.credentials.email).toBe(
+      'hrm-gv1@example.test',
+    );
+    expect(
+      await db.getRepository(E.staff).findOneByOrFail({ id: teacherId }),
+    ).toMatchObject({
+      branchId,
+      type: UserType.TEACHER,
+      specialtyId: specialty.id,
+      status: 'active',
+    });
+    const teacherAccount = await db
+      .getRepository(E.userAccount)
+      .findOneByOrFail({ staffId: teacherId });
+    const teacherRoles = await db.getRepository(E.userRole).find({
+      where: { userId: teacherAccount.id },
+      relations: { role: true },
+    });
+    expect(teacherRoles.map(({ role }) => role.code)).toEqual(['teacher']);
+    const directory = (await as(
+      http().get(`${base}/directory/teachers`).query({ search: 'HRM-GV1' }),
+    ).expect(200)) as Body<{
+      canManage: boolean;
+      canReadClassSchedules: boolean;
+      data: { id: string; email: string; specialty: { name: string } }[];
+    }>;
+    expect(directory.body.data).toMatchObject({
+      canManage: true,
+      canReadClassSchedules: true,
+    });
+    expect(directory.body.data.data[0]).toMatchObject({
+      id: teacherId,
+      email: 'hrm-gv1@example.test',
+      specialty: { name: 'IELTS' },
+    });
+    // Chuyên môn không tồn tại bị từ chối; `null` thì bỏ chuyên môn.
+    await as(http().patch(`${base}/teachers/${teacherId}`))
+      .send({ ...teacherInput, specialtyId: randomUUID() })
+      .expect(400);
+    await as(http().patch(`${base}/teachers/${teacherId}`))
+      .send({ ...teacherInput, specialtyId: null })
+      .expect(200);
+    expect(
+      await db.getRepository(E.staff).findOneByOrFail({ id: teacherId }),
+    ).toMatchObject({ specialtyId: null });
+    await as(http().patch(`${base}/teachers/${teacherId}`))
+      .send({
+        code: 'HRM-GV1',
+        name: 'Giáo viên HRM (sửa)',
+        email: 'hrm-gv1-new@example.test',
+      })
+      .expect(200);
+    expect(
+      await db.getRepository(E.userAccount).findOneByOrFail({
+        id: teacherAccount.id,
+      }),
+    ).toMatchObject({ email: 'hrm-gv1-new@example.test' });
+    // Không sửa được nhân viên kinh doanh qua route giáo viên.
+    await as(http().patch(`${base}/teachers/${otherStaffId}`))
+      .send({ code: 'X', name: 'X' })
+      .expect(404);
+
+    // Lịch học: chỉ xem; giáo viên còn buổi dạy sắp tới thì không cho nghỉ việc.
+    const course = await db
+      .getRepository(E.course)
+      .save({ code: 'HRM-C1', name: 'Khóa HRM', status: 'active' });
+    const cls = await db.getRepository(E.class).save({
+      code: 'HRM-CLS1',
+      name: 'Lớp HRM',
+      courseId: course.id,
+      maxSize: 20,
+      startDate: '2026-11-01',
+      endDate: '2026-12-31',
+      status: 'active',
+    });
+    const lesson = await db.getRepository(E.schedule).save({
+      classId: cls.id,
+      teacherId,
+      branchId,
+      startAt: new Date('2026-11-26T09:00:00+07:00'),
+      endAt: new Date('2026-11-26T10:30:00+07:00'),
+      status: ScheduleStatus.UPCOMING,
+    });
+    const week = { from: '2026-11-23', to: '2026-11-29' };
+    const schedules = (await as(
+      http().get(`${base}/class-schedules`).query(week),
+    ).expect(200)) as Body<{
+      readOnly: boolean;
+      schedules: {
+        id: string;
+        class: { name: string };
+        teacher: { id: string };
+      }[];
+    }>;
+    expect(schedules.body.data.readOnly).toBe(true);
+    expect(schedules.body.data.schedules).toEqual([
+      expect.objectContaining({
+        id: lesson.id,
+        class: expect.objectContaining({ name: 'Lớp HRM' }),
+        teacher: expect.objectContaining({ id: teacherId }),
+      }),
+    ]);
+    expect(
+      (
+        (await as(
+          http()
+            .get(`${base}/class-schedules`)
+            .query({ ...week, teacherId: otherStaffId }),
+        ).expect(200)) as Body<{ schedules: unknown[] }>
+      ).body.data.schedules,
+    ).toEqual([]);
+    await as(http().get(`${otherBase}/class-schedules`).query(week)).expect(
+      403,
+    );
+    await as(
+      http().get(`${base}/class-schedules`).query(week),
+      noPermission,
+    ).expect(403);
+    await as(
+      http()
+        .get(`${base}/class-schedules`)
+        .query({ from: '2026-11-01', to: '2026-12-31' }),
+    ).expect(400);
+    // super_hrm xem lịch học mọi cơ sở.
+    await as(http().get(`${base}/class-schedules`).query(week), hrmOnly).expect(
+      200,
+    );
+    await as(http().delete(`${base}/teachers/${teacherId}`)).expect(409);
+    await db
+      .getRepository(E.schedule)
+      .update(lesson.id, { status: ScheduleStatus.CANCELLED });
+    await as(http().delete(`${base}/teachers/${teacherId}`)).expect(200);
+    expect(
+      await db.getRepository(E.staff).findOneByOrFail({ id: teacherId }),
+    ).toMatchObject({ status: 'inactive' });
+
+    // Dọn dữ liệu: các test sau đếm nhân viên/giáo viên của cơ sở.
+    await db.getRepository(E.schedule).delete({ id: lesson.id });
+    for (const id of [hiredId, teacherId]) {
+      const account = await db
+        .getRepository(E.userAccount)
+        .findOneBy({ staffId: id });
+      if (account) {
+        await db.getRepository(E.userRole).delete({ userId: account.id });
+        await db.getRepository(E.userAccount).delete({ id: account.id });
+      }
+      await db.getRepository(E.staff).delete({ id });
+    }
   });
 
   it('seed quyền ghi HRM cho vai trò HRM', async () => {
@@ -1449,12 +1764,26 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
         type: 'check-in',
         checkAt: new Date(now).toISOString(),
         reason: 'Kẹt xe',
+        photoId: expect.any(String) as unknown,
       },
     ]);
-    // Check-out sớm trước 13:30 phải có lý do (JSON body).
+    // Check-out sớm trước 13:30 phải có lý do; check-out cũng bắt buộc ảnh.
     at('2026-12-01T13:00:00+07:00');
+    const filesBeforeCheckOut = (await readdir(photoDir)).length;
+    await http()
+      .post(`/work-shifts/me/assignments/${late}/check-out`)
+      .set('Authorization', token(employee))
+      .field('reason', 'Đi khám bệnh')
+      .expect(400); // Thiếu ảnh.
+    await http()
+      .post(`/work-shifts/me/assignments/${late}/check-out`)
+      .set('Authorization', token(employee))
+      .attach('photo', Buffer.from('<html>x</html>'), 'fake.jpg')
+      .field('reason', 'Đi khám bệnh')
+      .expect(400); // Không phải ảnh.
     await self(late, 'check-out').expect(400);
     await self(late, 'check-out', employee, 'y'.repeat(501)).expect(400);
+    expect((await readdir(photoDir)).length).toBe(filesBeforeCheckOut); // Lỗi không để lại ảnh.
     await self(late, 'check-out', employee, 'Đi khám bệnh').expect(201);
     // Ca chiều check-in sớm và check-out đúng giờ: lý do gửi kèm bị bỏ qua.
     at('2026-12-01T13:05:00+07:00');
@@ -1481,8 +1810,34 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
         new Date(row.createdAt).getTime(),
       );
     }
-    expect(today[0].photoId).toEqual(expect.any(String));
-    expect(today[1].photoId ?? null).toBeNull();
+    expect(today.map((r) => typeof r.photoId)).toEqual([
+      'string',
+      'string',
+      'string',
+      'string',
+    ]);
+    // Ảnh check-out: nhân viên xem ảnh của mình, admin cơ sở xem được.
+    const checkOutPhotoId = today[1].photoId as string;
+    expect(
+      await db
+        .getRepository(E.fileObject)
+        .findOneByOrFail({ id: checkOutPhotoId }),
+    ).toMatchObject({ mimeType: 'image/jpeg', uploadedBy: employee.userId });
+    const ownCheckOut = await http()
+      .get(`/work-shifts/me/attendance-photos/${checkOutPhotoId}`)
+      .set('Authorization', token(employee))
+      .buffer(true)
+      .parse(binary)
+      .expect(200);
+    expect(Buffer.compare(ownCheckOut.body as Buffer, JPEG)).toBe(0);
+    await http()
+      .get(
+        `/work-shifts/branches/${branchId}/attendance-photos/${checkOutPhotoId}`,
+      )
+      .set('Authorization', token(admin))
+      .buffer(true)
+      .parse(binary)
+      .expect(200);
 
     // HRM đọc lịch sử check theo cơ sở; khác cơ sở bị chặn.
     type ChecksView = {

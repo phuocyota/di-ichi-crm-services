@@ -64,9 +64,20 @@ import {
   WORK_SHIFT_DIRECTORY_READ_PERMISSION,
   WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION,
   WORK_SHIFT_EMPLOYEE_UPDATE_PERMISSION,
+  WORK_SHIFT_EMPLOYEE_DELETE_PERMISSION,
   WORK_SHIFT_EMPLOYEE_ROLE,
   WORK_SHIFT_READ_PERMISSION,
+  WORK_SHIFT_TEACHER_MANAGE_PERMISSION,
+  WORK_SHIFT_CLASS_SCHEDULE_READ_PERMISSION,
 } from './work-shift.permissions';
+import { ScheduleEntity } from '../schedule/schedule.entity';
+import { ScheduleStatus } from '../schedule/schedule.enum';
+import { SpecialtyEntity } from '../specialty/specialty.entity';
+import type {
+  CreateWorkTeacherDto,
+  UpdateWorkTeacherDto,
+  WorkClassScheduleQueryDto,
+} from './work-hrm-staff.dto';
 import { BranchTransactionService } from 'src/common/branch-scope/branch-transaction.service';
 import { LocalFileStorageService } from 'src/common/services/local-file-storage.service';
 import { detectImageMime } from 'src/common/utils/image-signature';
@@ -210,8 +221,12 @@ export class WorkShiftsService extends BaseService {
   }
   async employeeBranches(user: JwtPayload) {
     await this.authorizeEmployeeCreate(user);
+    // Nhân sự HRM chỉ tạo nhân viên ở chi nhánh của mình.
+    const repo = this.db.getRepository(BranchEntity);
     return this.listBranchOptions(
-      await this.db.getRepository(BranchEntity).find(),
+      user.userType === UserType.HRM
+        ? await repo.findBy({ id: user.branchId })
+        : await repo.find(),
     );
   }
   private async branch(manager: EntityManager, branchId: string, lock = false) {
@@ -330,8 +345,17 @@ export class WorkShiftsService extends BaseService {
       .addOrderBy('person.code', 'ASC')
       .skip((page - 1) * size)
       .take(size);
+    // Email/SĐT/chuyên môn chỉ trả cho người quản lý giáo viên (form sửa); người chỉ xem thấy mã, tên, trạng thái.
+    const canManage =
+      teachers &&
+      (await this.permitted(user, WORK_SHIFT_TEACHER_MANAGE_PERMISSION));
     if (teachers)
       query.andWhere('LOWER(person.type) = :type', { type: 'teacher' });
+    if (canManage)
+      query
+        .addSelect(['person.phone', 'person.email', 'person.specialtyId'])
+        .leftJoin('person.specialty', 'specialty')
+        .addSelect(['specialty.id', 'specialty.name']);
     if (status)
       query.andWhere('LOWER(person.status) = :status', {
         status: status.toLowerCase(),
@@ -343,7 +367,15 @@ export class WorkShiftsService extends BaseService {
       });
     }
     const [data, total] = await query.getManyAndCount();
-    return { page, size, total, data };
+    if (!teachers) return { page, size, total, data };
+    return {
+      page,
+      size,
+      total,
+      data,
+      canManage,
+      canReadClassSchedules: await this.canReadClassSchedules(user),
+    };
   }
   /**
    * Danh sách nhân viên CSKH/Sale của cơ sở để phân ca (HRM không đọc được Cài đặt hệ thống).
@@ -359,6 +391,10 @@ export class WorkShiftsService extends BaseService {
     const canEditEmployee = await this.permitted(
       user,
       WORK_SHIFT_EMPLOYEE_UPDATE_PERMISSION,
+    );
+    const canDeleteEmployee = await this.permitted(
+      user,
+      WORK_SHIFT_EMPLOYEE_DELETE_PERMISSION,
     );
     const manager = this.db.manager;
     const staff = (
@@ -430,7 +466,13 @@ export class WorkShiftsService extends BaseService {
       })
       .filter((person) => person.employeeTypes.length > 0)
       .sort((a, b) => a.name.localeCompare(b.name, 'vi'));
-    return { branchId, employees, unclassified, canCreateEmployee };
+    return {
+      branchId,
+      employees,
+      unclassified,
+      canCreateEmployee,
+      canDeleteEmployee,
+    };
   }
 
   async createEmployee(
@@ -504,6 +546,287 @@ export class WorkShiftsService extends BaseService {
       }
       return { id: saved.id, code: saved.code, name: saved.name };
     });
+  }
+
+  /** Cho nhân viên kinh doanh nghỉ việc: không xóa hồ sơ, giữ lịch sử ca và chấm công. */
+  async deactivateEmployee(user: JwtPayload, branchId: string, id: string) {
+    await this.authorize(user, branchId, 'read');
+    if (!(await this.permitted(user, WORK_SHIFT_EMPLOYEE_DELETE_PERMISSION)))
+      throw new ForbiddenException(
+        'Bạn không có quyền cho nhân viên nghỉ việc.',
+      );
+    return this.employeeTransaction(branchId, async (manager) => {
+      await this.branch(manager, branchId, true);
+      const person = await manager.getRepository(StaffEntity).findOne({
+        where: { id, branchId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!person || person.deletedAt || !isSchedulableStaff(person))
+        throw new NotFoundException(
+          'Không tìm thấy nhân viên trong chi nhánh.',
+        );
+      return this.retireStaff(manager, user, person);
+    });
+  }
+
+  /** Trạng thái `inactive` + khóa tài khoản và thu hồi mọi phiên đăng nhập. */
+  private async retireStaff(
+    manager: EntityManager,
+    user: JwtPayload,
+    person: StaffEntity,
+  ) {
+    await manager.getRepository(StaffEntity).save({
+      ...person,
+      status: 'inactive',
+      updatedBy: user.userId,
+    });
+    const accounts = manager.getRepository(UserAccountEntity);
+    const account = await accounts.findOne({
+      where: { staffId: person.id },
+      lock: { mode: 'pessimistic_write' },
+    });
+    if (account)
+      await accounts.save({
+        ...account,
+        lockedAt: new Date(),
+        tokenVersion: Number(account.tokenVersion) + 1,
+        updatedBy: user.userId,
+      });
+    return {
+      id: person.id,
+      code: person.code,
+      name: person.name,
+      status: 'inactive',
+    };
+  }
+
+  private async authorizeTeacherManage(user: JwtPayload, branchId: string) {
+    await this.authorize(user, branchId, 'read');
+    if (!(await this.permitted(user, WORK_SHIFT_TEACHER_MANAGE_PERMISSION)))
+      throw new ForbiddenException('Bạn không có quyền quản lý giáo viên.');
+  }
+
+  private async requireSpecialty(manager: EntityManager, id?: string | null) {
+    if (id && !(await manager.getRepository(SpecialtyEntity).existsBy({ id })))
+      throw new BadRequestException('Chuyên môn không tồn tại.');
+  }
+
+  private async lockTeacher(
+    manager: EntityManager,
+    branchId: string,
+    id: string,
+  ) {
+    const person = await manager.getRepository(StaffEntity).findOne({
+      where: { id, branchId },
+      lock: { mode: 'pessimistic_write' },
+    });
+    if (
+      !person ||
+      person.deletedAt ||
+      person.type.trim().toLowerCase() !== 'teacher'
+    )
+      throw new NotFoundException('Không tìm thấy giáo viên trong chi nhánh.');
+    return person;
+  }
+
+  /** Danh mục chuyên môn cho form giáo viên. */
+  async specialties(user: JwtPayload, branchId: string) {
+    await this.authorizeTeacherManage(user, branchId);
+    await this.branch(this.db.manager, branchId);
+    return this.db.getRepository(SpecialtyEntity).find({
+      select: { id: true, code: true, name: true, status: true },
+      order: { name: 'ASC', code: 'ASC' },
+    });
+  }
+
+  /** Tạo giáo viên kèm tài khoản app giáo viên (vai trò `teacher`), trả mật khẩu tạm một lần. */
+  async createTeacher(
+    user: JwtPayload,
+    branchId: string,
+    dto: CreateWorkTeacherDto,
+  ) {
+    await this.authorizeTeacherManage(user, branchId);
+    return this.employeeTransaction(branchId, async (manager) => {
+      await this.branch(manager, branchId, true);
+      await this.requireSpecialty(manager, dto.specialtyId);
+      const email = this.accounts.accountEmail(dto.email);
+      await this.accounts.assertAccountEmailAvailable(manager, email);
+      const password = randomBytes(18).toString('base64url');
+      const { id, code, name } = await this.staffService.create(
+        {
+          branchId,
+          code: dto.code,
+          name: dto.name,
+          type: UserType.TEACHER,
+          status: 'active',
+          phone: dto.phone || undefined,
+          email,
+          specialtyId: dto.specialtyId || undefined,
+        },
+        user,
+      );
+      await this.accounts.createLinkedAccount(
+        manager,
+        { staffId: String(id) },
+        { email, passwordHash: await hash(password, 12) },
+        { userId: user.userId, branchId },
+        branchId,
+      );
+      return { id, code, name, credentials: { email, password } };
+    });
+  }
+
+  async updateTeacher(
+    user: JwtPayload,
+    branchId: string,
+    id: string,
+    dto: UpdateWorkTeacherDto,
+  ) {
+    await this.authorizeTeacherManage(user, branchId);
+    return this.employeeTransaction(branchId, async (manager) => {
+      await this.branch(manager, branchId, true);
+      const person = await this.lockTeacher(manager, branchId, id);
+      await this.requireSpecialty(manager, dto.specialtyId);
+      const accounts = manager.getRepository(UserAccountEntity);
+      const account = await accounts.findOne({
+        where: { staffId: id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      const email = dto.email
+        ? this.accounts.accountEmail(dto.email)
+        : undefined;
+      const changedEmail = email && email !== (account?.email ?? person.email);
+      if (changedEmail)
+        await this.accounts.assertAccountEmailAvailable(
+          manager,
+          email,
+          account?.id,
+        );
+      const saved = await manager.getRepository(StaffEntity).save({
+        ...person,
+        code: dto.code,
+        name: dto.name,
+        phone: dto.phone === undefined ? person.phone : dto.phone || null,
+        specialtyId:
+          dto.specialtyId === undefined
+            ? person.specialtyId
+            : dto.specialtyId || null,
+        email: email ?? person.email,
+        updatedBy: user.userId,
+      });
+      if (account && changedEmail) {
+        account.email = email;
+        account.updatedBy = user.userId;
+        await accounts.save(account);
+      }
+      return { id: saved.id, code: saved.code, name: saved.name };
+    });
+  }
+
+  /**
+   * Cho giáo viên nghỉ việc. Còn buổi dạy sắp tới thì từ chối: lịch học chỉ admin CRM thao tác,
+   * nên admin phải đổi giáo viên hoặc hủy các buổi đó trước.
+   */
+  async deactivateTeacher(user: JwtPayload, branchId: string, id: string) {
+    await this.authorizeTeacherManage(user, branchId);
+    return this.employeeTransaction(branchId, async (manager) => {
+      await this.branch(manager, branchId, true);
+      const person = await this.lockTeacher(manager, branchId, id);
+      const upcoming = await manager
+        .getRepository(ScheduleEntity)
+        .createQueryBuilder('schedule')
+        .where('schedule.teacherId = :id', { id })
+        .andWhere('schedule.endAt > :now', { now: new Date(Date.now()) })
+        .andWhere('schedule.cancelledAt IS NULL')
+        .andWhere('schedule.status <> :cancelled', {
+          cancelled: ScheduleStatus.CANCELLED,
+        })
+        .getCount();
+      if (upcoming)
+        throw new ConflictException(
+          `Giáo viên còn ${upcoming} buổi dạy sắp tới. Nhờ admin đổi giáo viên hoặc hủy các buổi này trước khi cho nghỉ việc.`,
+        );
+      return this.retireStaff(manager, user, person);
+    });
+  }
+
+  private async canReadClassSchedules(user: JwtPayload) {
+    return (
+      isAdministrator(user.userType) ||
+      (await this.permitted(user, WORK_SHIFT_CLASS_SCHEDULE_READ_PERMISSION))
+    );
+  }
+
+  /** Lịch học của chi nhánh, chỉ đọc (thêm/sửa/hủy buổi học ở CRM admin). */
+  async classSchedules(
+    user: JwtPayload,
+    branchId: string,
+    { from, to, teacherId }: WorkClassScheduleQueryDto,
+  ) {
+    await this.authorize(user, branchId, 'read');
+    if (!(await this.canReadClassSchedules(user)))
+      throw new ForbiddenException('Bạn không có quyền xem lịch học.');
+    const start = Date.parse(`${from}T00:00:00+07:00`);
+    const end = Date.parse(`${to}T00:00:00+07:00`) + 86_400_000;
+    if (!(end > start) || end - start > 42 * 86_400_000)
+      throw new BadRequestException(
+        'Khoảng ngày không hợp lệ (tối đa 42 ngày).',
+      );
+    await this.branch(this.db.manager, branchId);
+    const query = this.db
+      .getRepository(ScheduleEntity)
+      .createQueryBuilder('schedule')
+      .leftJoin('schedule.class', 'class')
+      .leftJoin('schedule.teacher', 'teacher')
+      .leftJoin('schedule.room', 'room')
+      .select([
+        'schedule.id',
+        'schedule.startAt',
+        'schedule.endAt',
+        'schedule.status',
+        'schedule.cancelledAt',
+        'class.id',
+        'class.code',
+        'class.name',
+        'teacher.id',
+        'teacher.code',
+        'teacher.name',
+        'room.id',
+        'room.name',
+      ])
+      .where('schedule.branchId = :branchId', { branchId })
+      .andWhere('schedule.startAt >= :start AND schedule.startAt < :end', {
+        start: new Date(start),
+        end: new Date(end),
+      })
+      .orderBy('schedule.startAt', 'ASC');
+    if (teacherId)
+      query.andWhere('schedule.teacherId = :teacherId', { teacherId });
+    const rows = await query.getMany();
+    return {
+      branchId,
+      from,
+      to,
+      // HRM chỉ xem; thao tác lịch học qua CRM admin.
+      readOnly: true,
+      schedules: rows.map((row) => ({
+        id: row.id,
+        startAt: row.startAt,
+        endAt: row.endAt,
+        status: row.cancelledAt ? ScheduleStatus.CANCELLED : row.status,
+        class: row.class
+          ? { id: row.class.id, code: row.class.code, name: row.class.name }
+          : null,
+        teacher: row.teacher
+          ? {
+              id: row.teacher.id,
+              code: row.teacher.code,
+              name: row.teacher.name,
+            }
+          : null,
+        room: row.room ? { id: row.room.id, name: row.room.name } : null,
+      })),
+    };
   }
 
   async departments(user: JwtPayload, branchId: string) {
@@ -1142,6 +1465,7 @@ export class WorkShiftsService extends BaseService {
               type: c.type,
               checkAt: new Date(c.checkAt).toISOString(),
               reason: c.reason || null,
+              photoId: c.photoId || null,
             })),
           checkInOpensAt: new Date(window.open).toISOString(),
           checkInClosesAt: new Date(window.close).toISOString(),
@@ -1247,29 +1571,63 @@ export class WorkShiftsService extends BaseService {
   }
   /**
    * Nhân viên tự check-in ca hôm nay kèm ảnh chụp tại chỗ; giờ ghi nhận là giờ server.
-   * Ảnh được ghi đĩa trước transaction (không giữ khóa cơ sở khi ghi tệp) và bị xóa nếu check-in lỗi.
    * `reason` bắt buộc khi check-in sau giờ bắt đầu ca (tính theo giờ server).
    */
-  async selfCheckIn(
+  selfCheckIn(
     user: JwtPayload,
     assignmentId: string,
     photo?: CheckInPhotoUpload,
     reason?: unknown,
   ) {
+    return this.selfAttendanceWithPhoto(
+      user,
+      assignmentId,
+      'check-in',
+      photo,
+      reason,
+    );
+  }
+  /**
+   * Nhân viên tự check-out ca đã check-in kèm ảnh chụp tại chỗ; giờ ghi nhận là giờ server.
+   * `reason` bắt buộc khi check-out trước giờ kết thúc ca.
+   */
+  selfCheckOut(
+    user: JwtPayload,
+    assignmentId: string,
+    photo?: CheckInPhotoUpload,
+    reason?: unknown,
+  ) {
+    return this.selfAttendanceWithPhoto(
+      user,
+      assignmentId,
+      'check-out',
+      photo,
+      reason,
+    );
+  }
+  /**
+   * Check-in và check-out đều bắt buộc ảnh chụp tại chỗ.
+   * Ảnh được ghi đĩa trước transaction (không giữ khóa cơ sở khi ghi tệp) và bị xóa nếu chấm công lỗi.
+   */
+  private async selfAttendanceWithPhoto(
+    user: JwtPayload,
+    assignmentId: string,
+    mode: 'check-in' | 'check-out',
+    photo: CheckInPhotoUpload | undefined,
+    reason: unknown,
+  ) {
     const text = this.attendanceReason(reason);
     if (!photo?.buffer?.length)
-      throw new BadRequestException('Vui lòng chụp ảnh khi check-in.');
+      throw new BadRequestException(`Vui lòng chụp ảnh khi ${mode}.`);
     if (photo.buffer.length > CHECK_IN_PHOTO_MAX_BYTES)
-      throw new BadRequestException('Ảnh check-in tối đa 5 MB.');
+      throw new BadRequestException(`Ảnh ${mode} tối đa 5 MB.`);
     const mimeType = detectImageMime(photo.buffer);
     if (!mimeType)
-      throw new BadRequestException(
-        'Ảnh check-in phải là JPEG, PNG hoặc WebP.',
-      );
+      throw new BadRequestException(`Ảnh ${mode} phải là JPEG, PNG hoặc WebP.`);
     const directory = photoDirectory();
     const key = await this.storage.write(directory, photo.buffer);
     try {
-      return await this.selfAttendance(user, assignmentId, 'check-in', text, {
+      return await this.selfAttendance(user, assignmentId, mode, text, {
         id: randomUUID(),
         key,
         mimeType,
@@ -1287,7 +1645,7 @@ export class WorkShiftsService extends BaseService {
       throw new BadRequestException('Lý do tối đa 500 ký tự.');
     return text;
   }
-  /** Ảnh check-in của chính nhân viên (chỉ ảnh gắn với ca của mình trong roster cơ sở). */
+  /** Ảnh check-in/check-out của chính nhân viên (chỉ ảnh gắn với ca của mình trong cơ sở). */
   async selfAttendancePhoto(user: JwtPayload, fileId: string) {
     const manager = this.db.manager;
     const staff = await this.resolveSelfStaff(manager, user);
@@ -1296,16 +1654,25 @@ export class WorkShiftsService extends BaseService {
       await this.read(manager, staff.branchId),
     ).roster;
     const record = roster.attendance.find((r) => r.checkInPhotoId === fileId);
+    // Ảnh check-out chỉ nằm trong lịch sử check (`work_attendance_check.photo_id`).
+    const assignmentId =
+      record?.assignmentId ??
+      (
+        await manager.getRepository(WorkAttendanceCheckEntity).findOneBy({
+          photoId: fileId,
+          scopeBranchId: staff.branchId,
+        })
+      )?.assignmentId;
     if (
-      !record ||
+      !assignmentId ||
       !roster.assignments.some(
-        (a) => a.id === record.assignmentId && a.personId === staff.id,
+        (a) => a.id === assignmentId && a.personId === staff.id,
       )
     )
       throw new NotFoundException('Không tìm thấy ảnh chấm công.');
     return this.loadAttendancePhoto(manager, fileId);
   }
-  /** Ảnh check-in thuộc roster của cơ sở; cùng điều kiện xem như phân lịch. */
+  /** Ảnh check-in/check-out thuộc cơ sở; cùng điều kiện xem như phân lịch. */
   async branchAttendancePhoto(
     user: JwtPayload,
     branchId: string,
@@ -1317,7 +1684,13 @@ export class WorkShiftsService extends BaseService {
       branchId,
       await this.read(manager, branchId),
     ).roster;
-    if (!roster.attendance.some((r) => r.checkInPhotoId === fileId))
+    if (
+      !roster.attendance.some((r) => r.checkInPhotoId === fileId) &&
+      !(await manager.getRepository(WorkAttendanceCheckEntity).existsBy({
+        photoId: fileId,
+        scopeBranchId: branchId,
+      }))
+    )
       throw new NotFoundException('Không tìm thấy ảnh chấm công.');
     return this.loadAttendancePhoto(manager, fileId);
   }
@@ -1334,15 +1707,6 @@ export class WorkShiftsService extends BaseService {
         file.storageKey.slice(PHOTO_KEY_PREFIX.length),
       ),
     };
-  }
-  /** Nhân viên tự check-out ca đã check-in; giờ ghi nhận là giờ server. Check-out sớm phải có lý do. */
-  selfCheckOut(user: JwtPayload, assignmentId: string, reason?: unknown) {
-    return this.selfAttendance(
-      user,
-      assignmentId,
-      'check-out',
-      this.attendanceReason(reason),
-    );
   }
   private selfAttendance(
     user: JwtPayload,
@@ -1426,13 +1790,13 @@ export class WorkShiftsService extends BaseService {
         },
         { selfAssignmentId: assignmentId },
       );
-      // Chỉ lưu metadata ảnh sau khi check-in hợp lệ; cùng transaction với roster.
-      if (mode === 'check-in' && photo) {
+      // Chỉ lưu metadata ảnh sau khi check-in/check-out hợp lệ; cùng transaction với roster.
+      if (photo) {
         const files = manager.getRepository(FileObjectEntity);
         await files.save(
           files.create({
             id: photo.id,
-            fileName: `checkin-${assignmentId}.${photo.mimeType.split('/')[1]}`,
+            fileName: `${mode.replace('-', '')}-${assignmentId}.${photo.mimeType.split('/')[1]}`,
             mimeType: photo.mimeType,
             sizeBytes: photo.size,
             storageKey: `${PHOTO_KEY_PREFIX}${photo.key}`,

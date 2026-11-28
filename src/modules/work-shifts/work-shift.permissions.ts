@@ -16,6 +16,18 @@ export const WORK_SHIFT_PERMISSIONS = [
     name: 'Sửa giờ check-in/check-out của nhân viên (HRM)',
   },
   {
+    code: 'workShift.employee.delete',
+    name: 'Cho nhân viên kinh doanh nghỉ việc (HRM)',
+  },
+  {
+    code: 'workShift.teacher.manage',
+    name: 'Thêm/sửa/cho nghỉ việc giáo viên (HRM)',
+  },
+  {
+    code: 'workShift.classSchedule.read',
+    name: 'Xem lịch học của chi nhánh (HRM, chỉ xem)',
+  },
+  {
     code: 'workShift.department.manage',
     name: 'Quản lý phòng ban dùng chung (HRM, chỉ super_hrm)',
   },
@@ -31,6 +43,14 @@ export const WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION =
   'workShift.employee.create';
 export const WORK_SHIFT_EMPLOYEE_UPDATE_PERMISSION =
   'workShift.employee.update';
+/** Cho nghỉ việc: khóa tài khoản và đổi trạng thái `inactive`, giữ lịch sử ca. */
+export const WORK_SHIFT_EMPLOYEE_DELETE_PERMISSION =
+  'workShift.employee.delete';
+/** Hồ sơ giáo viên trên HRM; lịch dạy/lịch học vẫn chỉ quản lý ở CRM admin. */
+export const WORK_SHIFT_TEACHER_MANAGE_PERMISSION = 'workShift.teacher.manage';
+/** HRM chỉ xem lịch học, mọi thao tác lịch học qua CRM admin. */
+export const WORK_SHIFT_CLASS_SCHEDULE_READ_PERMISSION =
+  'workShift.classSchedule.read';
 export const WORK_SHIFT_DEPARTMENT_MANAGE_PERMISSION =
   'workShift.department.manage';
 /** Nhân sự sửa giờ check khi nhân viên chấm đúng giờ nhưng gửi trễ; quản trị viên CRM không có. */
@@ -75,6 +95,9 @@ export const HR_SCHEDULER_ROLE = {
     WORK_SHIFT_EMPLOYEE_CREATE_PERMISSION,
     WORK_SHIFT_EMPLOYEE_UPDATE_PERMISSION,
     WORK_SHIFT_ATTENDANCE_CORRECT_PERMISSION,
+    WORK_SHIFT_EMPLOYEE_DELETE_PERMISSION,
+    WORK_SHIFT_TEACHER_MANAGE_PERMISSION,
+    WORK_SHIFT_CLASS_SCHEDULE_READ_PERMISSION,
   ],
 };
 
@@ -94,6 +117,9 @@ export const SUPER_HRM_ROLE = {
     WORK_SHIFT_EMPLOYEE_UPDATE_PERMISSION,
     WORK_SHIFT_DEPARTMENT_MANAGE_PERMISSION,
     WORK_SHIFT_ATTENDANCE_CORRECT_PERMISSION,
+    WORK_SHIFT_EMPLOYEE_DELETE_PERMISSION,
+    WORK_SHIFT_TEACHER_MANAGE_PERMISSION,
+    WORK_SHIFT_CLASS_SCHEDULE_READ_PERMISSION,
   ],
 };
 
