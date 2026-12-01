@@ -38,7 +38,8 @@ export function classroomRecordingConfig(
   const layout = text(env, 'CLASSROOM_RECORDING_LAYOUT');
   const egressRoot = text(env, 'CLASSROOM_RECORDING_EGRESS_ROOT');
   return {
-    enabled: text(env, 'CLASSROOM_RECORDING_ENABLED').toLowerCase() === 'true',
+    enabled:
+      (env.CLASSROOM_RECORDING_ENABLED ?? 'true').trim().toLowerCase() === 'true',
     egressRoot: egressRoot && isAbsolute(egressRoot) ? egressRoot : '/out',
     localRoot: resolve(
       projectRoot,

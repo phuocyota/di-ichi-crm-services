@@ -118,8 +118,9 @@ describe('ClassroomRecordingService', () => {
     delete process.env.CLASSROOM_RECORDING_ENABLED;
   });
 
-  it('reserves a row, starts room composite into the schedule folder, stores the egress id', async () => {
+  it('starts recording by default and stores the egress id', async () => {
     const { service, egress, recordings } = setup();
+    delete process.env.CLASSROOM_RECORDING_ENABLED;
     egress.startRoomComposite.mockResolvedValue(
       egressInfo({ status: 'EGRESS_STARTING' }),
     );
