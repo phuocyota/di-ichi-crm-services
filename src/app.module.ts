@@ -17,6 +17,7 @@ import { PotentialCandidateModule } from './modules/potential-candidate/potentia
 import { AcademicDirectoryModule } from './modules/academic-directory/academic-directory.module';
 import { ZoomTokenModule } from './modules/zoom-token/zoom-token.module';
 import { LiveClassroomModule } from './modules/live-classroom/live-classroom.module';
+import { ClassroomRecordingModule } from './modules/classroom-recording/classroom-recording.module';
 import { StudentImportModule } from './modules/student-import/student-import.module';
 import { PortalModule } from './modules/portal/portal.module';
 import { SystemSettingsModule } from './modules/system-settings/system-settings.module';
@@ -37,6 +38,7 @@ import { ShiftReportModule } from './modules/shift-report/shift-report.module';
     AcademicDirectoryModule,
     ZoomTokenModule,
     LiveClassroomModule,
+    ClassroomRecordingModule,
     StudentImportModule,
     PortalModule,
     SystemSettingsModule,

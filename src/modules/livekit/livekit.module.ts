@@ -18,6 +18,7 @@ import { LiveKitSessionStoreService } from './livekit-session-store.service';
 import { LiveKitSessionEntity } from './livekit-session.entity';
 import { LiveKitWebhookService } from './livekit-webhook.service';
 import { LiveKitService } from './livekit.service';
+import { LiveKitEgressService } from './livekit-egress.service';
 
 @Module({
   imports: [
@@ -34,11 +35,13 @@ import { LiveKitService } from './livekit.service';
     OnlineRoomCleanupService,
     OnlineClassroomCommitSubscriber,
     LiveKitService,
+    LiveKitEgressService,
     LiveKitSessionStoreService,
     LiveKitWebhookService,
   ],
   exports: [
     LiveKitService,
+    LiveKitEgressService,
     LiveKitSessionStoreService,
     OnlineRoomCleanupService,
   ],

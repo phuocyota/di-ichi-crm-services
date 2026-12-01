@@ -819,6 +819,15 @@ Chỉ liệt kê các route tự chấm công và ảnh check-in. [WorkShiftsSel
 
 - Ảnh lưu ở `WORK_SHIFT_PHOTO_DIR` (mặc định `./private-uploads/work-shift`), metadata ở `file_object` (`storage_key = 'work-shift/<uuid>'`). Bản ghi `roster.attendance[].checkInPhotoId` do server gán; lần lưu roster của admin chỉ được giữ nguyên hoặc bỏ trống ở bản ghi admin, không được đổi ở bản ghi self.
 
+## Lý do lệch giờ và lịch sử check (`work_attendance_check`, 2026-11-25)
+
+| Method | Full route | Mục đích / handler | Request DTO và params | Response data | Authentication / Authorization | Validation / interceptor |
+|---|---|---|---|---|---|---|
+| POST | `/work-shifts/me/assignments/:assignmentId/check-in` | Như trên, thêm trường multipart `reason` → `selfCheckIn` | `reason` (text, ≤ 500): **bắt buộc** khi check-in muộn ≥ 1 phút so với giờ bắt đầu ca | `assignments[].checks[] {type, checkAt, reason}` | 'workShift.checkIn' | 400 `Vui lòng nhập lý do check-in muộn.` / `Lý do tối đa 500 ký tự.`; đúng giờ thì lý do bị bỏ qua |
+| POST | `/work-shifts/me/assignments/:assignmentId/check-out` | Tự check-out → `selfCheckOut` | Body JSON tùy chọn [SelfCheckOutDto](../../src/modules/work-shifts/work-attendance-check.dto.ts) `{ reason? }`: bắt buộc khi check-out sớm ≥ 1 phút trước giờ kết thúc ca | Như check-in | 'workShift.checkIn' | 400 `Vui lòng nhập lý do check-out sớm.` |
+| GET | `/work-shifts/branches/:branchId/attendance-checks?from&to` | Lịch sử từng lần check của cơ sở (tối đa 62 ngày, theo ngày `check_at` giờ VN, mới nhất trước) → `branchAttendanceChecks` | `WorkSelfScheduleQueryDto {from, to}` | `{from, to, canCorrect, checks[] {id, type, checkAt, createdAt, corrected, correctedBy, reason, description, photoId, assignmentId, personId, date, start, end, shiftName, deviationMinutes}}` | admin cơ sở hoặc 'workShift.read'/'workShift.assign' | `deviationMinutes`: muộn (check-in) / sớm (check-out) tính lại theo `check_at` |
+| PATCH | `/work-shifts/branches/:branchId/attendance-checks/:id` | Nhân sự sửa giờ check khi nhân viên chấm đúng giờ nhưng gửi trễ → `correctAttendanceCheck` | [CorrectAttendanceCheckDto](../../src/modules/work-shifts/work-attendance-check.dto.ts) `{checkAt, note}` (note bắt buộc, ≤ 500) | Một phần tử `checks[]` như trên | 'workShift.attendance.correct' (seed cho `hr_scheduler`, `super_hrm`; không cấp `super_admin`) | Chỉ sửa `check_at` (giữ `created_at`), đồng bộ `checkIn/checkOut` của roster + audit `correct-attendance-check`; 409 nếu bản ghi đã do admin chấm hoặc lần check không còn là giờ hiện tại của ca; 400 nếu khác ngày ca, ở tương lai hoặc check-out ≤ check-in |
+
 ## ZoomTokenController — ZoomTokenModule
 
 [ZoomTokenController](../../src/modules/zoom-token/zoom-token.controller.ts#L12).
@@ -882,3 +891,18 @@ Các route dùng JWT hiện có, envelope `{ success, message, data }`, UUID val
 End ghi finalized và đóng các connection đang mở trong cùng transaction; pg_notify phát sau PostgreSQL commit, deleteRoom chờ outer branch commit. LiveKit lỗi trả 503; DB đã finalized vẫn giữ nguyên và có thể gọi End lại để cleanup. Phòng đã mất được xem là delete thành công. Attendance computation/auto-apply, A7–A11 mở rộng và waiting room đầy đủ chưa triển khai trong Sprint 1.
 
 Sprint 1 Remediation: A6 nhận request không body. End vẫn có thể trả503 sau khi DB đã finalized; intent cleanup bền vững được worker lifecycle retry mỗi30s. Hủy lịch CRM chỉ ghi intent trong transaction, không gọi/chờ LiveKit và không trả503 vì cleanup; lịch chưa có session không tạo session mới. Start/Join commit từng phase theo JWT branch, không giữ row locks khi gọi LiveKit. Cả lifecycle/ban OFF giữ đường legacy và không thêm Schedule update lock.
+
+## WorkShiftsController — nhân sự HRM chi nhánh (2026-11-28)
+
+Loại người dùng `HRM` (nhân sự loại `HRM`, bắt buộc vai trò `hr_scheduler`): đăng nhập `POST /auth/staff/login` (CRM `/auth/login` trả 403). [BranchScopeInterceptor.branchHrm](../../src/common/branch-scope/branch-scope.interceptor.ts) chỉ cho chạy route phân lịch (`CrossBranchScope` của super_hrm) và luôn trong chi nhánh của tài khoản; `:branchId` khác chi nhánh → 403, route khác (kể cả `/work-shifts/me/*`) → 403. Loại `HRM` không được phân ca. Các quyền mới seed cho `hr_scheduler` và `super_hrm`, không cấp `super_admin` (trừ quyền đọc).
+
+| Method | Path | Mục đích → service | Input | Output | Auth | Ghi chú |
+| --- | --- | --- | --- | --- | --- | --- |
+| DELETE | `/work-shifts/branches/:branchId/employees/:id` | Cho nhân viên kinh doanh nghỉ việc → `deactivateEmployee` | `@Param('branchId'/'id', ParseUUIDPipe)` | `{id, code, name, status: 'inactive'}` | 'workShift.employee.delete' | Không xóa hồ sơ: `status=inactive`, khóa tài khoản (`locked_at`, tăng `token_version`); 404 nếu không phải nhân viên phân ca của cơ sở |
+| GET | `/work-shifts/branches/:branchId/specialties` | Danh mục chuyên môn cho form giáo viên → `specialties` | — | `[{id, code, name, status}]` | 'workShift.teacher.manage' | |
+| POST | `/work-shifts/branches/:branchId/teachers` | Thêm giáo viên + tài khoản app giáo viên (vai trò `teacher`) → `createTeacher` | [CreateWorkTeacherDto](../../src/modules/work-shifts/work-hrm-staff.dto.ts) `{code, name, email, phone?, specialtyId?}` | `{id, code, name, credentials {email, password}}` | 'workShift.teacher.manage' | Mật khẩu tạm chỉ trả một lần; 409 trùng mã/email; 400 chuyên môn không tồn tại |
+| PATCH | `/work-shifts/branches/:branchId/teachers/:id` | Sửa hồ sơ giáo viên → `updateTeacher` | [UpdateWorkTeacherDto](../../src/modules/work-shifts/work-hrm-staff.dto.ts) (email tùy chọn; `specialtyId: null` bỏ chuyên môn) | `{id, code, name}` | 'workShift.teacher.manage' | 404 nếu không phải giáo viên của cơ sở |
+| DELETE | `/work-shifts/branches/:branchId/teachers/:id` | Cho giáo viên nghỉ việc → `deactivateTeacher` | — | `{id, code, name, status: 'inactive'}` | 'workShift.teacher.manage' | 409 nếu còn buổi dạy chưa kết thúc và chưa hủy (admin CRM phải đổi giáo viên/hủy buổi trước) |
+| GET | `/work-shifts/branches/:branchId/class-schedules?from&to&teacherId` | Lịch học của cơ sở, chỉ xem → `classSchedules` | [WorkClassScheduleQueryDto](../../src/modules/work-shifts/work-hrm-staff.dto.ts) (ngày VN, tối đa 42 ngày) | `{branchId, from, to, readOnly: true, schedules[] {id, startAt, endAt, status, class, teacher, room}}` | admin cơ sở hoặc 'workShift.classSchedule.read' | Thêm/sửa/hủy buổi học chỉ ở CRM admin |
+| GET | `/work-shifts/branches/:branchId/directory/teachers` | (bổ sung) | | Thêm `canManage`, `canReadClassSchedules`; khi `canManage`: mỗi dòng có `email, phone, specialtyId, specialty` | | |
+| GET | `/work-shifts/branches/:branchId/employees` | (bổ sung) | | Thêm `canDeleteEmployee` | | |

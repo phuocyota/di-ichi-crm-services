@@ -14,11 +14,11 @@ import {
 import { isUUID } from 'class-validator';
 import { Injectable, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { type EgressInfo, type WebhookEvent } from 'livekit-server-sdk';
 import {
-  EgressStatus,
-  type EgressInfo,
-  type WebhookEvent,
-} from 'livekit-server-sdk';
+  applyEgressInfo,
+  recordingIdFromEgress,
+} from './livekit-recording-state';
 import { BaseService } from 'src/common/sql/base.service';
 import { RealtimeEvents } from 'src/realtime/realtime-events.service';
 import { IsNull, QueryFailedError, Repository } from 'typeorm';
@@ -491,45 +491,41 @@ export class LiveKitWebhookService extends BaseService {
       roomName: egress.roomName,
     });
     if (!session) return;
+    // Webhook có thể đến trước khi CRM lưu egress_id cho bản ghi giữ chỗ: khớp theo tên file.
+    const reservedId = recordingIdFromEgress(egress);
     const recording =
       (await this.recordingRepo.findOneBy({ egressId: egress.egressId })) ??
+      (reservedId
+        ? await this.recordingRepo.findOneBy({
+            id: reservedId,
+            livekitSessionId: session.id,
+            egressId: IsNull(),
+          })
+        : null) ??
       this.recordingRepo.create({
         livekitSessionId: session.id,
+        scheduleId: session.scheduleId,
+        scopeBranchId: session.scopeBranchId,
         egressId: egress.egressId,
+        status: LiveKitRecordingStatus.STARTING,
       });
-    recording.status = this.recordingStatus(egress.status);
-    recording.startedAt = this.timestampDate(
-      egress.startedAt,
-      recording.startedAt ?? undefined,
-    );
-    recording.endedAt = this.optionalTimestampDate(egress.endedAt);
-    recording.outputUrl =
-      egress.fileResults[0]?.location ||
-      egress.segmentResults[0]?.playlistLocation ||
-      egress.manifestLocation ||
-      recording.outputUrl;
-    recording.errorMessage = egress.error || null;
-    await this.recordingRepo.save(recording);
-  }
-
-  private recordingStatus(status: EgressStatus) {
-    if (
-      status === EgressStatus.EGRESS_ACTIVE ||
-      status === EgressStatus.EGRESS_ENDING
-    ) {
-      return LiveKitRecordingStatus.ACTIVE;
+    const attached = !recording.egressId;
+    recording.egressId ??= egress.egressId;
+    recording.scheduleId ??= session.scheduleId;
+    if (!applyEgressInfo(recording, egress) && !attached && recording.id)
+      return;
+    try {
+      await this.recordingRepo.save(recording);
+    } catch (error) {
+      // Egress ngoài CRM trong phòng đang có bản ghi chạy: không ghi đè bản ghi của giáo viên.
+      if (
+        error instanceof QueryFailedError &&
+        (error.driverError as { constraint?: string } | undefined)
+          ?.constraint === 'uq_livekit_recording_live_session'
+      )
+        return;
+      throw error;
     }
-    if (status === EgressStatus.EGRESS_COMPLETE) {
-      return LiveKitRecordingStatus.COMPLETED;
-    }
-    if (
-      status === EgressStatus.EGRESS_FAILED ||
-      status === EgressStatus.EGRESS_ABORTED ||
-      status === EgressStatus.EGRESS_LIMIT_REACHED
-    ) {
-      return LiveKitRecordingStatus.FAILED;
-    }
-    return LiveKitRecordingStatus.STARTING;
   }
 
   private scheduleId(metadata?: string) {
@@ -556,10 +552,6 @@ export class LiveKitWebhookService extends BaseService {
 
   private eventDate(event: WebhookEvent) {
     return this.timestampDate(event.createdAt, new Date());
-  }
-
-  private optionalTimestampDate(value: bigint) {
-    return value > 0n ? this.timestampDate(value) : null;
   }
 
   private timestampDate(value: bigint, fallback = new Date()) {

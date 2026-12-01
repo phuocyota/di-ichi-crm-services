@@ -348,7 +348,7 @@ describe(
     it('round trips additive online migrations, preserves legacy tables, and verifies columns, indexes, foreign keys and forced RLS', async () => {
       // S1-00 was last executed by the previous test; TypeORM rollback uses execution id.
       // Hoàn tác cả các migration bổ sung sau nhóm online.
-      for (let i = 0; i < 9; i++) await db.undoLastMigration();
+      for (let i = 0; i < 10; i++) await db.undoLastMigration();
       // Dữ liệu cũ: phòng ban trùng tên ở chi nhánh khác, được nhân sự và hồ sơ chờ HRM tham chiếu.
       const duplicate = randomUUID();
       await db.query(
@@ -394,7 +394,32 @@ describe(
         'MakeDepartmentGlobal1794787200000',
         'AllowWorkShiftEmployeeGlobalRole1794873600000',
         'CreateWorkAttendanceCheck1794960000000',
+        'AddClassroomRecordingControl1795046400000',
       ]);
+      // Ghi hình lớp học: cột/độ rỗng khớp entity (created_at legacy là timestamptz nên không so kiểu).
+      const recordingColumns = await db.query(
+        "SELECT column_name,is_nullable FROM information_schema.columns WHERE table_schema='public' AND table_name='livekit_recording'",
+      );
+      const recordingMetadata = db.getMetadata('livekit_recording');
+      expect(
+        recordingColumns
+          .map((r: { column_name: string }) => r.column_name)
+          .sort(),
+      ).toEqual(recordingMetadata.columns.map((c) => c.databaseName).sort());
+      for (const column of recordingMetadata.columns)
+        expect(
+          recordingColumns.find(
+            (r: { column_name: string }) =>
+              r.column_name === column.databaseName,
+          ).is_nullable,
+        ).toBe(column.isNullable ? 'YES' : 'NO');
+      expect(
+        (
+          await db.query(
+            "SELECT indexdef FROM pg_indexes WHERE indexname='uq_livekit_recording_live_session'",
+          )
+        )[0].indexdef,
+      ).toContain('UNIQUE');
       expect(
         await db.query(
           'SELECT id,scope_branch_id FROM department WHERE id=ANY($1::uuid[]) ORDER BY code',

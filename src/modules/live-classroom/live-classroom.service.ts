@@ -185,6 +185,27 @@ export class LiveClassroomService extends BaseService {
     return { schedule, actor: null };
   }
 
+  /**
+   * Quyền ghi hình: giáo viên được phân công lớp (hoặc Admin cùng chi nhánh) xem bản ghi;
+   * chỉ giáo viên chính của buổi học hoặc Admin được bắt đầu/dừng/xoá. Học viên không có quyền.
+   */
+  async recordingAccess(scheduleId: string, user: JwtPayload) {
+    const { schedule, actor } = await this.sessionAccess(scheduleId, user);
+    if (actor?.role === 'student')
+      throw new ForbiddenException('Học viên không xem được bản ghi lớp học');
+    const isHost =
+      actor?.role === 'teacher' && actor.staffId === schedule.teacherId;
+    return { schedule, actor, canManage: isHost || this.isAdmin(user) };
+  }
+
+  /** Giáo viên đang đăng nhập (đã kiểm tra tài khoản còn hoạt động). */
+  async recordingTeacher(user: JwtPayload) {
+    const actor = await this.resolveActor(user);
+    if (actor.role !== 'teacher' || !actor.staffId)
+      throw new ForbiddenException('Chỉ giáo viên xem được bản ghi lớp học');
+    return actor;
+  }
+
   async getOnlineSession(scheduleId: string, user: JwtPayload) {
     const { schedule, actor } = await this.sessionAccess(scheduleId, user);
     const session = await this.liveKitSessionStore.getBySchedule(scheduleId);
