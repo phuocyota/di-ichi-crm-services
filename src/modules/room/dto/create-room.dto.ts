@@ -34,6 +34,20 @@ export class CreateRoomDto {
   @Validator.IsString()
   @Validator.IsNotEmpty()
   status!: string;
+
+  @ApiProperty({
+    description:
+      'Mô tả phòng (vị trí, tầng…), phục vụ dựng mô hình 3D văn phòng',
+    required: false,
+    nullable: true,
+  })
+  @Transformer.Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() || null : value,
+  )
+  @Validator.IsOptional()
+  @Validator.IsString()
+  @Validator.MaxLength(2000)
+  description?: string | null;
 }
 
 export class UpdateRoomDto extends PartialType(CreateRoomDto, {

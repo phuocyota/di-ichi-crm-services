@@ -8,6 +8,7 @@ import {
   Patch,
   Post,
   Query,
+  UseGuards,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -19,6 +20,9 @@ import {
 import { User } from 'src/common/decorator/user.decorator';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { Permission } from 'src/modules/permission/permission.decorator';
+import { Roles } from 'src/common/decorator/roles.decorator';
+import { RolesGuard } from 'src/common/guard/roles.guard';
+import { UserType } from 'src/common/enum/user-type.enum';
 import { RoomService } from './room.service';
 import { CreateRoomDto, UpdateRoomDto } from './dto/create-room.dto';
 import { GetRoomDto } from './dto/get-room.dto';
@@ -32,6 +36,8 @@ export class RoomController {
 
   @Post()
   @Permission('room.create')
+  @Roles(UserType.ADMIN, UserType.SUPER_ADMIN)
+  @UseGuards(RolesGuard)
   @ApiOperation({ summary: 'Tạo Phòng học' })
   @ApiCreatedResponse({ type: RoomResponseDto })
   create(@Body() dto: CreateRoomDto, @User() user: JwtPayload) {
@@ -56,6 +62,8 @@ export class RoomController {
 
   @Patch(':id')
   @Permission('room.update')
+  @Roles(UserType.ADMIN, UserType.SUPER_ADMIN)
+  @UseGuards(RolesGuard)
   @ApiOperation({ summary: 'Cập nhật Phòng học' })
   @ApiOkResponse({ type: RoomResponseDto })
   update(
@@ -68,6 +76,8 @@ export class RoomController {
 
   @Delete(':id')
   @Permission('room.delete')
+  @Roles(UserType.ADMIN, UserType.SUPER_ADMIN)
+  @UseGuards(RolesGuard)
   @ApiOperation({ summary: 'Xóa Phòng học' })
   @ApiOkResponse({ type: RoomResponseDto })
   remove(@Param('id', ParseUUIDPipe) id: string) {

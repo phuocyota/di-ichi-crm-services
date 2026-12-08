@@ -59,6 +59,7 @@ export const CRM_RESOURCES: CrmResourceDefinition[] = [
       c('capacity', 'integer'),
       c('equipment', 'jsonb', { nullable: true }),
       c('status'),
+      c('description', 'text', { nullable: true }),
     ],
     { uniques: [{ columns: ['branchId', 'code'] }] },
   ),

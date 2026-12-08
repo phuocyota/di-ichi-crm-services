@@ -26,4 +26,8 @@ export class RoomEntity extends BranchScopedEntity {
 
   @Column({ name: 'status', type: 'varchar' })
   status!: string;
+
+  /** Mô tả phòng (vị trí, tầng, hướng…); dùng cho luồng dựng mô hình 3D văn phòng. */
+  @Column({ name: 'description', type: 'text', nullable: true })
+  description?: string | null;
 }

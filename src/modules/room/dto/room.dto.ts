@@ -20,6 +20,9 @@ export class RoomResponseDto extends BaseDto {
 
   @ApiProperty({ description: 'Trường status', required: true })
   status!: string;
+
+  @ApiProperty({ description: 'Mô tả phòng', required: false, nullable: true })
+  description?: string | null;
 }
 
 export class RoomListResponseDto extends PaginationResponseDto<RoomResponseDto> {
