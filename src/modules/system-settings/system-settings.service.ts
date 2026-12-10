@@ -25,6 +25,10 @@ import { RECORD_PERMISSION_GROUPS } from '../permission/record-ownership';
 import { SHIFT_REPORT_PERMISSION_GROUPS } from '../shift-report/shift-report.permissions';
 import { WORK_SHIFT_PERMISSION_GROUPS } from '../work-shifts/work-shift.permissions';
 import { UserStatus } from '../user-account/user-account.enum';
+import {
+  isRetiredAccountEmail,
+  retiredAccountEmail,
+} from '../user-account/retired-account-email';
 import { SettingsEmployeeDto, SettingsRoleDto } from './system-settings.dto';
 
 const reserved = (code: string) =>
@@ -356,8 +360,12 @@ export class SystemSettingsService extends BaseService {
         status: 'inactive',
         updatedBy: user.userId,
       });
+      const releasedEmail =
+        account && !isRetiredAccountEmail(account.email) ? account.email : null;
       if (account)
         await accountRepo.update(account.id, {
+          // Trả email cho hồ sơ mới; email cũ nằm trong audit bên dưới.
+          email: retiredAccountEmail(account.id),
           status: UserStatus.INACTIVE,
           lockedAt: deletedAt,
           tokenVersion: () => '"token_version" + 1',
@@ -373,11 +381,13 @@ export class SystemSettingsService extends BaseService {
           name: staff.name,
           status: staff.status,
           accountId: account?.id || null,
+          accountEmail: releasedEmail,
         },
         {
           deletedAt: deletedAt.toISOString(),
           status: 'inactive',
           accountDisabled: Boolean(account),
+          accountEmail: account ? retiredAccountEmail(account.id) : null,
         },
       );
       return { id, deleted: true, accountDisabled: Boolean(account) };

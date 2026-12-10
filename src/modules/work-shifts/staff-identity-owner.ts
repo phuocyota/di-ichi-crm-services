@@ -60,6 +60,10 @@ export function describeOwner(owner: StaffIdentityOwner): string {
   return `${who} (${details.join(', ')})${owner.branch_name ? ` – ${owner.branch_name}` : ''}`;
 }
 
+const isRetired = (owner: StaffIdentityOwner) =>
+  owner.deleted ||
+  (!!owner.owner_status && owner.owner_status.toLowerCase() === 'inactive');
+
 export function identityConflict(
   owners: StaffIdentityOwner[],
   code?: string,
@@ -67,7 +71,7 @@ export function identityConflict(
 ): ConflictException {
   const lines = owners.map((owner) =>
     owner.field === 'code'
-      ? `Mã nhân viên "${code}" đang được dùng bởi ${describeOwner(owner)}.`
+      ? `Mã nhân viên "${code}" đang được dùng bởi ${describeOwner(owner)}.${isRetired(owner) ? ' Mã nhân viên không dùng lại, vui lòng đặt mã mới.' : ''}`
       : `Email "${email}" đang được dùng bởi ${describeOwner(owner)}.`,
   );
   return new ConflictException([...new Set(lines)].join(' '));

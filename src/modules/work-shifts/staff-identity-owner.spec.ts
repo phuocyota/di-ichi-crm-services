@@ -39,7 +39,7 @@ describe('staff identity owner messages', () => {
       'a@b.vn',
     ).message;
     expect(message).toContain(
-      '(mã GVVT01, Giáo viên, đã nghỉ việc / ngưng hoạt động)',
+      '(mã GVVT01, Giáo viên, đã nghỉ việc / ngưng hoạt động) – Cơ sở Quận 1. Mã nhân viên không dùng lại, vui lòng đặt mã mới.',
     );
     expect(message).toContain(
       'Email "a@b.vn" đang được dùng bởi Trần B (mã HV01, Học viên, đang hoạt động)',

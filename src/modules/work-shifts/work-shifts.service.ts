@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
-import { Between, DataSource, EntityManager, In } from 'typeorm';
+import { Between, DataSource, EntityManager, In, IsNull, Not } from 'typeorm';
 import { hash } from 'bcryptjs';
 import { BaseService } from 'src/common/sql/base.service';
 import { isAdministrator } from 'src/common/branch-scope/administrator';
@@ -67,6 +67,10 @@ import {
 } from './work-shift.permissions';
 import { ScheduleEntity } from '../schedule/schedule.entity';
 import { duplicateKeyConflict, duplicateKeyInfo } from './duplicate-key';
+import {
+  isRetiredAccountEmail,
+  retiredAccountEmail,
+} from '../user-account/retired-account-email';
 import {
   describeOwner,
   findStaffIdentityOwners,
@@ -595,13 +599,33 @@ export class WorkShiftsService extends BaseService {
       where: { staffId: person.id },
       lock: { mode: 'pessimistic_write' },
     });
-    if (account)
+    if (account) {
+      const releasedEmail = isRetiredAccountEmail(account.email)
+        ? null
+        : account.email;
       await accounts.save({
         ...account,
+        email: retiredAccountEmail(account.id),
         lockedAt: new Date(),
         tokenVersion: Number(account.tokenVersion) + 1,
         updatedBy: user.userId,
       });
+      if (releasedEmail) {
+        const branchId = person.scopeBranchId ?? person.branchId;
+        await manager.getRepository(AuditLogEntity).save({
+          scopeBranchId: branchId,
+          // Cùng quy tắc với audit ca làm: actor khác chi nhánh bị FK chặn, vẫn ghi ở createdBy.
+          actorUserId: user.branchId === branchId ? user.userId : null,
+          entityType: 'user',
+          entityId: account.id,
+          action: 'account.email.release',
+          beforeData: { email: releasedEmail, staffId: person.id },
+          afterData: { email: retiredAccountEmail(account.id) },
+          note: 'Nhả email tài khoản khi nhân sự nghỉ việc',
+          createdBy: user.userId,
+        });
+      }
+    }
     return {
       id: person.id,
       code: person.code,
@@ -960,7 +984,11 @@ export class WorkShiftsService extends BaseService {
       if (
         await manager
           .getRepository(StaffEntity)
-          .existsBy([{ code: dto.code }, { email }])
+          // Email chỉ giữ chỗ khi nhân sự còn hoạt động; mã nhân viên không bao giờ dùng lại.
+          .existsBy([
+            { code: dto.code },
+            { email, deletedAt: IsNull(), status: Not('inactive') },
+          ])
       )
         throw new ConflictException('Mã nhân viên hoặc email đã tồn tại.');
 

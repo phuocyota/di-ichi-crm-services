@@ -1,4 +1,4 @@
-import { Column, Entity, JoinColumn, ManyToOne } from 'typeorm';
+import { Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
 import { BranchScopedEntity } from 'src/common/sql/branch-scoped.entity';
 import { BranchEntity } from '../branch/branch.entity';
 import { DepartmentEntity } from '../department/department.entity';
@@ -6,6 +6,12 @@ import { PositionEntity } from '../position/position.entity';
 import { SpecialtyEntity } from '../specialty/specialty.entity';
 
 @Entity('staff')
+// Email chỉ unique giữa nhân sự còn hoạt động: người nghỉ việc trả email cho hồ sơ mới.
+// Mã nhân viên vẫn unique vĩnh viễn (người quay lại làm nhận mã mới).
+@Index('uq_staff_email_active', ['email'], {
+  unique: true,
+  where: `"deleted_at" IS NULL AND lower("status") <> 'inactive'`,
+})
 export class StaffEntity extends BranchScopedEntity {
   @Column({ name: 'code', type: 'varchar', unique: true })
   code!: string;
@@ -47,7 +53,7 @@ export class StaffEntity extends BranchScopedEntity {
   @Column({ name: 'phone', type: 'varchar', nullable: true })
   phone?: string | null;
 
-  @Column({ name: 'email', type: 'varchar', nullable: true, unique: true })
+  @Column({ name: 'email', type: 'varchar', nullable: true })
   email?: string | null;
 
   @Column({ name: 'status', type: 'varchar' })
