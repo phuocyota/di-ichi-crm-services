@@ -58,6 +58,38 @@ describe('duplicateKeyInfo / duplicateKeyConflict', () => {
     );
   });
 
+  it('nhận diện cột qua tên ràng buộc khi RLS ẩn detail', () => {
+    const userEmail = duplicateKeyInfo(
+      pgError({
+        code: '23505',
+        table: 'user',
+        constraint: 'UQ_e12875dfb3b1d92d7d7c5377e22',
+      }),
+    );
+    expect(userEmail?.column).toBe('email');
+    expect(duplicateKeyConflict(userEmail!).message).toMatch(
+      /^Email đã được sử dụng/,
+    );
+    expect(
+      duplicateKeyInfo(
+        pgError({
+          code: '23505',
+          table: 'staff',
+          constraint: 'UQ_fbad5f39403ad70365bede283bc',
+        }),
+      )?.column,
+    ).toBe('code');
+    expect(
+      duplicateKeyInfo(
+        pgError({
+          code: '23505',
+          table: 'staff',
+          constraint: 'uq_staff_email_active',
+        }),
+      )?.column,
+    ).toBe('email');
+  });
+
   it('bỏ qua lỗi không phải 23505', () => {
     expect(duplicateKeyInfo(pgError({ code: '23503' }))).toBeUndefined();
     expect(duplicateKeyInfo(new Error('x'))).toBeUndefined();

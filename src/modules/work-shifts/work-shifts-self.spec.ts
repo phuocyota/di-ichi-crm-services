@@ -33,6 +33,8 @@ import { WorkRosterService } from './work-roster.service';
 import { CrmService } from 'src/crm/crm.service';
 import { CRM_RESOURCES } from '../resource-definitions';
 import { StaffService } from '../staff/staff.service';
+import { StaffResourcePolicy } from '../staff/staff-resource.policy';
+import { compare } from 'bcryptjs';
 import { DepartmentController } from '../department/department.controller';
 import { DepartmentService } from '../department/department.service';
 import { AccountProvisioningService } from '../user-account/account-provisioning.service';
@@ -361,11 +363,12 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
         },
         {
           provide: StaffService,
-          useValue: new StaffService(
-            db.getRepository(E.staff),
-            new CrmService(db, CRM_RESOURCES, E),
-            db,
-          ),
+          useFactory: () => {
+            // Giống production: policy tự cấp tài khoản khi tạo hồ sơ TEACHER.
+            const crm = new CrmService(db, CRM_RESOURCES, E);
+            new StaffResourcePolicy(crm, new AccountProvisioningService());
+            return new StaffService(db.getRepository(E.staff), crm, db);
+          },
         },
         {
           provide: DepartmentService,
@@ -1153,6 +1156,22 @@ describe('Nhân viên tự chấm công ca làm (HTTP + database)', () => {
     const teacherAccount = await db
       .getRepository(E.userAccount)
       .findOneByOrFail({ staffId: teacherId });
+    // Chỉ một tài khoản, mật khẩu là mật khẩu tạm trả về (không phải mật khẩu mặc định của policy).
+    expect(
+      await db.getRepository(E.userAccount).countBy({ staffId: teacherId }),
+    ).toBe(1);
+    const storedHash = (await db
+      .getRepository(E.userAccount)
+      .createQueryBuilder('account')
+      .addSelect('account.passwordHash')
+      .where('account.id = :id', { id: teacherAccount.id })
+      .getOneOrFail()) as { passwordHash: string };
+    expect(
+      await compare(
+        createdTeacher.body.data.credentials.password,
+        storedHash.passwordHash,
+      ),
+    ).toBe(true);
     const teacherRoles = await db.getRepository(E.userRole).find({
       where: { userId: teacherAccount.id },
       relations: { role: true },

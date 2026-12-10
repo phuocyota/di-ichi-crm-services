@@ -705,13 +705,24 @@ export class WorkShiftsService extends BaseService {
         },
         user,
       );
-      await this.accounts.createLinkedAccount(
-        manager,
-        { staffId: String(id) },
-        { email, passwordHash: await hash(password, 12) },
-        { userId: user.userId, branchId },
-        branchId,
-      );
+      const passwordHash = await hash(password, 12);
+      // StaffResourcePolicy đã tự cấp tài khoản giáo viên (mật khẩu mặc định) khi tạo hồ sơ TEACHER:
+      // dùng lại tài khoản đó với mật khẩu tạm một lần, không tạo tài khoản thứ hai trùng email.
+      const accounts = manager.getRepository(UserAccountEntity);
+      const provisioned = await accounts.findOneBy({ staffId: String(id) });
+      if (provisioned)
+        await accounts.update(provisioned.id, {
+          passwordHash,
+          updatedBy: user.userId,
+        });
+      else
+        await this.accounts.createLinkedAccount(
+          manager,
+          { staffId: String(id) },
+          { email, passwordHash },
+          { userId: user.userId, branchId },
+          branchId,
+        );
       return { id, code, name, credentials: { email, password } };
     });
   }
