@@ -1,4 +1,11 @@
 import { BranchTransactionService } from 'src/common/branch-scope/branch-transaction.service';
+// pg-mem không chạy được hàm SQL tra cứu chéo chi nhánh (migration AddStaffIdentityOwnerLookup).
+jest.mock('./staff-identity-owner', () => ({
+  ...jest.requireActual<typeof import('./staff-identity-owner')>(
+    './staff-identity-owner',
+  ),
+  findStaffIdentityOwners: jest.fn().mockResolvedValue([]),
+}));
 import { installPgMemHttpFunctions } from '../../../test/support/pg-mem-http';
 import {
   HTTP_GLOBAL_PROVIDERS,

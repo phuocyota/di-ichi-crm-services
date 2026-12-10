@@ -3,17 +3,12 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
-import {
-  Between,
-  DataSource,
-  EntityManager,
-  In,
-  QueryFailedError,
-} from 'typeorm';
+import { Between, DataSource, EntityManager, In } from 'typeorm';
 import { hash } from 'bcryptjs';
 import { BaseService } from 'src/common/sql/base.service';
 import { isAdministrator } from 'src/common/branch-scope/administrator';
@@ -71,6 +66,12 @@ import {
   WORK_SHIFT_CLASS_SCHEDULE_READ_PERMISSION,
 } from './work-shift.permissions';
 import { ScheduleEntity } from '../schedule/schedule.entity';
+import { duplicateKeyConflict, duplicateKeyInfo } from './duplicate-key';
+import {
+  describeOwner,
+  findStaffIdentityOwners,
+  identityConflict,
+} from './staff-identity-owner';
 import { ScheduleStatus } from '../schedule/schedule.enum';
 import { SpecialtyEntity } from '../specialty/specialty.entity';
 import type {
@@ -141,6 +142,7 @@ type Snapshot = {
 
 @Injectable()
 export class WorkShiftsService extends BaseService {
+  private readonly logger = new Logger(WorkShiftsService.name);
   constructor(
     private readonly db: DataSource,
     private readonly roster: WorkRosterService,
@@ -521,6 +523,14 @@ export class WorkShiftsService extends BaseService {
         ? this.accounts.accountEmail(dto.email)
         : undefined;
       const changedEmail = email && email !== (account?.email ?? person.email);
+      if (changedEmail || dto.code !== person.code)
+        await this.assertStaffIdentityAvailable(
+          manager,
+          branchId,
+          dto.code !== person.code ? dto.code : undefined,
+          changedEmail ? email : undefined,
+          person.id,
+        );
       if (changedEmail)
         await this.accounts.assertAccountEmailAvailable(
           manager,
@@ -650,6 +660,12 @@ export class WorkShiftsService extends BaseService {
       await this.branch(manager, branchId, true);
       await this.requireSpecialty(manager, dto.specialtyId);
       const email = this.accounts.accountEmail(dto.email);
+      await this.assertStaffIdentityAvailable(
+        manager,
+        branchId,
+        dto.code,
+        email,
+      );
       await this.accounts.assertAccountEmailAvailable(manager, email);
       const password = randomBytes(18).toString('base64url');
       const { id, code, name } = await this.staffService.create(
@@ -696,6 +712,14 @@ export class WorkShiftsService extends BaseService {
         ? this.accounts.accountEmail(dto.email)
         : undefined;
       const changedEmail = email && email !== (account?.email ?? person.email);
+      if (changedEmail || dto.code !== person.code)
+        await this.assertStaffIdentityAvailable(
+          manager,
+          branchId,
+          dto.code !== person.code ? dto.code : undefined,
+          changedEmail ? email : undefined,
+          person.id,
+        );
       if (changedEmail)
         await this.accounts.assertAccountEmailAvailable(
           manager,
@@ -927,6 +951,12 @@ export class WorkShiftsService extends BaseService {
       if (id && !previous)
         throw new NotFoundException('Hồ sơ chờ không tồn tại.');
       await this.assertNoDuplicateEmployeeDraft(manager, branchId, dto, id);
+      await this.assertStaffIdentityAvailable(
+        manager,
+        branchId,
+        dto.code,
+        email,
+      );
       if (
         await manager
           .getRepository(StaffEntity)
@@ -977,6 +1007,32 @@ export class WorkShiftsService extends BaseService {
     });
   }
 
+  /**
+   * Mã nhân viên/email unique toàn hệ thống nhưng RLS chỉ cho thấy chi nhánh hiện tại:
+   * tra người đang giữ trên mọi chi nhánh để báo rõ trùng với ai (và ghi log để tra cứu).
+   */
+  private async assertStaffIdentityAvailable(
+    manager: EntityManager,
+    branchId: string,
+    code: string | undefined,
+    email: string | undefined,
+    exceptStaffId?: string,
+  ) {
+    const owners = await findStaffIdentityOwners(
+      manager,
+      code,
+      email,
+      exceptStaffId,
+    );
+    if (!owners.length) return;
+    this.logger.warn(
+      `Staff identity conflict branch=${branchId} code=${code ?? '-'} email=${email ?? '-'}: ${owners
+        .map((owner) => `[${owner.field}] ${describeOwner(owner)}`)
+        .join('; ')}`,
+    );
+    throw identityConflict(owners, code, email);
+  }
+
   private async employeeTransaction<T>(
     branchId: string,
     work: (manager: EntityManager) => Promise<T>,
@@ -987,11 +1043,14 @@ export class WorkShiftsService extends BaseService {
         this.db.transaction(work),
       );
     } catch (error) {
-      if (
-        error instanceof QueryFailedError &&
-        (error.driverError as { code?: string }).code === '23505'
-      )
-        throw new ConflictException('Mã nhân viên hoặc email đã tồn tại.');
+      const duplicate = duplicateKeyInfo(error);
+      if (duplicate) {
+        // Giữ chi tiết ràng buộc trong log để tra cứu; client chỉ nhận thông báo theo cột.
+        this.logger.warn(
+          `Duplicate key on ${duplicate.table ?? '?'}.${duplicate.column ?? '?'} (${duplicate.constraint ?? '?'}) branch=${branchId}`,
+        );
+        throw duplicateKeyConflict(duplicate);
+      }
       throw error;
     }
   }
@@ -1003,6 +1062,7 @@ export class WorkShiftsService extends BaseService {
     dto: CreateWorkEmployeeDto,
   ) {
     const email = this.accounts.accountEmail(dto.email);
+    await this.assertStaffIdentityAvailable(manager, branchId, dto.code, email);
     await this.accounts.assertAccountEmailAvailable(manager, email);
     const password = randomBytes(18).toString('base64url');
     const passwordHash = await hash(password, 12);
