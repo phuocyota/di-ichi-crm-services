@@ -8,7 +8,7 @@ import {
   WebSocketServer,
   WsException,
 } from '@nestjs/websockets';
-import { OnModuleInit, OnModuleDestroy } from '@nestjs/common';
+import { HttpException, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { AuthGuard } from 'src/common/guard/auth.guard';
 import { Public } from 'src/common/decorator/public.decorator';
 import { BranchTransactionService } from 'src/common/branch-scope/branch-transaction.service';
@@ -17,10 +17,44 @@ import { Subscription } from 'rxjs';
 import { Server, Socket } from 'socket.io';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { LiveClassroomService } from './live-classroom.service';
-import type { ClassroomPermissions } from './live-classroom.types';
+import type {
+  ClassroomActor,
+  ClassroomPermissions,
+} from './live-classroom.types';
+import { QueryFailedError, type EntityManager } from 'typeorm';
+import {
+  ClassroomLiveStateService,
+  type LiveStateDraft,
+} from './classroom-live-state.service';
+import {
+  applySettings,
+  applyTimer,
+  LiveStateError,
+  moveToRoom,
+  openBreakout,
+  requestHelp,
+  rollDice,
+  spinWheel,
+  validateBroadcast,
+  visitRoom,
+  type LiveState,
+} from './classroom-live-state.logic';
+import { onlineFlag } from './online-classroom-flags';
+import type { ScheduleEntity } from '../schedule/schedule.entity';
 
 /** Thời gian cache quyền bảng theo socket; chỉ dùng khi LISTEN khỏe. */
 const BOARD_ACCESS_TTL_MS = 1000;
+/** Khoảng cách tối thiểu giữa hai lệnh công cụ/chia nhóm của cùng một socket. */
+const LIVE_COMMAND_INTERVAL_MS = 300;
+
+type LiveFeature = 'tools' | 'breakout' | null;
+
+interface LiveCommandContext {
+  user: JwtPayload;
+  scheduleId: string;
+  schedule: ScheduleEntity;
+  actor: ClassroomActor;
+}
 
 interface ClassroomSocketData {
   user?: JwtPayload;
@@ -56,11 +90,13 @@ export class LiveClassroomGateway
     string,
     { until: number; userId: string; permissions: ClassroomPermissions }
   >();
+  private readonly lastLiveCommand = new Map<string, number>();
   constructor(
     private readonly service: LiveClassroomService,
     private readonly auth: AuthGuard,
     private readonly transactions: BranchTransactionService,
     private readonly events: RealtimeEvents,
+    private readonly liveState: ClassroomLiveStateService,
   ) {}
 
   onModuleInit() {
@@ -86,6 +122,7 @@ export class LiveClassroomGateway
     for (const timer of this.expiry.values()) clearTimeout(timer);
     this.expiry.clear();
     this.boardAccess.clear();
+    this.lastLiveCommand.clear();
   }
   async handleConnection(client: AuthenticatedSocket) {
     try {
@@ -117,6 +154,7 @@ export class LiveClassroomGateway
   handleDisconnect(client: AuthenticatedSocket) {
     clearTimeout(this.expiry.get(client.id));
     this.expiry.delete(client.id);
+    this.lastLiveCommand.delete(client.id);
     const data = this.socketData(client);
     for (const key of this.boardAccess.keys())
       if (key.endsWith(`:${client.id}`)) this.boardAccess.delete(key);
@@ -157,7 +195,236 @@ export class LiveClassroomGateway
     const permissions = await this.transactions.run(user.branchId!, () =>
       this.service.getPermissions(scheduleId, actor),
     );
-    return { ...participant, permissions, realtimeReady: this.events.ready };
+    const features = this.liveFeatures();
+    const liveState =
+      features.tools || features.breakout
+        ? await this.transactions.run(user.branchId!, () =>
+            this.liveState.get(scheduleId),
+          )
+        : null;
+    return {
+      ...participant,
+      permissions,
+      realtimeReady: this.events.ready,
+      features,
+      liveState,
+      serverNow: new Date().toISOString(),
+    };
+  }
+
+  @SubscribeMessage('live-state:get')
+  async getLiveState(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() payload: { scheduleId?: string },
+  ) {
+    const user = await this.requireUser(client);
+    const scheduleId = this.requireScheduleId(payload?.scheduleId);
+    await this.safeAuthorize(scheduleId, user);
+    return this.transactions.run(user.branchId!, () =>
+      this.liveState.get(scheduleId),
+    );
+  }
+
+  @SubscribeMessage('tool:timer')
+  timer(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody()
+    payload: { scheduleId?: string; action?: unknown; durationSec?: unknown },
+  ) {
+    return this.liveCommand(client, payload, 'tools', true, (ctx) =>
+      this.mutateLive(ctx, (draft) => {
+        draft.activity = applyTimer(
+          draft.activity,
+          payload,
+          ctx.actor.userId,
+          new Date(),
+        );
+      }),
+    );
+  }
+
+  @SubscribeMessage('tool:dice')
+  dice(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() payload: { scheduleId?: string; count?: unknown },
+  ) {
+    return this.liveCommand(client, payload, 'tools', true, (ctx) =>
+      this.mutateLive(ctx, (draft) => {
+        draft.activity = rollDice(
+          payload.count,
+          this.liveState.random,
+          new Date(),
+        );
+      }),
+    );
+  }
+
+  @SubscribeMessage('tool:wheel')
+  wheel(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody()
+    payload: {
+      scheduleId?: string;
+      includeOffline?: unknown;
+      excludePicked?: unknown;
+      reset?: unknown;
+    },
+  ) {
+    return this.liveCommand(client, payload, 'tools', true, async (ctx) => {
+      const roster = await this.loadRoster(ctx);
+      const candidates = roster
+        .filter((item) => payload.includeOffline === true || item.connected)
+        .map(({ userId, displayName }) => ({ userId, displayName }));
+      return this.mutateLive(ctx, (draft) => {
+        draft.activity = spinWheel(
+          draft.activity,
+          candidates,
+          payload,
+          this.liveState.random,
+          new Date(),
+        );
+      });
+    });
+  }
+
+  @SubscribeMessage('tool:close')
+  closeTool(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() payload: { scheduleId?: string },
+  ) {
+    return this.liveCommand(client, payload, 'tools', true, (ctx) =>
+      this.mutateLive(ctx, (draft) => {
+        draft.activity = null;
+      }),
+    );
+  }
+
+  @SubscribeMessage('classroom:settings')
+  settings(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody()
+    payload: { scheduleId?: string; studentEffectsAllowed?: unknown },
+  ) {
+    return this.liveCommand(client, payload, 'tools', true, (ctx) =>
+      this.mutateLive(ctx, (draft) => {
+        draft.settings = applySettings(draft.settings, payload);
+      }),
+    );
+  }
+
+  @SubscribeMessage('breakout:open')
+  openBreakout(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody()
+    payload: {
+      scheduleId?: string;
+      rooms?: unknown;
+      mode?: unknown;
+      assignments?: unknown;
+      durationSec?: unknown;
+    },
+  ) {
+    return this.liveCommand(client, payload, 'breakout', true, async (ctx) => {
+      const roster = await this.loadRoster(ctx);
+      return this.mutateLive(ctx, async (draft, m) => {
+        if (await this.liveState.hasLiveRecording(m, ctx.scheduleId))
+          throw new LiveStateError('Hãy dừng ghi hình trước khi chia nhóm');
+        draft.breakout = openBreakout(
+          draft.breakout,
+          payload,
+          roster.map((item) => item.userId),
+          roster.filter((item) => item.connected).map((item) => item.userId),
+          this.liveState.random,
+          new Date(),
+        );
+      });
+    });
+  }
+
+  @SubscribeMessage('breakout:move')
+  moveBreakout(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody()
+    payload: { scheduleId?: string; userId?: unknown; roomId?: unknown },
+  ) {
+    return this.liveCommand(client, payload, 'breakout', true, async (ctx) => {
+      const roster = await this.loadRoster(ctx);
+      return this.mutateLive(ctx, (draft) => {
+        draft.breakout = moveToRoom(
+          draft.breakout,
+          payload.userId,
+          payload.roomId ?? null,
+          roster.map((item) => item.userId),
+        );
+      });
+    });
+  }
+
+  @SubscribeMessage('breakout:visit')
+  visitBreakout(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() payload: { scheduleId?: string; roomId?: unknown },
+  ) {
+    return this.liveCommand(client, payload, 'breakout', true, (ctx) =>
+      this.mutateLive(ctx, (draft) => {
+        draft.breakout = visitRoom(draft.breakout, payload.roomId ?? null);
+      }),
+    );
+  }
+
+  @SubscribeMessage('breakout:help')
+  helpBreakout(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() payload: { scheduleId?: string },
+  ) {
+    return this.liveCommand(client, payload, 'breakout', false, (ctx) => {
+      if (ctx.actor.role !== 'student')
+        throw new WsException('Chỉ học sinh có thể gọi giáo viên');
+      return this.mutateLive(ctx, (draft) => {
+        draft.breakout = requestHelp(
+          draft.breakout,
+          ctx.actor.userId,
+          new Date(),
+        );
+      });
+    });
+  }
+
+  @SubscribeMessage('breakout:close')
+  closeBreakout(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() payload: { scheduleId?: string },
+  ) {
+    return this.liveCommand(client, payload, 'breakout', true, (ctx) =>
+      this.mutateLive(ctx, (draft) => {
+        draft.breakout = null;
+      }),
+    );
+  }
+
+  @SubscribeMessage('breakout:broadcast')
+  broadcastBreakout(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() payload: { scheduleId?: string; message?: unknown },
+  ) {
+    return this.liveCommand(client, payload, 'breakout', true, async (ctx) => {
+      const message = validateBroadcast(payload.message);
+      const state = await this.transactions.run(ctx.user.branchId!, () =>
+        this.liveState.get(ctx.scheduleId),
+      );
+      if (!state.breakout) throw new LiveStateError('Lớp chưa chia nhóm');
+      const event = {
+        scheduleId: ctx.scheduleId,
+        message,
+        from: ctx.actor.displayName,
+        at: new Date().toISOString(),
+      };
+      await this.events.publishClassroom({
+        event: 'breakout:broadcast',
+        ...event,
+      });
+      return event;
+    });
   }
 
   @SubscribeMessage('classroom:watch')
@@ -400,6 +667,88 @@ export class LiveClassroomGateway
       this.boardAccess.set(key, access);
     }
     return access;
+  }
+
+  private liveFeatures() {
+    return {
+      tools: onlineFlag('ONLINE_CLASSROOM_TOOLS_ENABLED'),
+      breakout: onlineFlag('ONLINE_BREAKOUT_ENABLED'),
+    };
+  }
+
+  /**
+   * Khung chung cho lệnh công cụ/chia nhóm: xác thực, giới hạn tần suất, cờ tính năng,
+   * quyền lớp và (nếu cần) quyền giáo viên chính. Lỗi nghiệp vụ trả về WsException tiếng Việt.
+   */
+  private async liveCommand<T>(
+    client: AuthenticatedSocket,
+    payload: { scheduleId?: string } | undefined,
+    feature: LiveFeature,
+    hostOnly: boolean,
+    work: (ctx: LiveCommandContext) => Promise<T>,
+  ): Promise<T> {
+    const user = await this.requireUser(client);
+    const scheduleId = this.requireScheduleId(payload?.scheduleId);
+    const now = Date.now();
+    const last = this.lastLiveCommand.get(client.id) ?? 0;
+    if (now - last < LIVE_COMMAND_INTERVAL_MS)
+      throw new WsException('Thao tác quá nhanh, vui lòng thử lại');
+    this.lastLiveCommand.set(client.id, now);
+    if (feature && !this.liveFeatures()[feature])
+      throw new WsException('Tính năng chưa được bật');
+    const { schedule, actor } = await this.safeAuthorize(scheduleId, user);
+    if (
+      hostOnly &&
+      (actor.role !== 'teacher' || schedule.teacherId !== actor.staffId)
+    )
+      throw new WsException('Chỉ giáo viên chính được điều khiển');
+    try {
+      return await work({ user, scheduleId, schedule, actor });
+    } catch (error) {
+      if (error instanceof WsException) throw error;
+      if (error instanceof LiveStateError || error instanceof HttpException)
+        throw new WsException(error.message);
+      throw error;
+    }
+  }
+
+  /** Danh sách học sinh của lớp (kèm trạng thái online) theo userId; không giữ khóa DB. */
+  private async loadRoster(ctx: LiveCommandContext) {
+    const roster = await this.transactions.run(ctx.user.branchId!, () =>
+      this.service.listParticipants(ctx.scheduleId, ctx.user),
+    );
+    return roster
+      .filter((item) => item.identity?.startsWith('user-'))
+      .map((item) => ({
+        userId: item.identity!.slice(5),
+        displayName: item.displayName,
+        connected: item.connected,
+      }));
+  }
+
+  /** Sửa trạng thái trong một transaction ngắn rồi phát cho cả lớp sau commit. */
+  private async mutateLive(
+    ctx: LiveCommandContext,
+    work: (draft: LiveStateDraft, m: EntityManager) => Promise<void> | void,
+  ): Promise<LiveState> {
+    const run = () =>
+      this.transactions.run(ctx.user.branchId!, () =>
+        this.liveState.mutate(ctx.schedule, ctx.actor.userId, work),
+      );
+    let state: LiveState;
+    try {
+      state = await run();
+    } catch (error) {
+      // Hai lệnh đầu tiên cùng tạo dòng trạng thái: thử lại một lần.
+      if (
+        error instanceof QueryFailedError &&
+        (error.driverError as { code?: string } | undefined)?.code === '23505'
+      )
+        state = await run();
+      else throw error;
+    }
+    await this.events.publishClassroom(this.liveState.notifyPayload(state));
+    return state;
   }
 
   private invalidateBoardAccess(scheduleId: string) {

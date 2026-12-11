@@ -22,6 +22,11 @@ const DEFERRED_FEATURES = [
     tables: ['homework_lesson', 'homework_learner', 'homework_answer'],
     migration: 'AddHomeworkLessons1794484800000',
   },
+  {
+    label: 'Classroom Live State',
+    tables: ['classroom_live_state'],
+    migration: 'AddClassroomLiveState1795392000000',
+  },
 ];
 
 export async function resolveBranchSecurityBootstrapTables(

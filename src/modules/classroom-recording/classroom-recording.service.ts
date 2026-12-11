@@ -22,6 +22,7 @@ import {
   Repository,
 } from 'typeorm';
 import { LiveClassroomService } from '../live-classroom/live-classroom.service';
+import { isBreakoutOpen } from '../live-classroom/classroom-live-state.service';
 import { LiveKitEgressService } from '../livekit/livekit-egress.service';
 import { LiveKitRecordingEntity } from '../livekit/livekit-recording.entity';
 import {
@@ -152,6 +153,9 @@ export class ClassroomRecordingService extends BaseService {
           session.status !== LiveKitSessionStatus.ACTIVE
         )
           throw new ConflictException('Lớp học chưa bắt đầu hoặc đã kết thúc');
+        // Egress ghép tiếng cả phòng: không ghi hình khi đang chia nhóm.
+        if (await isBreakoutOpen(m, scheduleId, session))
+          throw new ConflictException('Không thể ghi hình khi đang chia nhóm');
         const repo = this.repo(m);
         const live = await repo.findOneBy({
           livekitSessionId: session.id,

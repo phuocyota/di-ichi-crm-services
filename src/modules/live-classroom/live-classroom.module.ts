@@ -8,6 +8,8 @@ import { ScheduleEntity } from '../schedule/schedule.entity';
 import { UserAccountEntity } from '../user-account/user-account.entity';
 import { LiveKitModule } from '../livekit/livekit.module';
 import { ClassroomParticipantPermissionEntity } from './classroom-participant-permission.entity';
+import { ClassroomLiveStateEntity } from './classroom-live-state.entity';
+import { ClassroomLiveStateService } from './classroom-live-state.service';
 import { LiveClassroomController } from './live-classroom.controller';
 import { LiveClassroomGateway } from './live-classroom.gateway';
 import { LiveClassroomService } from './live-classroom.service';
@@ -22,6 +24,7 @@ import { LiveClassroomService } from './live-classroom.service';
       EnrollmentEntity,
       ClassStaffEntity,
       ClassroomParticipantPermissionEntity,
+      ClassroomLiveStateEntity,
     ]),
   ],
   exports: [LiveClassroomService],
@@ -30,6 +33,7 @@ import { LiveClassroomService } from './live-classroom.service';
     LiveClassroomService,
     LiveClassroomGateway,
     OnlineClassroomSettingsService,
+    ClassroomLiveStateService,
   ],
 })
 export class LiveClassroomModule {}

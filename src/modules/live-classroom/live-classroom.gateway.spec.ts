@@ -6,6 +6,7 @@ import { BranchTransactionService } from 'src/common/branch-scope/branch-transac
 import { RealtimeEvents } from 'src/realtime/realtime-events.service';
 import { LiveClassroomGateway } from './live-classroom.gateway';
 import { LiveClassroomService } from './live-classroom.service';
+import type { ClassroomLiveStateService } from './classroom-live-state.service';
 
 describe('LiveClassroomGateway', () => {
   const scheduleId = 'a3d40dd8-70e1-4bc5-a64f-6c514d9288dd';
@@ -42,11 +43,23 @@ describe('LiveClassroomGateway', () => {
       ready: true,
       publishClassroom: jest.fn().mockResolvedValue(undefined),
     };
+    const liveState = {
+      get: jest.fn().mockResolvedValue({ scheduleId, version: 0 }),
+      mutate: jest.fn(),
+      hasLiveRecording: jest.fn().mockResolvedValue(false),
+      random: (max: number) => max - 1,
+      notifyPayload: jest.fn((state: { scheduleId: string }) => ({
+        event: 'live-state:changed',
+        scheduleId: state.scheduleId,
+        state,
+      })),
+    };
     const gateway = new LiveClassroomGateway(
       service as unknown as LiveClassroomService,
       auth as unknown as AuthGuard,
       transactions as unknown as BranchTransactionService,
       events as unknown as RealtimeEvents,
+      liveState as unknown as ClassroomLiveStateService,
     );
     const emit = jest.fn();
     const to = jest.fn(() => ({ emit }));
@@ -65,6 +78,7 @@ describe('LiveClassroomGateway', () => {
     } as unknown as Socket;
     return {
       gateway,
+      liveState,
       service,
       client,
       auth,
@@ -230,5 +244,164 @@ describe('LiveClassroomGateway', () => {
     await gateway.pointer(client, { scheduleId, data: { x: 1 } });
     await gateway.pointer(client, { scheduleId, data: { x: 2 } });
     expect(service.getPermissions).toHaveBeenCalledTimes(2);
+  });
+  describe('live classroom tools', () => {
+    const OLD_ENV = process.env;
+    beforeEach(() => {
+      process.env = {
+        ...OLD_ENV,
+        ONLINE_CLASSROOM_TOOLS_ENABLED: 'true',
+        ONLINE_BREAKOUT_ENABLED: 'true',
+      };
+    });
+    afterEach(() => {
+      process.env = OLD_ENV;
+    });
+    function asTeacher(ctx: ReturnType<typeof setup>, host = true) {
+      const actor = {
+        role: 'teacher',
+        userId: 'teacher-user',
+        staffId: 'staff-1',
+        displayName: 'Cô Lan',
+      };
+      const schedule = {
+        id: scheduleId,
+        teacherId: host ? 'staff-1' : 'other',
+        branchId: 'branch-1',
+      };
+      ctx.service.authorizeRealtime.mockResolvedValue({
+        actor,
+        schedule,
+      });
+      ctx.liveState.mutate.mockImplementation(
+        async (
+          _schedule: unknown,
+          _user: string,
+          work: (draft: unknown, m: unknown) => unknown,
+        ) => {
+          const draft = {
+            settings: { studentEffectsAllowed: true },
+            activity: null,
+            breakout: null,
+          };
+          await work(draft, {});
+          return { scheduleId, version: 1, ...draft };
+        },
+      );
+      return actor;
+    }
+
+    it('rolls dice for the host and publishes the new state after commit', async () => {
+      const ctx = setup();
+      asTeacher(ctx);
+      const state = (await ctx.gateway.dice(ctx.client, {
+        scheduleId,
+        count: 2,
+      })) as {
+        activity: { values: number[] };
+      };
+      expect(state.activity.values).toEqual([6, 6]);
+      expect(ctx.events.publishClassroom).toHaveBeenCalledWith(
+        expect.objectContaining({ event: 'live-state:changed', scheduleId }),
+      );
+    });
+
+    it('rejects students, non-host teachers, disabled flags and rapid commands', async () => {
+      const student = setup();
+      student.service.authorizeRealtime.mockResolvedValue({
+        actor: { role: 'student', userId: 'user-1' },
+        schedule: { id: scheduleId, teacherId: 'staff-1' },
+      });
+      await expect(
+        student.gateway.dice(student.client, { scheduleId, count: 1 }),
+      ).rejects.toThrow('Chỉ giáo viên chính được điều khiển');
+
+      const assistant = setup();
+      asTeacher(assistant, false);
+      await expect(
+        assistant.gateway.dice(assistant.client, { scheduleId, count: 1 }),
+      ).rejects.toThrow('Chỉ giáo viên chính được điều khiển');
+
+      const rapid = setup();
+      asTeacher(rapid);
+      await rapid.gateway.dice(rapid.client, { scheduleId, count: 1 });
+      await expect(
+        rapid.gateway.dice(rapid.client, { scheduleId, count: 1 }),
+      ).rejects.toThrow('Thao tác quá nhanh, vui lòng thử lại');
+
+      process.env.ONLINE_BREAKOUT_ENABLED = 'false';
+      const disabled = setup();
+      asTeacher(disabled);
+      await expect(
+        disabled.gateway.openBreakout(disabled.client, {
+          scheduleId,
+          rooms: [],
+          mode: 'auto',
+        }),
+      ).rejects.toThrow('Tính năng chưa được bật');
+      expect(disabled.events.publishClassroom).not.toHaveBeenCalled();
+    });
+
+    it('maps business errors to WsException and refuses breakout while recording', async () => {
+      const ctx = setup();
+      asTeacher(ctx);
+      (ctx.service as Record<string, unknown>).listParticipants = jest
+        .fn()
+        .mockResolvedValue([
+          { identity: 'user-s1', displayName: 'An', connected: true },
+          { identity: 'user-s2', displayName: 'Bình', connected: true },
+        ]);
+      ctx.liveState.hasLiveRecording.mockResolvedValue(true);
+      await expect(
+        ctx.gateway.openBreakout(ctx.client, {
+          scheduleId,
+          rooms: [{ name: 'A' }, { name: 'B' }],
+          mode: 'auto',
+        }),
+      ).rejects.toThrow('Hãy dừng ghi hình trước khi chia nhóm');
+      expect(ctx.events.publishClassroom).not.toHaveBeenCalled();
+    });
+
+    it('spins the wheel over connected class students only', async () => {
+      const ctx = setup();
+      asTeacher(ctx);
+      (ctx.service as Record<string, unknown>).listParticipants = jest
+        .fn()
+        .mockResolvedValue([
+          { identity: 'user-s1', displayName: 'An', connected: false },
+          { identity: 'user-s2', displayName: 'Bình', connected: true },
+          {
+            identity: null,
+            displayName: 'Chưa có tài khoản',
+            connected: false,
+          },
+        ]);
+      const state = (await ctx.gateway.wheel(ctx.client, { scheduleId })) as {
+        activity: { pickedUserId: string; candidates: unknown[] };
+      };
+      expect(state.activity.pickedUserId).toBe('s2');
+      expect(state.activity.candidates).toHaveLength(1);
+    });
+
+    it('lets only students in a group ask for help', async () => {
+      const ctx = setup();
+      asTeacher(ctx);
+      await expect(
+        ctx.gateway.helpBreakout(ctx.client, { scheduleId }),
+      ).rejects.toThrow('Chỉ học sinh có thể gọi giáo viên');
+    });
+
+    it('adds features and live state to the join acknowledgement', async () => {
+      const ctx = setup();
+      ctx.service.authorizeRealtime.mockResolvedValue({
+        actor: { role: 'student', userId: 'user-1', displayName: 'An' },
+      });
+      const ack = (await ctx.gateway.joinRoom(ctx.client, {
+        scheduleId,
+      })) as Record<string, unknown>;
+      expect(ack.features).toEqual({ tools: true, breakout: true });
+      expect(ack.liveState).toEqual({ scheduleId, version: 0 });
+      expect(typeof ack.serverNow).toBe('string');
+    });
   });
 });

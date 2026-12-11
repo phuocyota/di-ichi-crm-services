@@ -144,6 +144,12 @@ export class LiveClassroomService extends BaseService {
       canPublishData: true,
       canPublishSources: this.publishSources(permissions),
     });
+    // Client cần identity giáo viên chính (lọc media khi chia nhóm, ưu tiên khung hình).
+    const host = isHost
+      ? null
+      : await this.liveKitSessionStore.phase(() =>
+          this.userRepo.findOneBy({ staffId: schedule.teacherId }),
+        );
 
     return {
       serverUrl: tokenResult.serverUrl,
@@ -156,6 +162,7 @@ export class LiveClassroomService extends BaseService {
       token: tokenResult.token,
       expiresAt: tokenResult.expiresAt,
       permissions,
+      hostIdentity: isHost ? identity : host ? this.identity(host.id) : null,
     };
   }
 

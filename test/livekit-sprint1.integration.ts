@@ -51,6 +51,7 @@ import { BranchWriteGuard } from '../src/common/branch-scope/branch-write-guard.
 import { BranchScopeSubscriber } from '../src/common/branch-scope/branch-scope.subscriber';
 import { LiveClassroomController } from '../src/modules/live-classroom/live-classroom.controller';
 import { LiveClassroomGateway } from '../src/modules/live-classroom/live-classroom.gateway';
+import type { ClassroomLiveStateService } from '../src/modules/live-classroom/classroom-live-state.service';
 import { LiveClassroomService } from '../src/modules/live-classroom/live-classroom.service';
 import { OnlineClassroomSettingsService } from '../src/modules/live-classroom/online-classroom-settings.service';
 import {
@@ -1237,6 +1238,7 @@ describe(
         new AuthGuard(new Reflector(), db),
         transactions,
         {} as RealtimeEvents,
+        {} as ClassroomLiveStateService,
       );
       await expect(
         gateway.joinRoom(

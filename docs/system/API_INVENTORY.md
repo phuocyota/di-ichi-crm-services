@@ -906,3 +906,17 @@ Loại người dùng `HRM` (nhân sự loại `HRM`, bắt buộc vai trò `hr_
 | GET | `/work-shifts/branches/:branchId/class-schedules?from&to&teacherId` | Lịch học của cơ sở, chỉ xem → `classSchedules` | [WorkClassScheduleQueryDto](../../src/modules/work-shifts/work-hrm-staff.dto.ts) (ngày VN, tối đa 42 ngày) | `{branchId, from, to, readOnly: true, schedules[] {id, startAt, endAt, status, class, teacher, room}}` | admin cơ sở hoặc 'workShift.classSchedule.read' | Thêm/sửa/hủy buổi học chỉ ở CRM admin |
 | GET | `/work-shifts/branches/:branchId/directory/teachers` | (bổ sung) | | Thêm `canManage`, `canReadClassSchedules`; khi `canManage`: mỗi dòng có `email, phone, specialtyId, specialty` | | |
 | GET | `/work-shifts/branches/:branchId/employees` | (bổ sung) | | Thêm `canDeleteEmployee` | | |
+
+## Online Classroom — công cụ lớp học và chia nhóm (Socket.IO `/classroom`, 2026-12-11)
+
+Không phải HTTP endpoint. Hợp đồng đầy đủ: workspace `.ai/features/online-classroom-engagement/DESIGN.md`. Handler: [LiveClassroomGateway](../../src/modules/live-classroom/live-classroom.gateway.ts); logic thuần: [classroom-live-state.logic.ts](../../src/modules/live-classroom/classroom-live-state.logic.ts); lưu trữ: bảng `classroom_live_state` (RLS chi nhánh, migration `AddClassroomLiveState1795392000000`).
+
+| Sự kiện client → server | Ai | Cờ | Ghi chú |
+|---|---|---|---|
+| `live-state:get` | thành viên lớp | — | ack `LiveState` |
+| `tool:timer` / `tool:dice` / `tool:wheel` / `tool:close` | giáo viên chính | `ONLINE_CLASSROOM_TOOLS_ENABLED` | kết quả ngẫu nhiên do server (`crypto.randomInt`); vòng quay chỉ gồm học sinh của lớp |
+| `classroom:settings` | giáo viên chính | `ONLINE_CLASSROOM_TOOLS_ENABLED` | `studentEffectsAllowed` |
+| `breakout:open` / `move` / `visit` / `broadcast` / `close` | giáo viên chính | `ONLINE_BREAKOUT_ENABLED` | không mở khi đang ghi hình |
+| `breakout:help` | học sinh trong nhóm | `ONLINE_BREAKOUT_ENABLED` | |
+
+Server → phòng: `live-state:changed` `{scheduleId, state}` (hoặc `{scheduleId, version}` khi payload ≥ 7000 byte), `breakout:broadcast`. Ack `classroom:join` thêm `features`, `liveState`, `serverNow`. Giới hạn 1 lệnh / 300 ms / socket. `POST` bắt đầu ghi hình trả 409 `Không thể ghi hình khi đang chia nhóm` khi lớp đang chia nhóm.
