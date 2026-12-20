@@ -18,13 +18,13 @@ module.exports = {
       env: {
         NODE_ENV: 'development',
         PORT: 3004,
-        CORS_ORIGIN: 'http://localhost:5173,https://fe.crm.di-ichi.edu.vn,https://di-ichi-employee.vercel.app,https://fe.sale.di-ichi.edu.vn',
+        CORS_ORIGIN: 'http://localhost:5173,https://fe.crm.di-ichi.edu.vn,https://di-ichi-employee.vercel.app,https://fe.sale.di-ichi.edu.vn,https://di-ichi.edu.vn,https://www.di-ichi.edu.vn',
         JWT_ACCESS_EXPIRES_IN: '30d',
       },
       env_production: {
         NODE_ENV: 'production',
         PORT: 3004,
-        CORS_ORIGIN: 'http://localhost:5173,https://fe.crm.di-ichi.edu.vn,https://di-ichi-employee.vercel.app,https://fe.sale.di-ichi.edu.vn',
+        CORS_ORIGIN: 'http://localhost:5173,https://fe.crm.di-ichi.edu.vn,https://di-ichi-employee.vercel.app,https://fe.sale.di-ichi.edu.vn,https://di-ichi.edu.vn,https://www.di-ichi.edu.vn',
         JWT_ACCESS_EXPIRES_IN: '30d',
       },
     },
