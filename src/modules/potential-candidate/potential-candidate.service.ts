@@ -387,10 +387,13 @@ export class PotentialCandidateService extends BaseService {
               isPrimary: true,
             }),
           );
+          // Lead "Hệ thống" chỉ super admin thấy (RLS ẩn với chi nhánh) nên chỉ báo cho super admin.
           await this.notifyBranchAdmins(
             manager,
             student,
             'Phụ huynh (đăng ký online)',
+            undefined,
+            'SUPER_ADMIN',
           );
         });
         return { received: true };
@@ -574,12 +577,16 @@ export class PotentialCandidateService extends BaseService {
     student: StudentEntity,
     creatorName: string,
     creatorUserId?: string,
+    recipientType: 'ADMIN' | 'SUPER_ADMIN' = 'ADMIN',
   ): Promise<void> {
+    const global = recipientType === 'SUPER_ADMIN';
     const accounts = await manager.getRepository(UserAccountEntity).find({
       where: {
         status: UserStatus.ACTIVE,
         lockedAt: IsNull(),
-        staff: { branchId: student.branchId, deletedAt: IsNull() },
+        staff: global
+          ? { deletedAt: IsNull() }
+          : { branchId: student.branchId, deletedAt: IsNull() },
       },
       relations: { staff: true },
     });
@@ -591,7 +598,7 @@ export class PotentialCandidateService extends BaseService {
         account.staff.type
           ?.trim()
           .toUpperCase()
-          .replace(/[\s-]+/g, '_') === 'ADMIN',
+          .replace(/[\s-]+/g, '_') === recipientType,
     );
     if (!admins.length) return;
     const notificationRepo = manager.getRepository(NotificationEntity);
@@ -599,7 +606,8 @@ export class PotentialCandidateService extends BaseService {
       admins.map((admin) =>
         notificationRepo.create({
           userId: admin.id,
-          scopeBranchId: student.branchId,
+          // Super admin là tài khoản toàn hệ thống: để guard tự suy phạm vi (NULL).
+          ...(global ? {} : { scopeBranchId: student.branchId }),
           type: 'candidate',
           title: 'Ứng viên tiềm năng mới',
           content: `${creatorName} vừa thêm ứng viên ${student.name} (${student.code}).`,
@@ -611,13 +619,11 @@ export class PotentialCandidateService extends BaseService {
   }
 
   private async generateStudentCode(manager: EntityManager): Promise<string> {
-    const rows = await manager.query<Array<{ nextNumber: string }>>(`
-      SELECT (
-        COALESCE(MAX(CAST(SUBSTRING("code" FROM 3) AS bigint)), 0) + 1
-      )::text AS "nextNumber"
-      FROM "student"
-      WHERE "code" ~ '^HV[0-9]+$'
-    `);
+    // Mã HV unique toàn hệ thống nhưng RLS chỉ cho thấy học viên trong chi nhánh (và ẩn lead "Hệ thống"),
+    // nên lấy số kế tiếp qua hàm tra cứu trên mọi chi nhánh.
+    const rows = await manager.query<Array<{ nextNumber: string }>>(
+      `SELECT branch_security.next_student_code_number()::text AS "nextNumber"`,
+    );
     const nextNumber = rows[0]?.nextNumber ?? '1';
     return `HV${nextNumber.padStart(6, '0')}`;
   }

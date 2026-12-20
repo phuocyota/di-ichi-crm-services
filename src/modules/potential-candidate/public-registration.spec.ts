@@ -24,8 +24,13 @@ function setup(
     status: 'active',
   },
   duplicate = false,
+  accounts: unknown[] = [],
 ) {
-  const saved: Record<string, unknown[]> = { student: [], guardian: [] };
+  const saved: Record<string, unknown[]> = {
+    student: [],
+    guardian: [],
+    notification: [],
+  };
   const repo = (key: string) => ({
     create: (value: unknown) => value,
     save: jest.fn((value: Record<string, unknown>) => {
@@ -52,7 +57,7 @@ function setup(
       if (entity === StudentEntity) return studentRepo;
       if (entity === StudentGuardianEntity) return guardianRepo;
       if (entity === UserAccountEntity)
-        return { find: () => Promise.resolve([]) };
+        return { find: () => Promise.resolve(accounts) };
       if (entity === NotificationEntity) return repo('notification');
       throw new Error('unexpected repository');
     },
@@ -142,6 +147,24 @@ describe('Public registration', () => {
     const dup = setup(undefined, true);
     await dup.service.createPublicRegistration(dto, '3.3.3.3');
     expect(dup.saved.student).toHaveLength(0);
+  });
+
+  it('notifies only super admins, never branch admins', async () => {
+    const staff = (type: string) => ({
+      id: randomUUID(),
+      staff: { type, status: 'active', branchId },
+    });
+    const superAdmin = staff('SUPER_ADMIN');
+    const { service, saved } = setup(undefined, false, [
+      staff('ADMIN'),
+      superAdmin,
+    ]);
+    await service.createPublicRegistration(dto, '6.6.6.6');
+    expect(saved.notification).toEqual([
+      [expect.objectContaining({ userId: superAdmin.id })],
+    ]);
+    const [rows] = saved.notification as Record<string, unknown>[][];
+    expect(rows[0]).not.toHaveProperty('scopeBranchId');
   });
 
   it('limits submissions per IP', async () => {
