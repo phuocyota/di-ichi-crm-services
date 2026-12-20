@@ -147,6 +147,47 @@ describe('CRM dashboard ownership and aggregation', () => {
     ]);
   });
 
+  it('shows self-registered Website leads as the "Hệ thống" Sale and filters them', async () => {
+    const website = {
+      ...candidate('web', '2026-10-28', '{"source":"Website"}'),
+      sale_user_id: null,
+      sale_staff_id: null,
+      sale_name: null,
+    };
+    const manual = {
+      ...candidate('manual', '2026-10-28'),
+      sale_user_id: null,
+      sale_staff_id: null,
+      sale_name: null,
+    };
+    const all = setup([website, manual, candidate('sale', '2026-10-27')]);
+    const result = await all.service.getDashboard(
+      { page: 1, size: 10 },
+      { userId, userType: UserType.ADMIN },
+    );
+    expect(result.sales).toHaveLength(2);
+    expect(result.sales).toEqual(
+      expect.arrayContaining([
+        { userId, staffId: 'staff-1', name: 'Sale A', total: 1 },
+        { userId: 'system', staffId: null, name: 'Hệ thống', total: 1 },
+      ]),
+    );
+    expect(
+      result.leads.items.find((item) => item.id === 'web')?.sale?.name,
+    ).toBe('Hệ thống');
+    expect(
+      result.leads.items.find((item) => item.id === 'manual')?.sale,
+    ).toBeNull();
+
+    const system = setup([website, manual]);
+    const filtered = await system.service.getDashboard(
+      { ...query, saleUserId: 'system' },
+      { userId, userType: UserType.ADMIN },
+    );
+    expect(system.databaseQuery.mock.calls[1][1]?.[0]).toBeNull();
+    expect(filtered.summary.totalLeads).toBe(1);
+  });
+
   it('excludes demo branches from the super admin all-branch totals', async () => {
     const { service, databaseQuery } = setup();
     databaseQuery.mockResolvedValueOnce([]);

@@ -2,11 +2,14 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
+  HttpStatus,
   Injectable,
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { isAdministrator } from 'src/common/branch-scope/administrator';
+import { DEMO_BRANCH_CODE_PATTERN } from 'src/common/branch-scope/demo-branch';
 import { StudentStatus } from 'src/common/enum/student-status.enum';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { BaseService } from 'src/common/sql/base.service';
@@ -19,6 +22,7 @@ import {
 /** Ngoài admin: thấy lead mình phụ trách (Sale) hoặc lead do mình tạo. */
 const OWN_CANDIDATE_SCOPE = (alias: string) =>
   `(${alias}.assignedSaleUserId = :saleUserId OR ${alias}.createdBy = :saleUserId)`;
+import { BranchEntity } from 'src/modules/branch/branch.entity';
 import { NotificationEntity } from 'src/modules/notification/notification.entity';
 import { StudentGuardianEntity } from 'src/modules/student-guardian/student-guardian.entity';
 import { StudentEntity } from 'src/modules/student/student.entity';
@@ -42,8 +46,13 @@ import {
   SortOrder,
 } from './dto/get-potential-candidate.dto';
 import { UpdatePotentialCandidateDto } from './dto/update-potential-candidate.dto';
+import { CreatePublicRegistrationDto } from './dto/public-registration.dto';
 
 const MAX_CODE_RETRIES = 3;
+/** Nguồn ghi trong note của ứng viên do phụ huynh tự đăng ký. */
+export const PUBLIC_REGISTRATION_SOURCE = 'Website';
+/** Giới hạn mỗi IP (theo từng worker) để chặn gửi hàng loạt. */
+const PUBLIC_REGISTRATION_LIMIT = { max: 5, windowMs: 15 * 60 * 1000 };
 
 type GuardianKind = (typeof PRIMARY_GUARDIANS)[number];
 
@@ -294,6 +303,129 @@ export class PotentialCandidateService extends BaseService {
     throw new ConflictException('Không thể sinh mã học viên.');
   }
 
+  private readonly publicRegistrationHits = new Map<string, number[]>();
+
+  /** Cơ sở đang hoạt động (không gồm chi nhánh demo) cho phiếu đăng ký công khai. */
+  async getPublicRegistrationOptions() {
+    const branches = await this.dataSource.getRepository(BranchEntity).find({
+      select: { id: true, name: true, code: true, status: true },
+      order: { name: 'ASC' },
+    });
+    return {
+      branches: branches
+        .filter((branch) => this.isPublicBranch(branch))
+        .map(({ id, name }) => ({ id, name })),
+    };
+  }
+
+  /**
+   * Phụ huynh tự đăng ký: tạo ứng viên nguồn Website, chưa gán Sale (hiển thị là "Hệ thống").
+   * Không trả mã/ID ra ngoài; bot (ô ẩn) và đăng ký trùng trong 24 giờ chỉ nhận phản hồi thành công.
+   */
+  async createPublicRegistration(dto: CreatePublicRegistrationDto, ip: string) {
+    this.assertPublicRegistrationRate(ip);
+    if (dto.website?.trim()) return { received: true };
+    if (dto.birthDate && dto.birthDate > new Date().toISOString().slice(0, 10))
+      throw new BadRequestException('Ngày sinh không được ở tương lai.');
+    const branch = await this.dataSource
+      .getRepository(BranchEntity)
+      .findOne({ where: { id: dto.branchId } });
+    if (!branch || !this.isPublicBranch(branch))
+      throw new BadRequestException('Cơ sở không hợp lệ.');
+    const phone = dto.phone.trim();
+    const studentName = dto.studentName.trim();
+
+    for (let attempt = 1; attempt <= MAX_CODE_RETRIES; attempt++) {
+      try {
+        await this.dataSource.transaction(async (manager) => {
+          const duplicate = await manager
+            .getRepository(StudentGuardianEntity)
+            .createQueryBuilder('guardian')
+            .innerJoin(
+              StudentEntity,
+              'student',
+              'student.id = guardian.studentId',
+            )
+            .where('guardian.phone = :phone', { phone })
+            .andWhere('student.branchId = :branchId', { branchId: branch.id })
+            .andWhere('LOWER(student.name) = LOWER(:studentName)', {
+              studentName,
+            })
+            .andWhere('student.createdAt > :since', {
+              since: new Date(Date.now() - 24 * 60 * 60 * 1000),
+            })
+            .getExists();
+          if (duplicate) return;
+          const studentRepo = manager.getRepository(StudentEntity);
+          const student = await studentRepo.save(
+            studentRepo.create({
+              code: await this.generateStudentCode(manager),
+              branchId: branch.id,
+              name: studentName,
+              birthDate: dto.birthDate ?? null,
+              birthDateEstimated: false,
+              email: this.optional(dto.email),
+              school: this.optional(dto.school),
+              className: this.optional(dto.grade),
+              status: StudentStatus.TRIAL,
+              assignedSaleUserId: null,
+              note: JSON.stringify({
+                source: PUBLIC_REGISTRATION_SOURCE,
+                candidateStatus: 'Mới',
+                programs: dto.programs?.map((item) => item.trim()) ?? [],
+                message: this.optional(dto.message),
+              }),
+            }),
+          );
+          const guardianRepo = manager.getRepository(StudentGuardianEntity);
+          await guardianRepo.save(
+            guardianRepo.create({
+              studentId: student.id,
+              name: dto.parentName.trim(),
+              phone,
+              relationship: 'other',
+              isPrimary: true,
+            }),
+          );
+          await this.notifyBranchAdmins(
+            manager,
+            student,
+            'Phụ huynh (đăng ký online)',
+          );
+        });
+        return { received: true };
+      } catch (error) {
+        if (this.isUniqueConflict(error) && attempt < MAX_CODE_RETRIES)
+          continue;
+        throw error;
+      }
+    }
+    throw new ConflictException('Không thể sinh mã học viên.');
+  }
+
+  private isPublicBranch(branch: Pick<BranchEntity, 'code' | 'status'>) {
+    return (
+      branch.status?.toLowerCase() === 'active' &&
+      !branch.code?.startsWith(DEMO_BRANCH_CODE_PATTERN.replace('%', ''))
+    );
+  }
+
+  private assertPublicRegistrationRate(ip: string) {
+    const now = Date.now();
+    const hits = (this.publicRegistrationHits.get(ip) ?? []).filter(
+      (time) => now - time < PUBLIC_REGISTRATION_LIMIT.windowMs,
+    );
+    if (hits.length >= PUBLIC_REGISTRATION_LIMIT.max)
+      throw new HttpException(
+        'Bạn gửi quá nhiều phiếu đăng ký. Vui lòng thử lại sau ít phút.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    hits.push(now);
+    this.publicRegistrationHits.set(ip, hits);
+    if (this.publicRegistrationHits.size > 10_000)
+      this.publicRegistrationHits.clear();
+  }
+
   /** Admin xem mọi ứng viên; người khác xem lead mình phụ trách hoặc do mình tạo. */
   async findOne(id: string, user: JwtPayload) {
     const student = await this.dataSource.getRepository(StudentEntity).findOne({
@@ -441,7 +573,7 @@ export class PotentialCandidateService extends BaseService {
     manager: EntityManager,
     student: StudentEntity,
     creatorName: string,
-    creatorUserId: string,
+    creatorUserId?: string,
   ): Promise<void> {
     const accounts = await manager.getRepository(UserAccountEntity).find({
       where: {
