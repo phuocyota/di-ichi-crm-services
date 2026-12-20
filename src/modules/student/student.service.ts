@@ -1,5 +1,9 @@
 import { UserType } from 'src/common/enum/user-type.enum';
-import { Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { DEMO_BRANCH_CODE_PATTERN } from 'src/common/branch-scope/demo-branch';
@@ -9,7 +13,12 @@ import {
   ResourceCrudArguments,
 } from 'src/common/sql/base.service';
 import { CrmService } from 'src/crm/crm.service';
-import { DataSource, In, Repository } from 'typeorm';
+import { DataSource, In, IsNull, Repository } from 'typeorm';
+import { StudentStatus } from 'src/common/enum/student-status.enum';
+import { BranchEntity } from '../branch/branch.entity';
+import { StudentGuardianEntity } from '../student-guardian/student-guardian.entity';
+import { TransferStudentBranchDto } from './dto/student-operations.dto';
+import { resolveStudentSale } from './student-sale.helper';
 import { UserAccountEntity } from '../user-account/user-account.entity';
 import { CreateStudentDto, UpdateStudentDto } from './dto/create-student.dto';
 import { GetStudentDto } from './dto/get-student.dto';
@@ -34,6 +43,75 @@ export class StudentService extends BaseService<
 
   assignSale(id: string, saleUserId: string | null, user: JwtPayload) {
     return super.update(id, { assignedSaleUserId: saleUserId }, user);
+  }
+
+  /**
+   * Chuyển ứng viên (kèm phụ huynh) sang chi nhánh khác, ví dụ từ "Hệ thống" về chi nhánh thật.
+   * Từ chối khi ứng viên đã có dữ liệu khác (lịch hẹn, chăm sóc, lớp, học phí...) vì các bản ghi đó
+   * thuộc chi nhánh cũ.
+   */
+  async transferBranch(
+    id: string,
+    dto: TransferStudentBranchDto,
+    user: JwtPayload,
+  ) {
+    return this.dataSource.transaction(async (manager) => {
+      const studentRepo = manager.getRepository(StudentEntity);
+      const student = await studentRepo.findOne({
+        where: { id, deletedAt: IsNull() },
+      });
+      if (!student) throw new NotFoundException('Học viên không tồn tại.');
+      if (student.status !== StudentStatus.TRIAL)
+        throw new BadRequestException(
+          'Chỉ chuyển chi nhánh cho ứng viên (học thử).',
+        );
+      if (student.branchId === dto.branchId)
+        throw new BadRequestException('Ứng viên đã ở chi nhánh này.');
+      const branch = await manager
+        .getRepository(BranchEntity)
+        .findOne({ where: { id: dto.branchId } });
+      if (!branch || branch.status?.toLowerCase() !== 'active')
+        throw new BadRequestException('Chi nhánh không hợp lệ.');
+      const rules = await manager.query<
+        Array<{ source_table: string; source_column: string; json_key: string }>
+      >(
+        `SELECT source_table, source_column, json_key FROM branch_security.reference_rule
+         WHERE target_table = 'student' AND source_table <> 'student_guardian'`,
+      );
+      for (const rule of rules) {
+        const column = `"${rule.source_column}"`;
+        const [used] = await manager.query<unknown[]>(
+          rule.json_key
+            ? `SELECT 1 FROM public."${rule.source_table}" WHERE ${column}->>$2 = $1 LIMIT 1`
+            : `SELECT 1 FROM public."${rule.source_table}" WHERE ${column}::text = $1 LIMIT 1`,
+          rule.json_key ? [id, rule.json_key] : [id],
+        );
+        if (used)
+          throw new BadRequestException(
+            'Ứng viên đã có dữ liệu ở chi nhánh hiện tại (lịch hẹn, chăm sóc, lớp, học phí...), không chuyển được.',
+          );
+      }
+      student.assignedSaleUserId = await resolveStudentSale(
+        manager,
+        user,
+        branch.id,
+        dto.saleUserId ?? null,
+        false,
+      );
+      student.branchId = branch.id;
+      student.scopeBranchId = branch.id;
+      const saved = await studentRepo.save(student);
+      const guardianRepo = manager.getRepository(StudentGuardianEntity);
+      const guardians = await guardianRepo.find({ where: { studentId: id } });
+      for (const guardian of guardians) guardian.scopeBranchId = branch.id;
+      await guardianRepo.save(guardians);
+      return {
+        id: saved.id,
+        code: saved.code,
+        branchId: saved.branchId,
+        assignedSaleUserId: saved.assignedSaleUserId ?? null,
+      };
+    });
   }
 
   getSaleOptions(branchId: string) {

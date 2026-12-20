@@ -6,10 +6,12 @@ import {
   HttpStatus,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { isAdministrator } from 'src/common/branch-scope/administrator';
 import { DEMO_BRANCH_CODE_PATTERN } from 'src/common/branch-scope/demo-branch';
+import { SYSTEM_BRANCH_CODE } from 'src/common/branch-scope/system-branch';
 import { StudentStatus } from 'src/common/enum/student-status.enum';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { BaseService } from 'src/common/sql/base.service';
@@ -332,6 +334,15 @@ export class PotentialCandidateService extends BaseService {
       .findOne({ where: { id: dto.branchId } });
     if (!branch || !this.isPublicBranch(branch))
       throw new BadRequestException('Cơ sở không hợp lệ.');
+    // Phiếu vào chi nhánh "Hệ thống" (chỉ super admin thấy); cơ sở phụ huynh chọn chỉ là nguyện vọng,
+    // super admin chuyển ứng viên về chi nhánh thật sau.
+    const systemBranch = await this.dataSource
+      .getRepository(BranchEntity)
+      .findOne({ where: { code: SYSTEM_BRANCH_CODE } });
+    if (!systemBranch)
+      throw new ServiceUnavailableException(
+        'Chưa cấu hình chi nhánh Hệ thống để nhận đăng ký.',
+      );
     const phone = dto.phone.trim();
     const studentName = dto.studentName.trim();
 
@@ -347,7 +358,9 @@ export class PotentialCandidateService extends BaseService {
               'student.id = guardian.studentId',
             )
             .where('guardian.phone = :phone', { phone })
-            .andWhere('student.branchId = :branchId', { branchId: branch.id })
+            .andWhere('student.branchId = :branchId', {
+              branchId: systemBranch.id,
+            })
             .andWhere('LOWER(student.name) = LOWER(:studentName)', {
               studentName,
             })
@@ -360,7 +373,7 @@ export class PotentialCandidateService extends BaseService {
           const student = await studentRepo.save(
             studentRepo.create({
               code: await this.generateStudentCode(manager),
-              branchId: branch.id,
+              branchId: systemBranch.id,
               name: studentName,
               birthDate: dto.birthDate ?? null,
               birthDateEstimated: false,
@@ -374,6 +387,8 @@ export class PotentialCandidateService extends BaseService {
                 candidateStatus: 'Mới',
                 programs: dto.programs?.map((item) => item.trim()) ?? [],
                 message: this.optional(dto.message),
+                preferredBranchId: branch.id,
+                preferredBranchName: branch.name,
               }),
             }),
           );
@@ -387,7 +402,7 @@ export class PotentialCandidateService extends BaseService {
               isPrimary: true,
             }),
           );
-          // Lead "Hệ thống" chỉ super admin thấy (RLS ẩn với chi nhánh) nên chỉ báo cho super admin.
+          // Chi nhánh "Hệ thống" chỉ super admin thấy nên chỉ báo cho super admin.
           await this.notifyBranchAdmins(
             manager,
             student,
@@ -409,6 +424,7 @@ export class PotentialCandidateService extends BaseService {
   private isPublicBranch(branch: Pick<BranchEntity, 'code' | 'status'>) {
     return (
       branch.status?.toLowerCase() === 'active' &&
+      branch.code !== SYSTEM_BRANCH_CODE &&
       !branch.code?.startsWith(DEMO_BRANCH_CODE_PATTERN.replace('%', ''))
     );
   }

@@ -9,6 +9,7 @@ import { UserAccountEntity } from 'src/modules/user-account/user-account.entity'
 import { PotentialCandidateService } from './potential-candidate.service';
 
 const branchId = randomUUID();
+const systemBranchId = randomUUID();
 const dto = {
   branchId,
   studentName: ' Nguyễn Minh Anh ',
@@ -69,7 +70,12 @@ function setup(
     getRepository: (entity: unknown) => {
       if (entity !== BranchEntity) throw new Error('unexpected repository');
       return {
-        findOne: () => Promise.resolve(branch),
+        findOne: ({ where }: { where: { code?: string } }) =>
+          Promise.resolve(
+            where.code === 'SYSTEM'
+              ? { id: systemBranchId, code: 'SYSTEM', status: 'active' }
+              : branch,
+          ),
         find: () =>
           Promise.resolve([
             { id: 'a', name: 'Cơ sở Đà Lạt', code: 'BR-DL', status: 'active' },
@@ -80,6 +86,7 @@ function setup(
               status: 'active',
             },
             { id: 'c', name: 'Cơ sở cũ', code: 'OLD', status: 'inactive' },
+            { id: 's', name: 'Hệ thống', code: 'SYSTEM', status: 'active' },
           ]),
       };
     },
@@ -93,14 +100,14 @@ function setup(
 }
 
 describe('Public registration', () => {
-  it('lists only active, non-demo branches', async () => {
+  it('lists only active, non-demo, non-system branches', async () => {
     const { service } = setup();
     await expect(service.getPublicRegistrationOptions()).resolves.toEqual({
       branches: [{ id: 'a', name: 'Cơ sở Đà Lạt' }],
     });
   });
 
-  it('creates a Website trial candidate without Sale and a primary guardian', async () => {
+  it('creates a Website trial candidate in the system branch, keeping the chosen branch as preference', async () => {
     const { service, saved } = setup();
     await expect(
       service.createPublicRegistration(dto, '1.1.1.1'),
@@ -108,7 +115,7 @@ describe('Public registration', () => {
     const [student] = saved.student as Array<Record<string, unknown>>;
     expect(student).toMatchObject({
       code: 'HV000042',
-      branchId,
+      branchId: systemBranchId,
       name: 'Nguyễn Minh Anh',
       status: 'trial',
       assignedSaleUserId: null,
@@ -117,6 +124,7 @@ describe('Public registration', () => {
       source: 'Website',
       candidateStatus: 'Mới',
       programs: ['STEM: TH - THCS'],
+      preferredBranchId: branchId,
     });
     expect(saved.guardian[0]).toMatchObject({
       name: 'Nguyễn Văn A',
@@ -128,6 +136,7 @@ describe('Public registration', () => {
   it('rejects demo or inactive branches', async () => {
     for (const branch of [
       { id: branchId, code: 'DEMO-BR-001', status: 'active' },
+      { id: branchId, code: 'SYSTEM', status: 'active' },
       { id: branchId, code: 'BR-X', status: 'inactive' },
       null,
     ]) {
