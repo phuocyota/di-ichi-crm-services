@@ -24,9 +24,10 @@ describe('LiveClassroomGateway', () => {
       authorizeSchedule: jest
         .fn()
         .mockResolvedValue({ actor: { role: 'student' } }),
-      authorizeRealtime: jest
-        .fn()
-        .mockResolvedValue({ actor: { role: 'student' } }),
+      authorizeRealtime: jest.fn().mockResolvedValue({
+        schedule: { teacherId: 'staff-1' },
+        actor: { role: 'student', userId: 'user-1' },
+      }),
       validateLessonPresentation: jest.fn(),
       getPermissions: jest.fn().mockResolvedValue(permissions),
       socketRoom: (id: string) => `schedule:${id}`,
@@ -402,6 +403,205 @@ describe('LiveClassroomGateway', () => {
       expect(ack.features).toEqual({ tools: true, breakout: true });
       expect(ack.liveState).toEqual({ scheduleId, version: 0 });
       expect(typeof ack.serverNow).toBe('string');
+    });
+  });
+  describe('annotation on the presented screen', () => {
+    const asHost = (service: ReturnType<typeof setup>['service']) =>
+      service.authorizeRealtime.mockResolvedValue({
+        schedule: { teacherId: 'staff-1' },
+        actor: { role: 'teacher', staffId: 'staff-1', userId: 'teacher-1' },
+      });
+    const stroke = {
+      surface: 'share:TR_1',
+      id: 's1',
+      tool: 'pen',
+      color: '#F97316',
+      width: 4,
+      points: [[10, 20]],
+      seq: 0,
+      done: false,
+    };
+
+    it('relays strokes from writers and rejects students without write permission', async () => {
+      const { gateway, client, emit, to, permissions } = setup();
+      await expect(
+        gateway.annotationStroke(client, { scheduleId, data: stroke }),
+      ).rejects.toThrow('Bạn không có quyền');
+      expect(emit).not.toHaveBeenCalled();
+
+      Object.assign(permissions, { canWriteBoard: true });
+      gateway['boardAccess'].clear();
+      await gateway.annotationStroke(client, { scheduleId, data: stroke });
+      expect(to).toHaveBeenCalledWith(`schedule:${scheduleId}:live`);
+      expect(emit).toHaveBeenCalledWith('annotation:stroke', {
+        scheduleId,
+        userId: 'user-1',
+        data: stroke,
+      });
+    });
+
+    it('lets only the host teacher erase, clear and answer snapshots', async () => {
+      const { gateway, client, emit, permissions } = setup();
+      // Học sinh được cấp cả quyền điều khiển bảng vẫn không được tẩy.
+      Object.assign(permissions, {
+        canWriteBoard: true,
+        canControlBoard: true,
+      });
+      const data = { surface: 'share:TR_1', ids: ['s1'] };
+      await expect(
+        gateway.annotationErase(client, { scheduleId, data }),
+      ).rejects.toThrow('Bạn không có quyền');
+      await expect(
+        gateway.annotationClear(client, { scheduleId, data: {} }),
+      ).rejects.toThrow('Bạn không có quyền');
+      await expect(
+        gateway.annotationSnapshot(client, {
+          scheduleId,
+          to: 'peer-socket-1',
+          data: {},
+        }),
+      ).rejects.toThrow('Bạn không có quyền');
+      await expect(
+        gateway.erase(client, { scheduleId, data: { ids: ['s1'] } }),
+      ).rejects.toThrow('Bạn không có quyền');
+      expect(emit).not.toHaveBeenCalled();
+    });
+
+    it('rejects a teacher who is not in charge of the schedule', async () => {
+      const { gateway, client, service, emit, permissions } = setup();
+      Object.assign(permissions, {
+        canWriteBoard: true,
+        canControlBoard: true,
+      });
+      service.authorizeRealtime.mockResolvedValue({
+        schedule: { teacherId: 'staff-1' },
+        actor: { role: 'teacher', staffId: 'staff-2', userId: 'teacher-2' },
+      });
+      await expect(
+        gateway.annotationErase(client, {
+          scheduleId,
+          data: { surface: 'share:TR_1', ids: ['s1'] },
+        }),
+      ).rejects.toThrow('Bạn không có quyền');
+      expect(emit).not.toHaveBeenCalled();
+    });
+
+    it('relays erase, clear, snapshot and board erase from the host teacher', async () => {
+      const { gateway, client, service, emit, permissions } = setup();
+      Object.assign(permissions, {
+        canWriteBoard: true,
+        canControlBoard: true,
+      });
+      asHost(service);
+      const erase = { surface: 'share:TR_1', ids: ['s1'] };
+      await gateway.annotationErase(client, { scheduleId, data: erase });
+      await gateway.annotationClear(client, { scheduleId, data: {} });
+      await gateway.annotationSnapshot(client, {
+        scheduleId,
+        to: 'peer-socket-1',
+        data: { 'share:TR_1': [stroke] },
+      });
+      await gateway.erase(client, { scheduleId, data: { ids: ['b1'] } });
+      expect(emit.mock.calls.map((call: unknown[]) => call[0])).toEqual([
+        'annotation:erase',
+        'annotation:clear',
+        'annotation:snapshot',
+        'board:erase',
+      ]);
+      expect(emit).toHaveBeenCalledWith('annotation:erase', {
+        scheduleId,
+        userId: 'teacher-1',
+        data: erase,
+      });
+    });
+
+    it('keeps existing control permission for board clear', async () => {
+      const { gateway, client, emit, permissions } = setup();
+      Object.assign(permissions, {
+        canWriteBoard: true,
+        canControlBoard: true,
+      });
+      await gateway.clear(client, { scheduleId });
+      expect(emit).toHaveBeenCalledWith(
+        'board:clear',
+        expect.objectContaining({ scheduleId }),
+      );
+    });
+
+    it('limits stroke events per socket and resets after a second', async () => {
+      const { gateway, client, emit, permissions } = setup();
+      Object.assign(permissions, { canWriteBoard: true });
+      const now = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+      try {
+        for (let i = 0; i < 15; i += 1)
+          await gateway.annotationStroke(client, { scheduleId, data: stroke });
+        await expect(
+          gateway.annotationStroke(client, { scheduleId, data: stroke }),
+        ).rejects.toThrow('Thao tác quá nhanh');
+        expect(emit).toHaveBeenCalledTimes(15);
+        now.mockReturnValue(1_001_000);
+        await gateway.annotationStroke(client, { scheduleId, data: stroke });
+        expect(emit).toHaveBeenCalledTimes(16);
+      } finally {
+        now.mockRestore();
+      }
+    });
+
+    it('rejects oversized annotation payloads', async () => {
+      const { gateway, client, emit, permissions } = setup();
+      Object.assign(permissions, { canWriteBoard: true });
+      await expect(
+        gateway.annotationStroke(client, {
+          scheduleId,
+          data: { ...stroke, color: 'x'.repeat(750001) },
+        }),
+      ).rejects.toThrow('vượt giới hạn');
+      expect(emit).not.toHaveBeenCalled();
+    });
+
+    it('forwards snapshot requests to people in the class with the requester socket', async () => {
+      const { gateway, client, emit, to } = setup();
+      const event = { scheduleId, userId: 'user-1', requesterId: 'client' };
+      await expect(
+        gateway.annotationSnapshotRequest(client, { scheduleId }),
+      ).resolves.toEqual(event);
+      expect(to).toHaveBeenCalledWith(`schedule:${scheduleId}:live`);
+      expect(emit).toHaveBeenCalledWith('annotation:snapshot-request', event);
+    });
+
+    it('sends a snapshot only to the requesting socket of this schedule', async () => {
+      const { gateway, client, service, emit, to, permissions } = setup();
+      Object.assign(permissions, {
+        canWriteBoard: true,
+        canControlBoard: true,
+      });
+      asHost(service);
+      await expect(
+        gateway.annotationSnapshot(client, { scheduleId, data: {} }),
+      ).rejects.toThrow('Người nhận snapshot không hợp lệ');
+      await expect(
+        gateway.annotationSnapshot(client, {
+          scheduleId,
+          to: 'bad id!',
+          data: {},
+        }),
+      ).rejects.toThrow('Người nhận snapshot không hợp lệ');
+      expect(emit).not.toHaveBeenCalled();
+      await gateway.annotationSnapshot(client, {
+        scheduleId,
+        to: 'peer-socket-1',
+        data: {},
+      });
+      expect(to).toHaveBeenLastCalledWith(
+        `schedule:${scheduleId}:peer:peer-socket-1`,
+      );
+    });
+
+    it('joins the live room and a private room when entering the class', async () => {
+      const { gateway, client, join } = setup();
+      await gateway.joinRoom(client, { scheduleId });
+      expect(join).toHaveBeenCalledWith(`schedule:${scheduleId}:live`);
+      expect(join).toHaveBeenCalledWith(`schedule:${scheduleId}:peer:client`);
     });
   });
 });
