@@ -268,7 +268,7 @@ export async function refreshBranchReadiness(q: SqlRunner) {
       AND EXISTS(SELECT 1 FROM branch_security.protected_table)
       AND NOT EXISTS(SELECT 1 FROM branch_security.protected_table t LEFT JOIN pg_class c ON c.oid=to_regclass('public.'||quote_ident(t.name)) WHERE c.oid IS NULL OR NOT c.relrowsecurity OR NOT c.relforcerowsecurity)
       AND NOT EXISTS(SELECT 1 FROM branch_security.protected_table t WHERE (SELECT count(*) FROM pg_policies p WHERE p.schemaname='public' AND p.tablename=t.name AND p.policyname IN ('branch_read','branch_insert','branch_update','branch_delete'))<>4)
-      AND NOT EXISTS(SELECT 1 FROM branch_security.protected_table t WHERE (SELECT count(*) FROM pg_policies p WHERE p.schemaname='public' AND p.tablename=t.name)<>4)
+      AND NOT EXISTS(SELECT 1 FROM branch_security.protected_table t JOIN pg_policies p ON p.schemaname='public' AND p.tablename=t.name WHERE p.permissive<>'RESTRICTIVE' AND p.policyname NOT IN ('branch_read','branch_insert','branch_update','branch_delete'))
       AND NOT EXISTS(SELECT 1 FROM pg_trigger g JOIN branch_security.protected_table t ON g.tgrelid=to_regclass('public.'||quote_ident(t.name)) WHERE NOT g.tgisinternal)
   $$`);
 }

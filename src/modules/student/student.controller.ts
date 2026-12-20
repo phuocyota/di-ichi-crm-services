@@ -39,6 +39,7 @@ import {
   StudentProfileQueryDto,
   StudentStatusActionDto,
   TransferStudentClassDto,
+  TransferStudentBranchDto,
   ExtendStudentEnrollmentDto,
 } from './dto/student-operations.dto';
 import { StudentService } from './student.service';
@@ -127,8 +128,8 @@ export class StudentController {
   @Permission('student.read')
   @ApiOperation({ summary: 'Lấy số liệu tổng quan học viên' })
   @ApiOkResponse({ type: StudentSummaryResponseDto })
-  getSummary() {
-    return this.studentService.getSummary();
+  getSummary(@User() user: JwtPayload) {
+    return this.studentService.getSummary(user);
   }
 
   @Get('sale-options')
@@ -185,6 +186,23 @@ export class StudentController {
     @User() user: JwtPayload,
   ) {
     return this.studentService.createAccount(id, dto.email, user);
+  }
+
+  @Post(':id/transfer-branch')
+  @Permission('student.update')
+  @Roles(UserType.SUPER_ADMIN)
+  @UseGuards(RolesGuard)
+  @ApiOperation({
+    summary: 'Super admin chuyển ứng viên sang chi nhánh khác (kèm phụ huynh)',
+    description:
+      'Dùng để đưa ứng viên từ chi nhánh "Hệ thống" về chi nhánh thật. Chỉ áp dụng cho ứng viên chưa có dữ liệu nào khác ngoài phụ huynh.',
+  })
+  transferBranch(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: TransferStudentBranchDto,
+    @User() user: JwtPayload,
+  ) {
+    return this.studentService.transferBranch(id, dto, user);
   }
 
   @Post(':id/transfer-class')

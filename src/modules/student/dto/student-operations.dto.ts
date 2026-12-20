@@ -5,6 +5,7 @@ import {
   IsIn,
   IsInt,
   IsNotEmpty,
+  IsOptional,
   IsString,
   IsUUID,
   Matches,
@@ -103,4 +104,18 @@ export class ExtendStudentEnrollmentDto {
   @IsNotEmpty()
   @MaxLength(2000)
   reason!: string;
+}
+
+export class TransferStudentBranchDto {
+  @ApiProperty({ description: 'Chi nhánh nhận ứng viên', format: 'uuid' })
+  @IsUUID()
+  branchId!: string;
+
+  @ApiPropertyOptional({
+    description: 'Sale phụ trách ở chi nhánh mới; bỏ trống: chưa gán',
+    format: 'uuid',
+  })
+  @IsOptional()
+  @IsUUID()
+  saleUserId?: string;
 }

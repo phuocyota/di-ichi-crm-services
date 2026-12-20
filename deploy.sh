@@ -4,7 +4,8 @@ echo "👉 Pull code từ branch develop..."
 git pull
 
 echo "👉 Cài/cập nhật dependencies..."
-npm install --no-audit --no-fund
+# Cài bằng pnpm (store dùng chung, tiết kiệm dung lượng); package-lock.json vẫn là nguồn chuẩn
+pnpm import && pnpm install --frozen-lockfile --config.node-linker=hoisted --allow-build=esbuild --allow-build=canvas --allow-build=sharp --allow-build=bcrypt --allow-build=msgpackr-extract --allow-build=@swc/core --allow-build=@prisma/engines --allow-build=prisma --allow-build=argon2 --config.strict-dep-builds=false
 
 echo "👉 Build BE: HTTP API và Socket.IO dùng chung NestJS process..."
 npm run build

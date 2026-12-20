@@ -110,7 +110,11 @@ phát sau khi transaction commit. Lớp online, giơ tay và bảng tương tác
 giới hạn NOTIFY được chuyển qua bảng `socket_io_attachments`. Migration
 `1793750400000-AddSocketClusterAttachments` tạo bảng này trong cùng lệnh deploy.
 Mỗi worker mở một connection dành riêng cho listener dữ liệu và một pool tối đa
-3 connections cho Socket.IO adapter, dùng cấu hình DB của BE; không cần Redis. Nếu dùng connection
+3 connections cho Socket.IO adapter, dùng cấu hình DB của BE. Khi đặt `REDIS_URL` trong `.env`,
+Socket.IO adapter chuyển sang `@socket.io/redis-adapter` (Redis riêng của CRM, xem
+`ops/redis/compose.yaml`; không dùng chung `redis-gateway` của LiveKit) và không mở pool
+3 connections này nữa; listener dữ liệu vẫn dùng PostgreSQL. Redis không kết nối được lúc
+khởi động thì worker dừng thay vì chạy lẫn với workers dùng adapter khác. Nếu dùng connection
 pooler ở server, connection listener cần chế độ session hoặc kết nối trực tiếp
 PostgreSQL. FE sử dụng WebSocket transport để hoạt động với PM2 cluster mà không
 cần sticky session cho HTTP polling. Connection listener và adapter cần dùng
