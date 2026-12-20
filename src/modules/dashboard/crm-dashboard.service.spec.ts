@@ -124,5 +124,26 @@ describe('CRM dashboard ownership and aggregation', () => {
         period.data.every((point) => point.leads === 0),
       ),
     ).toBe(true);
+    expect(result.branches).toEqual([]);
+    expect(databaseQuery).toHaveBeenCalledTimes(2);
+  });
+
+  it('aggregates super admin dashboard by branch, independent of the branch filter', async () => {
+    const { service, databaseQuery } = setup();
+    databaseQuery.mockResolvedValueOnce([
+      { id: 'branch-1', code: 'BR-DL', name: 'Đà Lạt', total: 2 },
+      { id: 'branch-2', code: 'BR-VT', name: 'Vũng Tàu', total: 0 },
+    ]);
+    const result = await service.getDashboard(
+      { ...query, branchId: 'branch-1' },
+      { userId, userType: UserType.SUPER_ADMIN },
+    );
+    expect(databaseQuery.mock.calls[1][1]).toEqual([null, 'branch-1']);
+    expect(databaseQuery.mock.calls[2][0]).toContain('FROM branch');
+    expect(databaseQuery.mock.calls[2][1]).toEqual([null]);
+    expect(result.branches).toEqual([
+      { branchId: 'branch-1', code: 'BR-DL', name: 'Đà Lạt', total: 2 },
+      { branchId: 'branch-2', code: 'BR-VT', name: 'Vũng Tàu', total: 0 },
+    ]);
   });
 });

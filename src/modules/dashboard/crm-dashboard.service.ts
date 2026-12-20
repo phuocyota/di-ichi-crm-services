@@ -1,5 +1,6 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { isAdministrator } from 'src/common/branch-scope/administrator';
+import { UserType } from 'src/common/enum/user-type.enum';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { BaseService } from 'src/common/sql/base.service';
 import { DataSource } from 'typeorm';
@@ -45,6 +46,22 @@ export class CrmDashboardService extends BaseService {
        ORDER BY candidate.created_at DESC, candidate.id ASC`,
       [saleUserId, query.branchId ?? null],
     );
+    // Super admin tổng hợp theo chi nhánh (đếm trên toàn hệ thống, không phụ thuộc bộ lọc branchId).
+    const branches =
+      user.userType === UserType.SUPER_ADMIN
+        ? await this.dataSource.query<
+            Array<{ id: string; code: string; name: string; total: number }>
+          >(
+            `SELECT branch.id, branch.code, branch.name, COUNT(candidate.id)::int AS total
+             FROM branch
+             LEFT JOIN student candidate ON candidate.branch_id = branch.id
+               AND candidate.status = 'trial' AND candidate.deleted_at IS NULL
+               AND ($1::uuid IS NULL OR candidate.assigned_sale_user_id = $1::uuid)
+             GROUP BY branch.id, branch.code, branch.name
+             ORDER BY total DESC, branch.name ASC`,
+            [saleUserId],
+          )
+        : [];
     const today = clock.today;
     const todayDate = new Date(`${today}T00:00:00Z`);
     const weekStart = new Date(todayDate);
@@ -164,6 +181,12 @@ export class CrmDashboardService extends BaseService {
         value: Math.round((count / rows.length) * 1000) / 10,
       })),
       sales: [...sales.values()].sort((a, b) => b.total - a.total),
+      branches: branches.map((branch) => ({
+        branchId: branch.id,
+        code: branch.code,
+        name: branch.name,
+        total: Number(branch.total),
+      })),
       leads: {
         page: query.page,
         size: query.size,
