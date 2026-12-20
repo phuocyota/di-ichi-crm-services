@@ -2,6 +2,7 @@ import { UserType } from 'src/common/enum/user-type.enum';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import { DEMO_BRANCH_CODE_PATTERN } from 'src/common/branch-scope/demo-branch';
 import {
   BaseService,
   CrudPage,
@@ -87,7 +88,7 @@ export class StudentService extends BaseService<
     });
   }
 
-  async getSummary() {
+  async getSummary(user?: JwtPayload) {
     interface StatisticsRow {
       total_students: string;
       trial_students: string;
@@ -111,9 +112,15 @@ export class StudentService extends BaseService<
       value: string;
     }
 
+    // Super admin không tính học viên của chi nhánh demo.
+    const demo =
+      user?.userType === UserType.SUPER_ADMIN
+        ? [DEMO_BRANCH_CODE_PATTERN]
+        : [null];
     const [statisticsRows, monthlyRows, courseRows, branchRows] =
       await Promise.all([
-        this.dataSource.query<StatisticsRow[]>(`
+        this.dataSource.query<StatisticsRow[]>(
+          `
           SELECT
             COUNT(*)::bigint AS total_students,
             COUNT(*) FILTER (WHERE LOWER(status::text) = 'trial')::bigint AS trial_students,
@@ -123,8 +130,12 @@ export class StudentService extends BaseService<
             COUNT(*) FILTER (WHERE LOWER(status::text) = 'stopped')::bigint AS stopped_students
           FROM student
           WHERE deleted_at IS NULL
-        `),
-        this.dataSource.query<MonthlyRow[]>(`
+            AND ($1::text IS NULL OR NOT EXISTS (SELECT 1 FROM branch demo WHERE demo.id = student.branch_id AND demo.code LIKE $1::text))
+        `,
+          demo,
+        ),
+        this.dataSource.query<MonthlyRow[]>(
+          `
           WITH months AS (
             SELECT generate_series(
               date_trunc('month', CURRENT_DATE) - interval '5 months',
@@ -139,10 +150,14 @@ export class StudentService extends BaseService<
           LEFT JOIN student ON student.deleted_at IS NULL
             AND COALESCE(student.enrollment_date, student.created_at::date) >= months.month_start::date
             AND COALESCE(student.enrollment_date, student.created_at::date) < (months.month_start + interval '1 month')::date
+            AND ($1::text IS NULL OR NOT EXISTS (SELECT 1 FROM branch demo WHERE demo.id = student.branch_id AND demo.code LIKE $1::text))
           GROUP BY months.month_start
           ORDER BY months.month_start
-        `),
-        this.dataSource.query<CourseRow[]>(`
+        `,
+          demo,
+        ),
+        this.dataSource.query<CourseRow[]>(
+          `
           SELECT
             course.id AS course_id,
             course.name,
@@ -151,19 +166,26 @@ export class StudentService extends BaseService<
           JOIN "class" ON "class".course_id = course.id
           JOIN enrollment ON enrollment.class_id = "class".id AND enrollment.is_current = true
           JOIN student ON student.id = enrollment.student_id AND student.deleted_at IS NULL
+            AND ($1::text IS NULL OR NOT EXISTS (SELECT 1 FROM branch demo WHERE demo.id = student.branch_id AND demo.code LIKE $1::text))
           GROUP BY course.id, course.name
           ORDER BY value DESC, course.name
-        `),
-        this.dataSource.query<BranchRow[]>(`
+        `,
+          demo,
+        ),
+        this.dataSource.query<BranchRow[]>(
+          `
           SELECT
             branch.id AS branch_id,
             branch.name,
             COUNT(student.id)::bigint AS value
           FROM branch
           JOIN student ON student.branch_id = branch.id AND student.deleted_at IS NULL
+          WHERE ($1::text IS NULL OR branch.code NOT LIKE $1::text)
           GROUP BY branch.id, branch.name
           ORDER BY value DESC, branch.name
-        `),
+        `,
+          demo,
+        ),
       ]);
 
     const statistics = statisticsRows[0];

@@ -1,5 +1,6 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { isAdministrator } from 'src/common/branch-scope/administrator';
+import { DEMO_BRANCH_CODE_PATTERN } from 'src/common/branch-scope/demo-branch';
 import { UserType } from 'src/common/enum/user-type.enum';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { BaseService } from 'src/common/sql/base.service';
@@ -18,8 +19,6 @@ type LeadRow = {
 };
 
 // Sale ownership is explicit; the creator is retained for auditing only.
-// Chi nhánh demo (mã bắt đầu bằng DEMO-) không tính vào tổng quan của super admin.
-const DEMO_BRANCH_CODE_PATTERN = 'DEMO-%';
 @Injectable()
 export class CrmDashboardService extends BaseService {
   constructor(private readonly dataSource: DataSource) {

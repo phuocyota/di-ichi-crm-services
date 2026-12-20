@@ -127,8 +127,8 @@ export class StudentController {
   @Permission('student.read')
   @ApiOperation({ summary: 'Lấy số liệu tổng quan học viên' })
   @ApiOkResponse({ type: StudentSummaryResponseDto })
-  getSummary() {
-    return this.studentService.getSummary();
+  getSummary(@User() user: JwtPayload) {
+    return this.studentService.getSummary(user);
   }
 
   @Get('sale-options')
