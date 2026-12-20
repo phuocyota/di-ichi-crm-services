@@ -1,0 +1,32 @@
+# Redis riêng cho Socket.IO cluster của di-ichi-crm-services.
+# Không dùng chung redis-gateway của LiveKit/Egress.
+# Chạy trên VPS: CRM_REDIS_PASSWORD=... docker compose -f ops/redis/compose.yaml up -d
+# Sau đó thêm vào .env của BE: REDIS_URL=redis://default:<mật khẩu>@127.0.0.1:6390
+name: di-ichi-crm-redis
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # Chỉ dùng pub/sub: không lưu xuống đĩa, không tự xoá key.
+    command:
+      - redis-server
+      - --requirepass
+      - ${CRM_REDIS_PASSWORD:?Cần đặt CRM_REDIS_PASSWORD}
+      - --save
+      - ''
+      - --appendonly
+      - 'no'
+      - --maxmemory
+      - 256mb
+      - --maxmemory-policy
+      - noeviction
+    ports:
+      - '127.0.0.1:6390:6379'
+    mem_limit: 320m
+    healthcheck:
+      test: [CMD-SHELL, 'redis-cli -a "$$CRM_REDIS_PASSWORD" --no-auth-warning ping']
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    environment:
+      CRM_REDIS_PASSWORD: ${CRM_REDIS_PASSWORD:?Cần đặt CRM_REDIS_PASSWORD}
