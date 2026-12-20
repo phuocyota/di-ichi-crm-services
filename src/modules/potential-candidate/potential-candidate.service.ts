@@ -12,6 +12,16 @@ import {
 import { isAdministrator } from 'src/common/branch-scope/administrator';
 import { DEMO_BRANCH_CODE_PATTERN } from 'src/common/branch-scope/demo-branch';
 import { SYSTEM_BRANCH_CODE } from 'src/common/branch-scope/system-branch';
+import { UserType } from 'src/common/enum/user-type.enum';
+import { hash } from 'bcryptjs';
+import { ClassEntity } from 'src/modules/class/class.entity';
+import { EnrollmentEntity } from 'src/modules/enrollment/enrollment.entity';
+import { StudentStatusHistoryEntity } from 'src/modules/student-status-history/student-status-history.entity';
+import {
+  AccountProvisioningService,
+  STUDENT_INITIAL_PASSWORD,
+} from 'src/modules/user-account/account-provisioning.service';
+import { ConvertPotentialCandidateDto } from './dto/convert-potential-candidate.dto';
 import { StudentStatus } from 'src/common/enum/student-status.enum';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { BaseService } from 'src/common/sql/base.service';
@@ -67,8 +77,184 @@ interface GuardianInput {
 
 @Injectable()
 export class PotentialCandidateService extends BaseService {
-  constructor(private readonly dataSource: DataSource) {
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly accounts: AccountProvisioningService = new AccountProvisioningService(),
+  ) {
     super();
+  }
+
+  /** Sale chỉ chuyển lead mình phụ trách/tạo; admin chi nhánh chuyển mọi lead trong chi nhánh. */
+  private assertCanConvert(user: JwtPayload, student: StudentEntity) {
+    if (user.userType === UserType.ADMIN) return;
+    if (
+      user.userType === UserType.KINH_DOANH &&
+      (student.assignedSaleUserId === user.userId ||
+        student.createdBy === user.userId)
+    )
+      return;
+    throw new ForbiddenException(
+      'Chỉ Sale phụ trách lead hoặc admin chi nhánh được chuyển lead thành học viên.',
+    );
+  }
+
+  /** Lớp xác định được duy nhất chi nhánh qua phòng/giáo viên/lịch học (lớp không có branch_id). */
+  private readonly classBranchesSql = `
+    SELECT DISTINCT branch_id FROM (
+      SELECT room.branch_id FROM class_room link JOIN room ON room.id = link.room_id WHERE link.class_id = c.id
+      UNION SELECT staff.branch_id FROM class_staff link JOIN staff ON staff.id = link.staff_id WHERE link.class_id = c.id
+      UNION SELECT s.branch_id FROM schedule s WHERE s.class_id = c.id
+    ) branches`;
+
+  private async loadTrialCandidate(
+    manager: EntityManager,
+    id: string,
+    lock = false,
+  ) {
+    const student = await manager.getRepository(StudentEntity).findOne({
+      where: { id, status: StudentStatus.TRIAL, deletedAt: IsNull() },
+      ...(lock ? { lock: { mode: 'pessimistic_write' as const } } : {}),
+    });
+    if (!student) this.throwCandidateNotFound();
+    return student;
+  }
+
+  async getConvertClassOptions(id: string, user: JwtPayload) {
+    const student = await this.loadTrialCandidate(this.dataSource.manager, id);
+    this.assertCanConvert(user, student);
+    const rows = await this.dataSource.query<
+      Array<{
+        id: string;
+        code: string;
+        name: string;
+        courseId: string;
+        courseName: string;
+        startDate: string;
+        endDate: string;
+        status: string;
+        maxSize: number;
+        occupied: string;
+        weeklySchedule: unknown;
+        nextSessions: Array<{ startAt: string; endAt: string }> | null;
+      }>
+    >(
+      `SELECT c.id, c.code, c.name, c.course_id AS "courseId", course.name AS "courseName",
+              c.start_date AS "startDate", c.end_date AS "endDate", c.status, c.max_size AS "maxSize",
+              (SELECT count(*) FROM enrollment e WHERE e.class_id = c.id AND e.is_current) AS occupied,
+              c.planned_schedule->'weeklySchedule' AS "weeklySchedule",
+              (SELECT json_agg(json_build_object('startAt', s.start_at, 'endAt', s.end_at) ORDER BY s.start_at)
+                 FROM (SELECT start_at, end_at FROM schedule
+                        WHERE class_id = c.id AND cancelled_at IS NULL AND start_at >= now()
+                        ORDER BY start_at LIMIT 3) s) AS "nextSessions"
+         FROM class c JOIN course ON course.id = c.course_id
+        WHERE c.deleted_at IS NULL AND LOWER(c.status) IN ('active', 'upcoming')
+          AND c.end_date >= CURRENT_DATE
+          AND $1::uuid IN (${this.classBranchesSql})
+          AND NOT EXISTS (SELECT 1 FROM (${this.classBranchesSql}) other WHERE other.branch_id <> $1::uuid)
+        ORDER BY course.name, c.start_date, c.name`,
+      [student.branchId],
+    );
+    return rows.map((row) => ({
+      ...row,
+      occupied: Number(row.occupied),
+      weeklySchedule: Array.isArray(row.weeklySchedule)
+        ? row.weeklySchedule
+        : [],
+      nextSessions: row.nextSessions ?? [],
+    }));
+  }
+
+  /**
+   * Chuyển lead thành học viên trong một giao dịch: xếp lớp, Học thử → Đang học, tạo tài khoản học sinh.
+   * Giữ nguyên bản ghi (mã HV, ghi chú đăng ký, phụ huynh, Sale).
+   */
+  async convertToStudent(
+    id: string,
+    dto: ConvertPotentialCandidateDto,
+    user: JwtPayload,
+  ) {
+    const email = this.accounts.accountEmail(dto.email);
+    const passwordHash = await hash(STUDENT_INITIAL_PASSWORD, 12);
+    return this.dataSource.transaction(async (manager) => {
+      const student = await this.loadTrialCandidate(manager, id, true);
+      this.assertCanConvert(user, student);
+      if (
+        await manager
+          .getRepository(UserAccountEntity)
+          .existsBy({ studentId: id })
+      )
+        throw new ConflictException('Học viên đã có tài khoản đăng nhập.');
+      await this.accounts.assertAccountEmailAvailable(manager, email);
+      // Khóa lớp như luồng ghi danh/chuyển lớp để không vượt sĩ số khi chuyển đồng thời.
+      const classroom = await manager.getRepository(ClassEntity).findOne({
+        where: { id: dto.classId, deletedAt: IsNull() },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!classroom) throw new NotFoundException('Lớp học không tồn tại.');
+      if (
+        !['active', 'upcoming'].includes(classroom.status.toLowerCase()) ||
+        classroom.endDate < dto.enrolledAt
+      )
+        throw new ConflictException('Lớp không còn nhận học viên.');
+      const branches = await manager.query<Array<{ branch_id: string }>>(
+        `SELECT branch_id FROM (SELECT $1::uuid AS id) c, LATERAL (${this.classBranchesSql}) b`,
+        [classroom.id],
+      );
+      if (
+        !branches.some((item) => item.branch_id === student.branchId) ||
+        branches.some((item) => item.branch_id !== student.branchId)
+      )
+        throw new ConflictException('Lớp phải thuộc cùng cơ sở với học viên.');
+      const enrollmentRepo = manager.getRepository(EnrollmentEntity);
+      const occupied = await enrollmentRepo.countBy({
+        classId: classroom.id,
+        isCurrent: true,
+      });
+      if (classroom.maxSize <= 0 || occupied >= classroom.maxSize)
+        throw new ConflictException('Lớp đã đủ sĩ số.');
+      const enrollment = await enrollmentRepo.save(
+        enrollmentRepo.create({
+          studentId: id,
+          classId: classroom.id,
+          enrolledAt: dto.enrolledAt,
+          status: 'active',
+          isCurrent: true,
+          createdBy: user.userId,
+        }),
+      );
+      student.status = StudentStatus.ACTIVE;
+      student.email = email;
+      student.enrollmentDate = dto.enrolledAt;
+      student.updatedBy = user.userId;
+      await manager.getRepository(StudentEntity).save(student);
+      const historyRepo = manager.getRepository(StudentStatusHistoryEntity);
+      await historyRepo.save(
+        historyRepo.create({
+          studentId: id,
+          fromStatus: StudentStatus.TRIAL,
+          toStatus: StudentStatus.ACTIVE,
+          fromDate: dto.enrolledAt,
+          reason: `Chuyển lead thành học viên, xếp lớp ${classroom.name}`,
+          actorId: user.userId,
+          createdBy: user.userId,
+        }),
+      );
+      await this.accounts.createLinkedAccount(
+        manager,
+        { studentId: id },
+        { email, passwordHash },
+        user,
+      );
+      return {
+        id: student.id,
+        code: student.code,
+        status: student.status,
+        email,
+        enrollmentId: enrollment.id,
+        classId: classroom.id,
+        className: classroom.name,
+      };
+    });
   }
 
   async getSummary(user: JwtPayload) {

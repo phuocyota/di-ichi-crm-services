@@ -19,6 +19,7 @@ import {
 import { User } from 'src/common/decorator/user.decorator';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { Permission } from 'src/modules/permission/permission.decorator';
+import { ConvertPotentialCandidateDto } from './dto/convert-potential-candidate.dto';
 import { CreatePotentialCandidateDto } from './dto/create-potential-candidate.dto';
 import { GetPotentialCandidateDto } from './dto/get-potential-candidate.dto';
 import { GetPotentialCandidateOptionsDto } from './dto/get-potential-candidate-options.dto';
@@ -69,6 +70,33 @@ export class PotentialCandidateController {
   @ApiOkResponse({ type: PotentialCandidateListResponseDto })
   findAll(@Query() query: GetPotentialCandidateDto, @User() user: JwtPayload) {
     return this.potentialCandidateService.findAll(query, user);
+  }
+
+  @Get(':id/class-options')
+  @Permission('student.read')
+  @ApiOperation({
+    summary: 'Lớp có thể xếp khi chuyển lead thành học viên (kèm lịch học)',
+  })
+  getClassOptions(
+    @Param('id', ParseUUIDPipe) id: string,
+    @User() user: JwtPayload,
+  ) {
+    return this.potentialCandidateService.getConvertClassOptions(id, user);
+  }
+
+  @Post(':id/convert')
+  @Permission(['student.update', POTENTIAL_CANDIDATE_UPDATE_PERMISSION])
+  @ApiOperation({
+    summary: 'Chuyển lead thành học viên',
+    description:
+      'Sale (lead mình phụ trách/tạo) hoặc admin chi nhánh: xếp lớp, đổi trạng thái Học thử → Đang học và tạo tài khoản học sinh (mật khẩu 123456). Giữ nguyên thông tin đăng ký, phụ huynh và Sale.',
+  })
+  convert(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ConvertPotentialCandidateDto,
+    @User() user: JwtPayload,
+  ) {
+    return this.potentialCandidateService.convertToStudent(id, dto, user);
   }
 
   @Get(':id')
