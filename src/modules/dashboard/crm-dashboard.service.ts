@@ -18,6 +18,8 @@ type LeadRow = {
 };
 
 // Sale ownership is explicit; the creator is retained for auditing only.
+// Chi nhánh demo (mã bắt đầu bằng DEMO-) không tính vào tổng quan của super admin.
+const DEMO_BRANCH_CODE_PATTERN = 'DEMO-%';
 @Injectable()
 export class CrmDashboardService extends BaseService {
   constructor(private readonly dataSource: DataSource) {
@@ -43,8 +45,17 @@ export class CrmDashboardService extends BaseService {
        WHERE candidate.status = 'trial' AND candidate.deleted_at IS NULL
          AND ($1::uuid IS NULL OR candidate.assigned_sale_user_id = $1::uuid)
          AND ($2::uuid IS NULL OR candidate.branch_id = $2::uuid)
+         AND ($3::text IS NULL OR NOT EXISTS (
+           SELECT 1 FROM branch demo
+           WHERE demo.id = candidate.branch_id AND demo.code LIKE $3::text))
        ORDER BY candidate.created_at DESC, candidate.id ASC`,
-      [saleUserId, query.branchId ?? null],
+      [
+        saleUserId,
+        query.branchId ?? null,
+        user.userType === UserType.SUPER_ADMIN && !query.branchId
+          ? DEMO_BRANCH_CODE_PATTERN
+          : null,
+      ],
     );
     // Super admin tổng hợp theo chi nhánh (đếm trên toàn hệ thống, không phụ thuộc bộ lọc branchId).
     const branches =
@@ -57,9 +68,10 @@ export class CrmDashboardService extends BaseService {
              LEFT JOIN student candidate ON candidate.branch_id = branch.id
                AND candidate.status = 'trial' AND candidate.deleted_at IS NULL
                AND ($1::uuid IS NULL OR candidate.assigned_sale_user_id = $1::uuid)
+             WHERE branch.code NOT LIKE $2::text
              GROUP BY branch.id, branch.code, branch.name
              ORDER BY total DESC, branch.name ASC`,
-            [saleUserId],
+            [saleUserId, DEMO_BRANCH_CODE_PATTERN],
           )
         : [];
     const today = clock.today;

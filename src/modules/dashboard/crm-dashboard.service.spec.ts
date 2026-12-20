@@ -80,7 +80,7 @@ describe('CRM dashboard ownership and aggregation', () => {
       userId,
       userType: UserType.KINH_DOANH,
     });
-    expect(databaseQuery.mock.calls[1][1]).toEqual([userId, null]);
+    expect(databaseQuery.mock.calls[1][1]).toEqual([userId, null, null]);
     expect(result.summary).toEqual({
       leadsWithoutSale: 0,
       totalLeads: 3,
@@ -106,7 +106,7 @@ describe('CRM dashboard ownership and aggregation', () => {
       { ...query, saleUserId: otherId, branchId: 'branch-1' },
       { userId, userType: UserType.ADMIN },
     );
-    expect(databaseQuery.mock.calls[1][1]).toEqual([otherId, 'branch-1']);
+    expect(databaseQuery.mock.calls[1][1]).toEqual([otherId, 'branch-1', null]);
   });
 
   it('returns actual empty counts and zero-filled charts without invented statuses', async () => {
@@ -115,7 +115,7 @@ describe('CRM dashboard ownership and aggregation', () => {
       userId,
       userType: UserType.ADMIN,
     });
-    expect(databaseQuery.mock.calls[1][1]).toEqual([null, null]);
+    expect(databaseQuery.mock.calls[1][1]).toEqual([null, null, null]);
     expect(result.summary.totalLeads).toBe(0);
     expect(result.leadStatusData).toEqual([]);
     expect(result.sales).toEqual([]);
@@ -138,12 +138,22 @@ describe('CRM dashboard ownership and aggregation', () => {
       { ...query, branchId: 'branch-1' },
       { userId, userType: UserType.SUPER_ADMIN },
     );
-    expect(databaseQuery.mock.calls[1][1]).toEqual([null, 'branch-1']);
+    expect(databaseQuery.mock.calls[1][1]).toEqual([null, 'branch-1', null]);
     expect(databaseQuery.mock.calls[2][0]).toContain('FROM branch');
-    expect(databaseQuery.mock.calls[2][1]).toEqual([null]);
+    expect(databaseQuery.mock.calls[2][1]).toEqual([null, 'DEMO-%']);
     expect(result.branches).toEqual([
       { branchId: 'branch-1', code: 'BR-DL', name: 'Đà Lạt', total: 2 },
       { branchId: 'branch-2', code: 'BR-VT', name: 'Vũng Tàu', total: 0 },
     ]);
+  });
+
+  it('excludes demo branches from the super admin all-branch totals', async () => {
+    const { service, databaseQuery } = setup();
+    databaseQuery.mockResolvedValueOnce([]);
+    await service.getDashboard(query, {
+      userId,
+      userType: UserType.SUPER_ADMIN,
+    });
+    expect(databaseQuery.mock.calls[1][1]).toEqual([null, null, 'DEMO-%']);
   });
 });
