@@ -515,14 +515,22 @@ describe('LiveClassroomGateway', () => {
       });
     });
 
-    it('keeps existing control permission for board clear', async () => {
+    it('lets only the host teacher clear the whiteboard', async () => {
       const { gateway, client, emit, permissions } = setup();
+      // Học sinh có quyền điều khiển bảng vẫn không được xoá bảng.
       Object.assign(permissions, {
         canWriteBoard: true,
         canControlBoard: true,
       });
-      await gateway.clear(client, { scheduleId });
-      expect(emit).toHaveBeenCalledWith(
+      await expect(gateway.clear(client, { scheduleId })).rejects.toThrow(
+        'Bạn không có quyền',
+      );
+      expect(emit).not.toHaveBeenCalled();
+      // Phiên mới vì quyền được nhớ 1 giây theo socket.
+      const host = setup();
+      asHost(host.service);
+      await host.gateway.clear(host.client, { scheduleId });
+      expect(host.emit).toHaveBeenCalledWith(
         'board:clear',
         expect.objectContaining({ scheduleId }),
       );

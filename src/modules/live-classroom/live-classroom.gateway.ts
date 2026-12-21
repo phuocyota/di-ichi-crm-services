@@ -577,7 +577,7 @@ export class LiveClassroomGateway
     @ConnectedSocket() client: AuthenticatedSocket,
     @MessageBody() payload: ScheduleEvent,
   ) {
-    return this.relayBoardEvent(client, 'board:clear', payload, 'control');
+    return this.relayBoardEvent(client, 'board:clear', payload, 'host');
   }
 
   @SubscribeMessage('board:page-change')
