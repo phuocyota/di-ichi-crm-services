@@ -226,6 +226,16 @@ export class AuthService extends BaseService {
     );
   }
 
+  /** Đăng nhập chung: tài khoản gắn học sinh theo luồng học sinh, còn lại theo luồng nhân viên. */
+  async portalLogin(dto: LoginDto) {
+    const isStudent = await this.userRepo
+      .createQueryBuilder('user')
+      .innerJoin('user.student', 'student')
+      .where('LOWER(user.email) = LOWER(:email)', { email: dto.email })
+      .getExists();
+    return isStudent ? this.studentLogin(dto) : this.staffLogin(dto);
+  }
+
   async studentLogin(dto: LoginDto) {
     const user = await this.userRepo
       .createQueryBuilder('user')

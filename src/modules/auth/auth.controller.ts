@@ -92,6 +92,19 @@ export class AuthController {
   }
 
   @Public()
+  @Post('portal/login')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Đăng nhập chung cho mọi loại tài khoản (trang chủ di-ichi.edu.vn); chuyển trang theo `userType` trả về',
+  })
+  @ApiOkResponse({ type: StaffLoginResponseDto })
+  @ApiUnauthorizedResponse({ description: 'Thông tin đăng nhập không hợp lệ' })
+  portalLogin(@Body() dto: LoginDto) {
+    return this.authService.portalLogin(dto);
+  }
+
+  @Public()
   @Post('student/login')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Đăng nhập dành riêng cho học sinh' })

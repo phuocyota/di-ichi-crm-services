@@ -215,6 +215,33 @@ describe('AuthService integration', () => {
     expect(typeof result.branchId).toBe('string');
   });
 
+  it('đăng nhập chung trả đúng loại tài khoản cho nhân viên và học sinh', async () => {
+    await expect(
+      service.portalLogin({ email: 'staff@example.com', password: '123456' }),
+    ).resolves.toMatchObject({
+      userId: staffUserId,
+      userType: UserType.KINH_DOANH,
+      fullName: 'Nhân viên Đà Lạt',
+    });
+    await expect(
+      service.portalLogin({
+        email: 'student@example.com',
+        password: 'student-password',
+      }),
+    ).resolves.toMatchObject({
+      userId: studentUserId,
+      userType: UserType.STUDENT,
+      fullName: 'Học sinh thử nghiệm',
+    });
+    for (const email of [
+      'staff@example.com',
+      'student@example.com',
+      'khong-ton-tai@example.com',
+    ])
+      await expect(
+        service.portalLogin({ email, password: 'sai-mat-khau' }),
+      ).rejects.toMatchObject({ status: 401 });
+  });
   it('rejects a non-staff account on the staff login endpoint', async () => {
     await expect(
       service.staffLogin({
