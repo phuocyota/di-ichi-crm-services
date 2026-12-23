@@ -290,6 +290,9 @@ Giáo viên ACTIVE có thể tạo bài và sửa/xóa/upload/gỡ tệp trên b
 | POST | `/lesson-library/:id/files` | upload; [upload](../../src/modules/lesson-library/lesson-library.controller.ts#L68) → [LessonLibraryService.upload](../../src/modules/lesson-library/lesson-library.service.ts#L218) | `@User() u: JwtPayload; @Param('id', ParseUUIDPipe) id: string; @UploadedFile() file: LibraryUpload` | `kết quả LessonLibraryService.upload` | JWT + branch RLS; kiểm tra service LessonLibraryService | `@UseInterceptors( FileInterceptor('file', { limits: { fileSize: 100 * 1024 * 1024, files: 1 }, }), ); @Param('id', ParseUUIDPipe)` |
 | DELETE | `/lesson-library/:id/assets/:assetId` | removeAsset; [removeAsset](../../src/modules/lesson-library/lesson-library.controller.ts#L88) → [LessonLibraryService.removeAsset](../../src/modules/lesson-library/lesson-library.service.ts#L265) | `@User() u: JwtPayload; @Param('id', ParseUUIDPipe) id: string; @Param('assetId', ParseUUIDPipe) assetId: string` | `static keys {deleted}` | JWT + branch RLS; kiểm tra service LessonLibraryService | `@Param('id', ParseUUIDPipe); @Param('assetId', ParseUUIDPipe)` |
 | GET | `/lesson-library/:id/assets/:assetId/file` | file; [file](../../src/modules/lesson-library/lesson-library.controller.ts#L95) → [LessonLibraryService.file](../../src/modules/lesson-library/lesson-library.service.ts#L274) | `@User() u: JwtPayload; @Param('id', ParseUUIDPipe) id: string; @Param('assetId', ParseUUIDPipe) assetId: string; @Res() res: Response` | `static keys {asset, buffer}` | JWT + branch RLS; kiểm tra service LessonLibraryService | `@Param('id', ParseUUIDPipe); @Param('assetId', ParseUUIDPipe)` |
+| GET | `/lesson-library/:id/shares` | Người quản lý bài xem giáo viên cùng chi nhánh và trạng thái chia sẻ |  |  |  |  |
+| POST | `/lesson-library/:id/shares` | `{teacherId}` (id tài khoản): cho giáo viên xem bài, không cho sửa |  |  |  |  |
+| DELETE | `/lesson-library/:id/shares/:teacherId` | Thu hồi chia sẻ |  |  |  |  |
 
 ## LiveClassroomController — LiveClassroomModule
 
@@ -866,6 +869,7 @@ Chỉ liệt kê các route tự chấm công và ảnh check-in. [WorkShiftsSel
 - `POST /portal/homework/:id/lesson/open`: explicit view, server first/last viewed timestamp, không tạo manual submission.
 - `POST /portal/homework/:id/lesson/answers`: `{revision,blockId,values,requestId}`; UUID idempotency, server grading, không nhận client score. Trả canonical summary/answers/firstViewedAt; cùng requestId khác payload trả409.
 - `GET /portal/homework/:id/lesson/report`: Teacher đúng lớp; frozen roster, readiness/results percentages, student rows/score/first-view, coverage và cutoff. Không trả answer keys hoặc responses của học viên.
+- `GET /portal/homework/:id/lesson/students/:studentId`: Teacher đúng lớp xem bài làm hiện tại của một học viên trong roster (kể cả sau cutoff): từng khối tự chấm, đáp án mới nhất (null = chưa làm), số câu đúng.
 - Cutoff được giữ tại lúc giao: schedule.startAt hoặc deadline; report tính `min(now,cutoffAt)`, loại event sau mốc. Score trên100 = correct/total, null khi chưa làm, partial là tạm tính. Average chỉ learners có đáp án.
 - `/portal/snapshot` homework thêm optional `lessonPlanId` + `lessonProgress` cho student chính mình; không nhúng snapshot/answer events. Loại mới không sửa/xóa bằng manual portal hoặc generic CRUD, không tạo homeworkSubmission thủ công. Legacy manual homework giữ contract cũ.
 - Ảnh nền snapshot đi qua `/portal/files/:id` và assignment/current enrollment/branch authorization hiện có; không public hóa storage. Có FK giữ file snapshot.

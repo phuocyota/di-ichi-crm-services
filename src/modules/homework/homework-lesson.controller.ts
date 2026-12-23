@@ -48,4 +48,13 @@ export class HomeworkLessonController {
   report(@User() user: JwtPayload, @Param('id', ParseUUIDPipe) id: string) {
     return this.service.report(user, id);
   }
+  @Get(':id/lesson/students/:studentId')
+  @ApiOperation({ summary: 'Giáo viên xem bài làm của một học viên' })
+  studentWork(
+    @User() user: JwtPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('studentId', ParseUUIDPipe) studentId: string,
+  ) {
+    return this.service.studentWork(user, id, studentId);
+  }
 }

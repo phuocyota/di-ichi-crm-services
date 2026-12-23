@@ -18,6 +18,7 @@ const { CRM_ENTITIES, CRM_ENTITY_MAP: E } = require('../src/modules/entities');
 const { installBranchSecurity } = require('../src/database/branch-security');
 const { CreateLessonLibrary1793404800000 } = require('../src/database/migrations/1793404800000-CreateLessonLibrary');
 const { AddLibraryLessonAiDescription1794614400000 } = require('../src/database/migrations/1794614400000-AddLibraryLessonAiDescription');
+const { AddLibraryLessonShares1795737600000 } = require('../src/database/migrations/1795737600000-AddLibraryLessonShares');
 const { BranchTransactionService } = require('../src/common/branch-scope/branch-transaction.service');
 const { BranchScopeModule } = require('../src/common/branch-scope/branch-scope.module');
 const { LessonLibraryModule } = require('../src/modules/lesson-library/lesson-library.module');
@@ -65,6 +66,7 @@ const { LessonLibraryModule } = require('../src/modules/lesson-library/lesson-li
     await installBranchSecurity({ query: (s,p) => db.query(s,p) }, db.entityMetadatas.map(m => m.tableName).filter(t => !t.startsWith('library_')));
     await new CreateLessonLibrary1793404800000().up({ query: (s,p) => db.query(s,p) });
     await new AddLibraryLessonAiDescription1794614400000().up({ query: (s,p) => db.query(s,p) });
+    await new AddLibraryLessonShares1795737600000().up({ query: (s,p) => db.query(s,p) });
     await db.query('CREATE ROLE library_app NOSUPERUSER NOBYPASSRLS');
     await db.query('GRANT USAGE ON SCHEMA public TO library_app');
     await db.query('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO library_app');
@@ -180,6 +182,36 @@ const { LessonLibraryModule } = require('../src/modules/lesson-library/lesson-li
     await call('put', teacherPath, a.TEACHER, { ...input, classIds: [unassigned.id] }, 400);
     await call('post', teacherPath + '/links', a.TEACHER, { name: 'Link', url: 'https://example.org' }, 403);
     await call('get', teacherPath, b.ADMIN, null, 404);
+    // Chia sẻ riêng cho một giáo viên: chỉ xem, thu hồi được, không vượt chi nhánh.
+    const sharePath = teacherPath + '/shares';
+    const options = (await call('get', sharePath, a.TEACHER)).teachers;
+    assert.deepEqual(options.map(t => [t.id, t.name, t.shared]), [[secondUser.id, 'Second', false]]); checks++;
+    await call('get', sharePath, second, null, 403);
+    await call('post', sharePath, second, { teacherId: secondUser.id }, 403);
+    await call('post', sharePath, a.STUDENT, { teacherId: secondUser.id }, 403);
+    await call('post', sharePath, a.TEACHER, { teacherId: 'bad' }, 400);
+    for (const token of [a.TEACHER, b.TEACHER, a.STUDENT, a.ADMIN])
+      await call('post', sharePath, a.TEACHER, { teacherId: jwt.decode(token).userId }, 400);
+    await call('post', sharePath, a.TEACHER, { teacherId: secondUser.id }, 201);
+    const again = await call('post', sharePath, a.TEACHER, { teacherId: secondUser.id }, 201);
+    assert.equal(again.teachers[0].shared, true); checks++;
+    const sharedView = await call('get', teacherPath, second);
+    assert.equal(sharedView.canEdit, false); assert.ok(!('sharedUserIds' in sharedView)); checks++;
+    const sharedList = await call('get', '', second);
+    assert.equal(sharedList.total, 1); assert.ok(!('sharedUserIds' in sharedList.items[0])); checks++;
+    assert.equal((await call('get', '?mine=true', second)).total, 0); checks++;
+    await call('put', teacherPath, second, input, 403);
+    await call('delete', teacherPath, second, null, 403);
+    await call('get', teacherPath, a.STUDENT, null, 403);
+    // Sửa bài không làm mất danh sách chia sẻ; ngừng sử dụng thì ẩn với người nhận.
+    assert.deepEqual((await call('put', teacherPath, a.TEACHER, input)).sharedUserIds, [secondUser.id]); checks++;
+    await call('put', teacherPath, a.TEACHER, { ...input, status: 'archived' });
+    await call('get', teacherPath, second, null, 403);
+    assert.equal((await call('get', '', second)).total, 0); checks++;
+    await call('put', teacherPath, a.TEACHER, input);
+    await call('get', teacherPath, second);
+    await call('delete', sharePath + '/' + secondUser.id, a.TEACHER);
+    await call('get', teacherPath, second, null, 403);
     const beforeFiles = (await readdir(dir)).length;
     for (const [name, bytes] of [['fake.pdf', 'html'], ['file.docx', 'PKzip'], ['video.mp4', '0000ftyp'], ['file.txt', 'text']]) {
       const invalid = await request(http).post('/lesson-library' + teacherPath + '/files').auth(a.TEACHER, { type: 'bearer' }).attach('file', Buffer.from(bytes), name);

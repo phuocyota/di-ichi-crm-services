@@ -14,6 +14,8 @@ import { BaseService } from 'src/common/sql/base.service';
 import { Brackets, DataSource, In, IsNull } from 'typeorm';
 import { ClassEntity } from '../class/class.entity';
 import { PortalService } from '../portal/portal.service';
+import { UserAccountEntity } from '../user-account/user-account.entity';
+import { UserStatus } from '../user-account/user-account.enum';
 import {
   LibraryLessonDto,
   LibraryLinkDto,
@@ -69,6 +71,20 @@ export class LessonLibraryService extends BaseService {
     return (
       isAdministrator(u.userType) ||
       (u.userType === UserType.TEACHER && lesson.createdBy === u.userId)
+    );
+  }
+  /** Danh sách người được chia sẻ chỉ trả cho người quản lý bài. */
+  private view(u: JwtPayload, lesson: LibraryLessonEntity) {
+    const { sharedUserIds, ...rest } = lesson;
+    return this.canEdit(u, lesson)
+      ? { ...rest, sharedUserIds, canEdit: true }
+      : { ...rest, canEdit: false };
+  }
+  private sharedWith(u: JwtPayload, lesson: LibraryLessonEntity) {
+    return (
+      u.userType === UserType.TEACHER &&
+      lesson.status !== 'archived' &&
+      lesson.sharedUserIds.includes(u.userId)
     );
   }
   private async writer(u: JwtPayload) {
@@ -131,7 +147,11 @@ export class LessonLibraryService extends BaseService {
               },
             );
             if (u.userType === UserType.TEACHER)
-              visible.orWhere('l.createdBy = :owner', { owner: u.userId });
+              visible
+                .orWhere('l.createdBy = :owner', { owner: u.userId })
+                .orWhere(
+                  "(l.status <> 'archived' AND :owner = ANY(l.sharedUserIds))",
+                );
           }),
         );
       }
@@ -162,10 +182,7 @@ export class LessonLibraryService extends BaseService {
         item.assets = assets.filter((a) => a.lessonId === item.id);
     }
     return {
-      items: items.map((lesson) => ({
-        ...lesson,
-        canEdit: this.canEdit(u, lesson),
-      })),
+      items: items.map((lesson) => this.view(u, lesson)),
       total,
       page: query.page,
       size: query.size,
@@ -181,6 +198,7 @@ export class LessonLibraryService extends BaseService {
       const ctx = await this.portal.context(u);
       if (
         !this.canEdit(u, lesson) &&
+        !this.sharedWith(u, lesson) &&
         (lesson.status !== 'published' ||
           !lesson.audiences.includes(u.userType) ||
           !lesson.classIds.some((id) => ctx.classIds.includes(id)))
@@ -189,7 +207,7 @@ export class LessonLibraryService extends BaseService {
           'Bạn chưa được cấp quyền xem bài giảng này',
         );
     }
-    return { ...lesson, canEdit: this.canEdit(u, lesson) };
+    return this.view(u, lesson);
   }
   async save(u: JwtPayload, dto: LibraryLessonDto, id?: string) {
     const editable = id ? await this.editable(u, id) : null;
@@ -248,6 +266,65 @@ export class LessonLibraryService extends BaseService {
       .getRepository(LibraryLessonEntity)
       .delete({ id, scopeBranchId: u.branchId });
     return { deleted: true };
+  }
+  /** Giáo viên đang hoạt động cùng chi nhánh (trừ chủ bài) kèm trạng thái đã chia sẻ. */
+  async shares(u: JwtPayload, id: string) {
+    const { lesson } = await this.editable(u, id);
+    const accounts = await this.db
+      .getRepository(UserAccountEntity)
+      .createQueryBuilder('a')
+      .innerJoinAndSelect('a.staff', 's')
+      .where('s.branchId = :branch AND s.deletedAt IS NULL', {
+        branch: this.branch(u),
+      })
+      .andWhere(
+        "UPPER(TRIM(s.type)) = 'TEACHER' AND LOWER(s.status) = 'active'",
+      )
+      .andWhere('a.status = :active AND a.lockedAt IS NULL', {
+        active: UserStatus.ACTIVE,
+      })
+      .orderBy('s.name', 'ASC')
+      .addOrderBy('a.id', 'ASC')
+      .getMany();
+    return {
+      teachers: accounts
+        .filter((a) => a.id !== lesson.createdBy)
+        .map((a) => ({
+          id: a.id,
+          name: a.staff!.name,
+          code: a.staff!.code,
+          shared: lesson.sharedUserIds.includes(a.id),
+        })),
+    };
+  }
+  async setShare(
+    u: JwtPayload,
+    id: string,
+    teacherId: string,
+    shared: boolean,
+  ) {
+    const { teachers } = await this.shares(u, id);
+    if (shared && !teachers.some((t) => t.id === teacherId))
+      throw new BadRequestException(
+        'Chỉ chia sẻ được cho giáo viên khác đang hoạt động cùng chi nhánh',
+      );
+    await this.db.transaction(async (manager) => {
+      // Khóa bài giảng để các lượt chia sẻ đồng thời không ghi đè nhau.
+      const repo = manager.getRepository(LibraryLessonEntity);
+      const lesson = await repo.findOneOrFail({
+        where: { id, scopeBranchId: this.branch(u) },
+        lock: { mode: 'pessimistic_write' },
+      });
+      const others = lesson.sharedUserIds.filter((v) => v !== teacherId);
+      await repo.update(
+        { id },
+        {
+          sharedUserIds: shared ? [...others, teacherId] : others,
+          updatedBy: u.userId,
+        },
+      );
+    });
+    return this.shares(u, id);
   }
   async link(u: JwtPayload, id: string, dto: LibraryLinkDto) {
     this.admin(u);

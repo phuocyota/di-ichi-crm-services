@@ -22,6 +22,14 @@ export class LibraryLessonEntity extends BranchScopedEntity {
   @Column({ type: 'varchar', default: 'draft' }) status!: string;
   @Column({ name: 'class_ids', type: 'uuid', array: true, default: '{}' })
   classIds!: string[];
+  // Tài khoản giáo viên được chủ bài chia sẻ riêng (chỉ xem), độc lập với lớp/đối tượng.
+  @Column({
+    name: 'shared_user_ids',
+    type: 'uuid',
+    array: true,
+    default: '{}',
+  })
+  sharedUserIds!: string[];
   @Column({ type: 'varchar', array: true, default: '{TEACHER,STUDENT}' })
   audiences!: string[];
   @OneToMany(() => LibraryAssetEntity, (a) => a.lesson)

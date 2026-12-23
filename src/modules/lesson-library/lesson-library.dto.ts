@@ -36,6 +36,9 @@ export class LibraryLinkDto {
   @IsString() @MaxLength(300) name!: string;
   @IsString() @MaxLength(4000) url!: string;
 }
+export class LibraryShareDto {
+  @IsUUID('4') teacherId!: string;
+}
 export class LibraryQueryDto {
   @IsOptional()
   @Transform(({ value }) => value === true || value === 'true')

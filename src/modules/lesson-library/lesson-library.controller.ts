@@ -23,6 +23,7 @@ import {
   LibraryLessonDto,
   LibraryLinkDto,
   LibraryQueryDto,
+  LibraryShareDto,
 } from './lesson-library.dto';
 
 @ApiTags('Thư viện bài giảng')
@@ -57,6 +58,26 @@ export class LessonLibraryController {
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.service.remove(u, id);
+  }
+  @Get(':id/shares') shares(
+    @User() u: JwtPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.shares(u, id);
+  }
+  @Post(':id/shares') share(
+    @User() u: JwtPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: LibraryShareDto,
+  ) {
+    return this.service.setShare(u, id, dto.teacherId, true);
+  }
+  @Delete(':id/shares/:teacherId') unshare(
+    @User() u: JwtPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('teacherId', ParseUUIDPipe) teacherId: string,
+  ) {
+    return this.service.setShare(u, id, teacherId, false);
   }
   @Post(':id/links') link(
     @User() u: JwtPayload,

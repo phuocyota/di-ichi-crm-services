@@ -658,6 +658,21 @@ describe('Portal integration: scoped and durable teacher/student workflow', () =
     await db.getRepository(PortalRecordEntity).save(source);
     expect((await workflow.get(student, assigned.id)).blocks[0].answer).toBe(1);
     const report = await workflow.report(teacher, assigned.id);
+    const work = await workflow.studentWork(teacher, assigned.id, studentId);
+    expect(work).toMatchObject({ studentId, answered: 2, correct: 1 });
+    expect(work.questions.map((q) => [q.values, q.correct])).toEqual([
+      [[1], 1],
+      [[0], 0],
+    ]);
+    await expect(
+      workflow.studentWork(student, assigned.id, studentId),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(
+      workflow.studentWork(outsider, assigned.id, studentId),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(
+      workflow.studentWork(teacher, assigned.id, randomUUID()),
+    ).rejects.toMatchObject({ status: 404 });
     expect(report.scoredStudents).toBe(1);
     expect(report.averageScore).toBe(50);
     expect(report.results.find((g) => g.key === 'unanswered')?.percent).toBe(0);

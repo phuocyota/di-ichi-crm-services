@@ -29,6 +29,7 @@ import { gradeAnswer } from '../portal/lesson-progress';
 import {
   homeworkLearnerState,
   lessonHomeworkProgress,
+  lessonHomeworkQuestions,
   percentageGroups,
 } from './homework-lesson-report';
 
@@ -227,6 +228,44 @@ export class HomeworkLessonService extends BaseService {
       }
       return this.result(manager, lesson, row);
     });
+  }
+  /** Giáo viên xem bài làm hiện tại của một học viên, kể cả phần làm sau mốc thống kê. */
+  async studentWork(user: JwtPayload, id: string, studentId: string) {
+    const { homework, lesson } = await this.access(
+      user,
+      id,
+      this.db.manager,
+      true,
+    );
+    const row = await this.db
+      .getRepository(HomeworkLearnerEntity)
+      .findOneBy({ homeworkId: id, studentId });
+    if (!row)
+      throw new NotFoundException(
+        'Học viên không thuộc danh sách được giao bài',
+      );
+    const student = await this.db
+      .getRepository(StudentEntity)
+      .findOneBy({ id: studentId });
+    const events = await this.db
+      .getRepository(HomeworkAnswerEntity)
+      .findBy({ learnerId: row.id });
+    const { total, answered, correct, incorrect, score } =
+      lessonHomeworkProgress(lesson.snapshot, events);
+    return {
+      id,
+      title: homework.title,
+      studentId,
+      name: student?.name || 'Học viên không còn trong danh sách',
+      code: student?.code || '',
+      firstViewedAt: row.firstViewedAt,
+      total,
+      answered,
+      correct,
+      incorrect,
+      score,
+      questions: lessonHomeworkQuestions(lesson.snapshot, events),
+    };
   }
   async report(user: JwtPayload, id: string) {
     const { homework, lesson } = await this.access(
