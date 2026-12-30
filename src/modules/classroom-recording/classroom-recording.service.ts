@@ -4,20 +4,24 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  OnModuleInit,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { isUUID } from 'class-validator';
 import type { EgressInfo } from 'livekit-server-sdk';
 import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { stat, statfs, unlink } from 'node:fs/promises';
 import { posix, resolve, sep } from 'node:path';
+import { UserType } from 'src/common/enum/user-type.enum';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
 import { BaseService } from 'src/common/sql/base.service';
 import {
   EntityManager,
   In,
   IsNull,
+  Not,
   QueryFailedError,
   Repository,
 } from 'typeorm';
@@ -32,11 +36,13 @@ import {
 } from '../livekit/livekit-recording-state';
 import { LiveKitSessionStoreService } from '../livekit/livekit-session-store.service';
 import { LiveKitSessionEntity } from '../livekit/livekit-session.entity';
+import { LiveKitWebhookService } from '../livekit/livekit-webhook.service';
 import {
   LiveKitRecordingStatus,
   LiveKitSessionStatus,
 } from '../livekit/livekit.enum';
 import { ScheduleEntity } from '../schedule/schedule.entity';
+import { UserAccountEntity } from '../user-account/user-account.entity';
 import {
   classroomRecordingConfig,
   recordingFilePath,
@@ -92,7 +98,10 @@ const REFRESH_AFTER_MS = 15_000;
  * không gọi LiveKit khi đang giữ transaction/khoá dòng.
  */
 @Injectable()
-export class ClassroomRecordingService extends BaseService {
+export class ClassroomRecordingService
+  extends BaseService
+  implements OnModuleInit
+{
   private readonly logger = new Logger(ClassroomRecordingService.name);
 
   constructor(
@@ -101,8 +110,52 @@ export class ClassroomRecordingService extends BaseService {
     private readonly egress: LiveKitEgressService,
     @InjectRepository(LiveKitRecordingEntity)
     private readonly recordingRepo: Repository<LiveKitRecordingEntity>,
+    private readonly webhook: LiveKitWebhookService,
   ) {
     super();
+  }
+
+  onModuleInit() {
+    this.webhook.onTrackPublished = (roomName, identity) =>
+      this.autoStart(roomName, identity);
+  }
+
+  /**
+   * Tự ghi hình khi giáo viên chính phát mic/camera/màn hình. Mỗi track gọi lại một lần nên
+   * các trường hợp bị từ chối (đang ghi, không phải giáo viên chính, đã bấm dừng) là bình thường.
+   */
+  async autoStart(roomName: string, identity: string) {
+    if (!classroomRecordingConfig().enabled) return;
+    const userId = /^user-(.+)$/.exec(identity)?.[1];
+    if (!isUUID(userId)) return;
+    try {
+      const target = await this.store.phase(async (m) => {
+        const session = await m
+          .getRepository(LiveKitSessionEntity)
+          .findOneBy({ roomName });
+        const account = await m
+          .getRepository(UserAccountEntity)
+          .findOneBy({ id: userId });
+        return session && account?.staffId ? { session, account } : null;
+      });
+      if (!target) return;
+      await this.start(
+        target.session.scheduleId,
+        {
+          userId: target.account.id,
+          userType: UserType.TEACHER,
+          tokenVersion: target.account.tokenVersion,
+        },
+        true,
+      );
+    } catch (error) {
+      if (
+        error instanceof ConflictException ||
+        error instanceof ForbiddenException
+      )
+        return;
+      this.logger.error(`Không tự ghi hình được ${roomName}: ${String(error)}`);
+    }
   }
 
   /** Trạng thái ghi hình hiện tại của buổi học (null khi không ghi). */
@@ -130,7 +183,7 @@ export class ClassroomRecordingService extends BaseService {
     };
   }
 
-  async start(scheduleId: string, user: JwtPayload) {
+  async start(scheduleId: string, user: JwtPayload, auto = false) {
     const config = this.requireEnabled();
     this.store.assertTransportSafe();
     await this.assertStorage(config);
@@ -157,6 +210,15 @@ export class ClassroomRecordingService extends BaseService {
         if (await isBreakoutOpen(m, scheduleId, session))
           throw new ConflictException('Không thể ghi hình khi đang chia nhóm');
         const repo = this.repo(m);
+        // Đã có người chủ động dừng trong buổi này: không tự ghi lại.
+        if (
+          auto &&
+          (await repo.findOneBy({
+            livekitSessionId: session.id,
+            stoppedBy: Not(IsNull()),
+          }))
+        )
+          throw new ConflictException('Buổi học đã được dừng ghi hình');
         const live = await repo.findOneBy({
           livekitSessionId: session.id,
           status: In(LIVE_RECORDING_STATUSES),

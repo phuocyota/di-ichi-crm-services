@@ -37,6 +37,9 @@ import { LiveKitSessionStatus, LiveKitRecordingStatus } from './livekit.enum';
 
 @Injectable()
 export class LiveKitWebhookService extends BaseService {
+  /** ClassroomRecordingModule gắn vào để tự ghi hình (module đó import LiveKitModule, không inject ngược được). */
+  onTrackPublished?: (roomName: string, identity: string) => Promise<void>;
+
   constructor(
     @InjectRepository(LiveKitSessionEntity)
     private readonly sessionRepo: Repository<LiveKitSessionEntity>,
@@ -88,6 +91,14 @@ export class LiveKitWebhookService extends BaseService {
       case 'participant_left':
       case 'participant_connection_aborted':
         await this.participantLeft(event);
+        break;
+      case 'track_published':
+        // Không chờ: khởi động Egress mất vài giây, không được giữ webhook của LiveKit.
+        if (event.room?.name && event.participant?.identity)
+          void this.onTrackPublished?.(
+            event.room.name,
+            event.participant.identity,
+          );
         break;
       case 'egress_started':
       case 'egress_updated':

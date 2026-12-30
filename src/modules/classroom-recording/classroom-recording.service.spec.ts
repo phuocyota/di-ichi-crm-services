@@ -12,6 +12,7 @@ import {
   LiveKitSessionStatus,
 } from '../livekit/livekit.enum';
 import { LiveKitWebhookService } from '../livekit/livekit-webhook.service';
+import { UserAccountEntity } from '../user-account/user-account.entity';
 import {
   signPlaybackToken,
   verifyPlaybackToken,
@@ -22,6 +23,8 @@ import { parseRange } from './classroom-recording.controller';
 const SCHEDULE = '11111111-1111-4111-8111-111111111111';
 const SESSION = '22222222-2222-4222-8222-222222222222';
 const BRANCH = '33333333-3333-4333-8333-333333333333';
+const TEACHER = '44444444-4444-4444-8444-444444444444';
+const ROOM = 'schedule-' + SCHEDULE + '-g-2';
 const user = { userId: 'user-1' } as never;
 
 type Row = Record<string, unknown>;
@@ -36,6 +39,9 @@ function memoryRepo(rows: Row[]) {
           return value === null || value === undefined;
         if (expected.type === 'in')
           return (expected.value as unknown[]).includes(value);
+        // Service chỉ dùng Not(IsNull()).
+        if (expected.type === 'not')
+          return value !== null && value !== undefined;
         throw new Error('operator ' + expected.type);
       }
       return value === expected;
@@ -83,9 +89,16 @@ function setup(options: { canManage?: boolean; sessionStatus?: string } = {}) {
       finalizedAt: null,
     },
   ]);
+  const users = memoryRepo([
+    { id: TEACHER, staffId: 'staff-1', tokenVersion: 3 },
+  ]);
   const manager = {
     getRepository: (entity: unknown) =>
-      entity === LiveKitRecordingEntity ? recordings : sessions,
+      entity === LiveKitRecordingEntity
+        ? recordings
+        : entity === UserAccountEntity
+          ? users
+          : sessions,
   };
   const store = {
     phase: jest.fn((work: (m: unknown) => Promise<unknown>) => work(manager)),
@@ -101,13 +114,24 @@ function setup(options: { canManage?: boolean; sessionStatus?: string } = {}) {
     stop: jest.fn(),
     find: jest.fn(),
   };
+  const webhook = new LiveKitWebhookService(
+    sessions as never,
+    {} as never,
+    recordings as never,
+    {} as never,
+    {} as never,
+    {} as never,
+    {} as never,
+  );
   const service = new ClassroomRecordingService(
     classroom as never,
     store as never,
     egress as never,
     recordings as never,
+    webhook,
   );
-  return { service, egress, recordings, sessions, classroom };
+  service.onModuleInit();
+  return { service, egress, recordings, sessions, classroom, webhook };
 }
 
 const egressInfo = (fields: Record<string, unknown>) =>
@@ -221,6 +245,82 @@ describe('ClassroomRecordingService', () => {
     await expect(
       service.openForPlayback('rec-2', token, 'playback'),
     ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+});
+
+describe('auto recording', () => {
+  afterEach(() => {
+    delete process.env.CLASSROOM_RECORDING_ENABLED;
+  });
+  const identity = 'user-' + TEACHER;
+
+  it('starts when the webhook reports the host teacher publishing a track', async () => {
+    const { webhook, egress, recordings, classroom } = setup();
+    egress.startRoomComposite.mockResolvedValue(
+      egressInfo({ status: 'EGRESS_ACTIVE' }),
+    );
+    await webhook.handle(
+      WebhookEvent.fromJson({
+        event: 'track_published',
+        room: { name: ROOM, sid: 'RM_1' },
+        participant: { identity, sid: 'PA_1' },
+      }),
+    );
+    await new Promise((done) => setTimeout(done, 20));
+    expect(egress.startRoomComposite).toHaveBeenCalledTimes(1);
+    expect(classroom.recordingAccess).toHaveBeenCalledWith(SCHEDULE, {
+      userId: TEACHER,
+      userType: 'TEACHER',
+      tokenVersion: 3,
+    });
+    expect(recordings.rows[0]).toMatchObject({ startedBy: TEACHER });
+  });
+
+  it('records once for several tracks and again after the room itself ended', async () => {
+    const { service, egress, recordings } = setup();
+    egress.startRoomComposite.mockResolvedValue(
+      egressInfo({ status: 'EGRESS_ACTIVE' }),
+    );
+    await service.autoStart(ROOM, identity);
+    await service.autoStart(ROOM, identity);
+    expect(egress.startRoomComposite).toHaveBeenCalledTimes(1);
+    recordings.rows[0].status = LiveKitRecordingStatus.COMPLETED;
+    await service.autoStart(ROOM, identity);
+    expect(egress.startRoomComposite).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not restart after a manual stop, but the teacher still can', async () => {
+    const { service, egress, recordings } = setup();
+    egress.startRoomComposite.mockResolvedValue(
+      egressInfo({ status: 'EGRESS_ACTIVE' }),
+    );
+    await service.autoStart(ROOM, identity);
+    egress.stop.mockResolvedValue(egressInfo({ status: 'EGRESS_COMPLETE' }));
+    await service.stop(SCHEDULE, recordings.rows[0].id as string, user);
+    await service.autoStart(ROOM, identity);
+    expect(egress.startRoomComposite).toHaveBeenCalledTimes(1);
+    await service.start(SCHEDULE, user);
+    expect(egress.startRoomComposite).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores students, assistants, unknown rooms and the disabled feature', async () => {
+    const assistant = setup({ canManage: false });
+    await assistant.service.autoStart(ROOM, identity);
+    expect(assistant.egress.startRoomComposite).not.toHaveBeenCalled();
+    const { service, egress } = setup();
+    await service.autoStart(ROOM, 'user-' + BRANCH);
+    await service.autoStart(ROOM, 'EG_recorder');
+    await service.autoStart('other-room', identity);
+    process.env.CLASSROOM_RECORDING_ENABLED = 'false';
+    await service.autoStart(ROOM, identity);
+    expect(egress.startRoomComposite).not.toHaveBeenCalled();
+  });
+
+  it('never throws into the webhook when Egress is down', async () => {
+    const { service, egress, recordings } = setup();
+    egress.startRoomComposite.mockRejectedValue(new Error('egress down'));
+    await expect(service.autoStart(ROOM, identity)).resolves.toBeUndefined();
+    expect(recordings.rows[0].status).toBe(LiveKitRecordingStatus.FAILED);
   });
 });
 

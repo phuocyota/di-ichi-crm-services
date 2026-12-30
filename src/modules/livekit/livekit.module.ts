@@ -43,6 +43,7 @@ import { LiveKitEgressService } from './livekit-egress.service';
     LiveKitService,
     LiveKitEgressService,
     LiveKitSessionStoreService,
+    LiveKitWebhookService,
     OnlineRoomCleanupService,
   ],
 })
