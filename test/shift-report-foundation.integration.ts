@@ -24,6 +24,13 @@ import { PermissionSeedService } from '../src/modules/permission/permission-seed
 import { AccountProvisioningService } from '../src/modules/user-account/account-provisioning.service';
 import { WORK_SHIFT_EMPLOYEE_ROLE } from '../src/modules/work-shifts/work-shift.permissions';
 import { hasRolePermission } from '../src/modules/permission/role-permission.query';
+import { ValidationPipe } from '@nestjs/common';
+import { UserType } from '../src/common/enum/user-type.enum';
+import { ShiftReportService } from '../src/modules/shift-report/shift-report.service';
+import {
+  ShiftReportInputDto,
+  UpdateShiftReportDto,
+} from '../src/modules/shift-report/shift-report.dto';
 import { SHIFT_REPORT_PERMISSIONS } from '../src/modules/shift-report/shift-report.permissions';
 import { ReplaceApplicationTriggers1793923200000 } from '../src/database/migrations/1793923200000-ReplaceApplicationTriggers';
 import { AddShiftReportFoundation1793836800000 } from '../src/database/migrations/1793836800000-AddShiftReportFoundation';
@@ -640,6 +647,199 @@ describe(
         expect(await hasRolePermission(m, accountId, 'workShift.checkIn')).toBe(
           false,
         );
+      });
+    });
+    describe('báo cáo cuối ca: nhân viên nhập, admin xem', () => {
+      const pipe = new ValidationPipe({
+        transform: true,
+        whitelist: true,
+        forbidNonWhitelisted: true,
+      });
+      const body = (extra: Row = {}, content: Row = {}) => ({
+        workDate: '2026-12-30',
+        shiftCode: 'MORNING',
+        start: '07:30',
+        end: '14:30',
+        content: {
+          kpiGroup: 'cskh',
+          tasks: [
+            { content: ' Trực văn phòng ', status: 'done' },
+            { content: 'Nhập liệu CRM', status: 'doing' },
+          ],
+          kpis: { calls: 0, messages: 5 },
+          ...content,
+        },
+        ...extra,
+      });
+      const input = (value: Row): Promise<ShiftReportInputDto> =>
+        pipe.transform(value, { type: 'body', metatype: ShiftReportInputDto });
+      const change = (value: Row): Promise<UpdateShiftReportDto> =>
+        pipe.transform(value, { type: 'body', metatype: UpdateShiftReportDto });
+      const actor = (userId: string, branchId: string, admin = false) => ({
+        userId,
+        branchId,
+        userType: admin ? UserType.ADMIN : UserType.CSKH,
+      });
+      let requests: BranchTransactionService;
+      before(async () => {
+        await db.query(
+          'GRANT USAGE ON SCHEMA branch_security TO report_test_app',
+        );
+        await db.query(
+          'GRANT SELECT ON ALL TABLES IN SCHEMA branch_security TO report_test_app',
+        );
+        requests = new BranchTransactionService(db);
+        requests.onModuleInit();
+      });
+      /** Chạy service như một request: transaction chi nhánh, vai trò DB chịu RLS. */
+      const as = async <T>(
+        branchId: string,
+        work: (s: ShiftReportService) => Promise<T>,
+      ) => {
+        // Pool một kết nối: đổi vai trò ở mức phiên để `run` kiểm tra RLS như production.
+        await db.query('SET ROLE report_test_app');
+        try {
+          return await requests.run(branchId, () =>
+            work(new ShiftReportService(db)),
+          );
+        } finally {
+          await db.query('RESET ROLE');
+        }
+      };
+
+      it('tạo, sửa rồi gửi; admin chỉ thấy sau khi gửi và báo cáo bị khóa', async () => {
+        const me = actor(fixture.userA, fixture.a);
+        const admin = actor(fixture.reviewer, fixture.a, true);
+        const dto = await input(body());
+        const draft = await as(fixture.a, (s) => s.createMine(me, dto));
+        expect(draft).toMatchObject({
+          status: 'draft',
+          version: 1,
+          submittedAt: null,
+          taskCount: 2,
+          doneCount: 1,
+          staff: { name: 'STAFF-A', phone: '', position: '' },
+          content: { kpis: { calls: 0, messages: 5 }, nextPlan: '' },
+        });
+        expect(draft.content.tasks[0].content).toBe('Trực văn phòng');
+        expect(
+          (await as(fixture.a, (s) => s.listBranch(admin, {}))).total,
+        ).toBe(0);
+        await expect(
+          as(fixture.a, (s) => s.findBranch(admin, draft.id)),
+        ).rejects.toMatchObject({ status: 404 });
+
+        // Nội dung server trả về phải gửi lại được nguyên vẹn (form sửa nháp).
+        const edited = await change(
+          body({
+            shiftCode: 'AFTERNOON',
+            start: '13:30',
+            end: '19:30',
+            version: draft.version,
+            content: { ...draft.content, nextPlan: 'Gọi lại phụ huynh' },
+          }),
+        );
+        const saved = await as(fixture.a, (s) =>
+          s.updateMine(me, draft.id, edited),
+        );
+        expect(saved).toMatchObject({ version: 2, shiftName: 'Ca chiều' });
+        await expect(
+          as(fixture.a, (s) => s.updateMine(me, draft.id, edited)),
+        ).rejects.toMatchObject({ status: 409 });
+
+        const sent = await as(fixture.a, (s) =>
+          s.submitMine(me, draft.id, { version: 2 }),
+        );
+        expect(sent.status).toBe('submitted');
+        expect(sent.submittedAt).toEqual(expect.any(String));
+        const page = await as(fixture.a, (s) =>
+          s.listBranch(admin, {
+            from: '2026-12-30',
+            to: '2026-12-30',
+            search: 'staff-a',
+          }),
+        );
+        expect(page.items.map((item) => item.id)).toEqual([draft.id]);
+        expect(
+          (await as(fixture.a, (s) => s.findBranch(admin, draft.id))).content
+            .nextPlan,
+        ).toBe('Gọi lại phụ huynh');
+        for (const work of [
+          (s: ShiftReportService) =>
+            s.updateMine(me, draft.id, { ...edited, version: 3 }),
+          (s: ShiftReportService) => s.submitMine(me, draft.id, { version: 3 }),
+        ])
+          await expect(as<unknown>(fixture.a, work)).rejects.toMatchObject({
+            status: 409,
+          });
+      });
+
+      it('chặn trùng ca, người khác, chi nhánh khác, giáo viên và dữ liệu sai', async () => {
+        const me = actor(fixture.userA, fixture.a);
+        const dto = await input(body());
+        const draft = await as(fixture.a, (s) => s.createMine(me, dto));
+        await expect(
+          as(fixture.a, (s) => s.createMine(me, dto)),
+        ).rejects.toMatchObject({ status: 409 });
+        // Đồng nghiệp cùng chi nhánh có báo cáo riêng, dùng chung mẫu, không đọc được của nhau.
+        const mate = actor(fixture.reviewer, fixture.a);
+        await as(fixture.a, (s) => s.createMine(mate, dto));
+        await expect(
+          as(fixture.a, (s) => s.findMine(mate, draft.id)),
+        ).rejects.toMatchObject({ status: 404 });
+        expect((await as(fixture.a, (s) => s.listMine(me, {}))).total).toBe(1);
+
+        await as(fixture.a, (s) => s.submitMine(me, draft.id, { version: 1 }));
+        const other = actor(fixture.userB, fixture.b, true);
+        expect(
+          (await as(fixture.b, (s) => s.listBranch(other, {}))).total,
+        ).toBe(0);
+        await expect(
+          as(fixture.b, (s) => s.findBranch(other, draft.id)),
+        ).rejects.toMatchObject({ status: 404 });
+        const root = { userId: fixture.userB, userType: UserType.SUPER_ADMIN };
+        expect(
+          (await new ShiftReportService(db).listBranch(root, {})).total,
+        ).toBe(1);
+
+        const wrongKpi = await input(
+          body({ shiftCode: 'OFFICE' }, { kpis: { revenue: 1 } }),
+        );
+        await expect(
+          as(fixture.a, (s) => s.createMine(me, wrongKpi)),
+        ).rejects.toMatchObject({ status: 400 });
+        await expect(input(body({ ownerStaffId: 'x' }))).rejects.toMatchObject({
+          status: 400,
+        });
+        const empty = await input(body({ shiftCode: 'OFFICE' }, { tasks: [] }));
+        const blank = await as(fixture.a, (s) => s.createMine(me, empty));
+        await expect(
+          as(fixture.a, (s) => s.submitMine(me, blank.id, { version: 1 })),
+        ).rejects.toMatchObject({ status: 400 });
+
+        await db.query("UPDATE staff SET type='TEACHER' WHERE id=$1", [
+          fixture.staffA,
+        ]);
+        await expect(as(fixture.a, (s) => s.options(me))).rejects.toMatchObject(
+          { status: 403 },
+        );
+      });
+
+      it('nhân viên chưa có phòng ban phải chọn phòng ban', async () => {
+        await db.query('UPDATE staff SET department_id=NULL WHERE id=$1', [
+          fixture.staffA,
+        ]);
+        const me = actor(fixture.userA, fixture.a);
+        const options = await as(fixture.a, (s) => s.options(me));
+        expect(options.department).toBeNull();
+        expect(options.departments).toHaveLength(2);
+        const missing = await input(body());
+        await expect(
+          as(fixture.a, (s) => s.createMine(me, missing)),
+        ).rejects.toMatchObject({ status: 400 });
+        const chosen = await input(body({ departmentId: fixture.departmentB }));
+        const draft = await as(fixture.a, (s) => s.createMine(me, chosen));
+        expect(draft.department.id).toBe(fixture.departmentB);
       });
     });
     it('isolates branch records and rejects cross-branch references in ORM writes', async () => {

@@ -911,6 +911,21 @@ Loại người dùng `HRM` (nhân sự loại `HRM`, bắt buộc vai trò `hr_
 | GET | `/work-shifts/branches/:branchId/directory/teachers` | (bổ sung) | | Thêm `canManage`, `canReadClassSchedules`; khi `canManage`: mỗi dòng có `email, phone, specialtyId, specialty` | | |
 | GET | `/work-shifts/branches/:branchId/employees` | (bổ sung) | | Thêm `canDeleteEmployee` | | |
 
+## ShiftReportSelfController, ShiftReportController — báo cáo cuối ca (2026-12-30)
+
+Nhân viên nhập trên app Employee, admin chỉ xem trên CRM; chưa mở API duyệt/trả lại. Hợp đồng đầy đủ: workspace `.ai/features/end-of-shift-report/DESIGN.md`. Service: [ShiftReportService](../../src/modules/shift-report/shift-report.service.ts); DTO: [shift-report.dto.ts](../../src/modules/shift-report/shift-report.dto.ts).
+
+| Method | Path | Mục đích → service | Input | Output | Auth | Ghi chú |
+| --- | --- | --- | --- | --- | --- | --- |
+| GET | `/shift-reports/me/options` | Thông tin nhân viên, phòng ban, ca → `options` | — | `{staff, branch, department, departments[], defaultKpiGroup, today, shifts[]}` | 'shiftReport.submit' | 403 nếu tài khoản không phải nhân viên (giáo viên, admin) |
+| GET | `/shift-reports/me` | Báo cáo của tôi, cả nháp → `listMine` | `page, size` (≤ 100) | `{items[], total, page, size}` | 'shiftReport.submit' | |
+| GET | `/shift-reports/me/:id` | Chi tiết của tôi → `findMine` | — | Chi tiết | 'shiftReport.submit' | 404 nếu của người khác |
+| POST | `/shift-reports/me` | Tạo nháp → `createMine` | ShiftReportInputDto | Chi tiết | 'shiftReport.submit' | 409 trùng ngày + ca |
+| PUT | `/shift-reports/me/:id` | Sửa nháp → `updateMine` | UpdateShiftReportDto (thêm `version`) | Chi tiết | 'shiftReport.submit' | 409 version cũ hoặc đã gửi |
+| POST | `/shift-reports/me/:id/submit` | Gửi, khóa sửa → `submitMine` | `{version}` | Chi tiết | 'shiftReport.submit' | 400 nếu chưa có công việc |
+| GET | `/shift-reports` | Báo cáo đã gửi → `listBranch` | `from, to, branchId, departmentId, search, page, size` | `{items[], total, page, size}` | admin hoặc 'shiftReport.readBranch' | Không trả nháp; admin chi nhánh chỉ thấy chi nhánh mình |
+| GET | `/shift-reports/:id` | Chi tiết đã gửi → `findBranch` | — | Chi tiết | admin hoặc 'shiftReport.readBranch' | 404 nếu là nháp |
+
 ## Online Classroom — công cụ lớp học và chia nhóm (Socket.IO `/classroom`, 2026-12-11)
 
 Không phải HTTP endpoint. Hợp đồng đầy đủ: workspace `.ai/features/online-classroom-engagement/DESIGN.md`. Handler: [LiveClassroomGateway](../../src/modules/live-classroom/live-classroom.gateway.ts); logic thuần: [classroom-live-state.logic.ts](../../src/modules/live-classroom/classroom-live-state.logic.ts); lưu trữ: bảng `classroom_live_state` (RLS chi nhánh, migration `AddClassroomLiveState1795392000000`).

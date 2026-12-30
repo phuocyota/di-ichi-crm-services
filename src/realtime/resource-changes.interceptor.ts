@@ -19,6 +19,7 @@ const resources = new Set([
   'work-shifts',
   'potential-candidates',
   'appointments',
+  'shift-reports',
 ]);
 
 @Injectable()

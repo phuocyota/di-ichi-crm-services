@@ -66,6 +66,7 @@ export const WORK_SHIFT_EMPLOYEE_ROLE = {
   // - `candidateAppointment.read/create`: xem và tạo lịch hẹn.
   // - `potentialCandidate.create`: thêm ứng viên tiềm năng (lead), không mở `POST /student`.
   // - `potentialCandidate.update`: Kinh doanh sửa lead mình phụ trách, không mở `PATCH /student`.
+  // - `shiftReport.submit`: nhập và gửi báo cáo cuối ca của chính mình.
   // Sửa/xóa lịch hẹn, xóa lead do chính mình tạo: mặc định được (`ownRecord`), không cần cấp quyền.
   permissions: [
     'workShift.checkIn',
@@ -80,6 +81,7 @@ export const WORK_SHIFT_EMPLOYEE_ROLE = {
     'candidateAppointment.create',
     'potentialCandidate.create',
     'potentialCandidate.update',
+    'shiftReport.submit',
   ],
 };
 
