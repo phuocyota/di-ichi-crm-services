@@ -18,6 +18,7 @@ import { resolve } from 'path';
 import { StudentStatus } from 'src/common/enum/student-status.enum';
 import { UserType } from 'src/common/enum/user-type.enum';
 import type { JwtPayload } from 'src/common/interface/jwt-payload.interface';
+import { detectImageMime } from 'src/common/utils/image-signature';
 import { BaseService } from 'src/common/sql/base.service';
 import { DataSource, In, IsNull, Not } from 'typeorm';
 import { AttendanceRecordEntity } from '../attendance-record/attendance-record.entity';
@@ -106,6 +107,23 @@ export class PortalService extends BaseService {
     return this.profileOf(jwt, await this.context(jwt));
   }
 
+  /** Đổi ảnh đại diện của chính người dùng; chỉ nhận JPG, PNG, WEBP theo nội dung tệp. */
+  async updateAvatar(
+    jwt: JwtPayload,
+    file?: { buffer: Buffer; originalname: string; size: number },
+  ) {
+    if (!file) throw new BadRequestException('Thiếu tệp tải lên');
+    const mimetype = detectImageMime(file.buffer);
+    if (!mimetype)
+      throw new BadRequestException('Ảnh đại diện phải là JPG, PNG hoặc WEBP');
+    const saved = await this.upload(jwt, { ...file, mimetype });
+    await this.repo(UserAccountEntity).update(jwt.userId, {
+      avatarFileId: saved.id,
+      updatedBy: jwt.userId,
+    });
+    return this.profile(jwt);
+  }
+
   /** Record portal (bài giảng, quiz, học liệu, điểm danh...) kèm metadata tệp được tham chiếu. */
   async records(jwt: JwtPayload) {
     const { records, files } = await this.snapshot(jwt, new Set(['records']));
@@ -123,6 +141,7 @@ export class PortalService extends BaseService {
       name: profile.name,
       email: ctx.user.email,
       phone: profile.phone,
+      avatarFileId: ctx.user.avatarFileId ?? null,
       userType: jwt.userType,
     };
   }

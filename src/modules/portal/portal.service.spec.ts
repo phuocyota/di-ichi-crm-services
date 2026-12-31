@@ -242,6 +242,27 @@ describe('Portal integration: scoped and durable teacher/student workflow', () =
       .get('/portal/records')
       .expect(401);
   });
+  it('đổi ảnh đại diện của chính mình và từ chối tệp không phải ảnh', async () => {
+    const token = jwt.sign(teacher, process.env.JWT_SECRET!);
+    const png = Buffer.from('89504e470d0a1a0a0000', 'hex');
+    const send = (content: Buffer) =>
+      request(app.getHttpServer() as Server)
+        .post('/portal/profile/avatar')
+        .set('Authorization', `Bearer ${token}`)
+        .attach('file', content, 'avatar.png');
+    await send(Buffer.from('<html>')).expect(400);
+    await send(Buffer.alloc(5 * 1024 * 1024 + 1)).expect(413);
+    expect((await service.profile(teacher)).avatarFileId).toBeNull();
+    const saved = await send(png).expect(201);
+    const { avatarFileId } = (saved.body as { data: { avatarFileId: string } })
+      .data;
+    expect((await service.profile(teacher)).avatarFileId).toBe(avatarFileId);
+    expect((await service.profile(student)).avatarFileId).toBeNull();
+    expect((await service.file(teacher, avatarFileId)).buffer).toEqual(png);
+    await request(app.getHttpServer() as Server)
+      .post('/portal/profile/avatar')
+      .expect(401);
+  });
   it('uploads and downloads actual bytes with authorization and shares only attached submission files', async () => {
     const token = jwt.sign(student, process.env.JWT_SECRET!);
     const uploaded = await request(app.getHttpServer() as Server)

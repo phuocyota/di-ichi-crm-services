@@ -40,6 +40,9 @@ export class UserAccountEntity extends BranchScopedEntity {
   })
   status!: UserStatus;
 
+  @Column({ name: 'avatar_file_id', type: 'uuid', nullable: true })
+  avatarFileId?: string | null;
+
   @Column({ name: 'last_login_at', type: 'timestamptz', nullable: true })
   lastLoginAt?: Date | null;
 

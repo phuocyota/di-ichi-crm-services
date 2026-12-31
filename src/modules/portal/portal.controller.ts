@@ -38,6 +38,20 @@ export class PortalController {
   profile(@User() user: JwtPayload) {
     return this.service.profile(user);
   }
+  @Post('profile/avatar')
+  @ApiOperation({ summary: 'Đổi ảnh đại diện (JPG, PNG, WEBP; tối đa 5 MB)' })
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+    }),
+  )
+  avatar(
+    @User() user: JwtPayload,
+    @UploadedFile()
+    file?: { buffer: Buffer; originalname: string; size: number },
+  ) {
+    return this.service.updateAvatar(user, file);
+  }
   @Get('records')
   @ApiOperation({
     summary:
